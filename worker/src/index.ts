@@ -730,14 +730,49 @@ app.get("/v1/weights", async (c) => {
 });
 
 app.route("/v1", hevyRoutes);
+// Every table that holds their data. Export writes them all; restore replaces them all.
+const BACKUP_TABLES = ["day", "food_entry", "habit_tick", "brief", "session_set", "measurement", "benchmark", "review", "target_set", "stake_settlement", "config", "summary", "hevy_workout"];
+
 // Everything on record, as one JSON file, for backup. Photos are not included: they never leave the phone.
 app.get("/v1/export", async (c) => {
-  const tables = ["day", "food_entry", "habit_tick", "brief", "session_set", "measurement", "benchmark", "review", "target_set", "stake_settlement", "config", "hevy_workout"];
-  const results = await c.env.DB.batch(tables.map((t) => c.env.DB.prepare(`SELECT * FROM ${t}`)));
-  const data = Object.fromEntries(tables.map((t, n) => [t, results[n].results]));
+  const results = await c.env.DB.batch(BACKUP_TABLES.map((t) => c.env.DB.prepare(`SELECT * FROM ${t}`)));
+  const data = Object.fromEntries(BACKUP_TABLES.map((t, n) => [t, results[n].results]));
   return c.json({ exported_at: new Date().toISOString(), version: 1, ...data }, 200, {
     "Content-Disposition": `attachment; filename="fit-export-${todayKey()}.json"`,
   });
+});
+
+// Replaces everything with the contents of an export file. Destructive, so it needs an explicit
+// confirmation and is not offered in the app; see docs/09-development.md for the restore script.
+app.post("/v1/import", async (c) => {
+  const body = await c.req.json<{ confirm?: string; data?: Record<string, unknown> }>().catch(() => null);
+  if (body?.confirm !== "replace-everything" || !body.data || body.data.version !== 1) {
+    return c.json({ error: 'Send { confirm: "replace-everything", data: <a version 1 export> }.' }, 400);
+  }
+  const counts: Record<string, number> = {};
+  // Check the whole file before deleting anything.
+  const plan: { table: string; columns: string[]; rows: Record<string, unknown>[] }[] = [];
+  for (const table of BACKUP_TABLES) {
+    const rows = body.data[table];
+    // An older export may lack a table added since; leave that table as it is.
+    if (rows === undefined) continue;
+    if (!Array.isArray(rows)) return c.json({ error: `"${table}" in the file is not a list.` }, 400);
+    const info = await c.env.DB.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
+    const known = new Set(info.results.map((r) => r.name));
+    const columns = rows.length ? Object.keys(rows[0] as object) : [];
+    const unknown = columns.filter((col) => !known.has(col));
+    if (unknown.length) return c.json({ error: `"${table}" has columns this version does not know: ${unknown.join(", ")}.` }, 400);
+    plan.push({ table, columns, rows: rows as Record<string, unknown>[] });
+  }
+  for (const { table, columns, rows } of plan) {
+    const insert = `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`;
+    const statements = [c.env.DB.prepare(`DELETE FROM ${table}`)];
+    for (const row of rows) statements.push(c.env.DB.prepare(insert).bind(...columns.map((col) => row[col] ?? null)));
+    // Each table is replaced in one transaction, in pieces small enough for the database.
+    for (let n = 0; n < statements.length; n += 80) await c.env.DB.batch(statements.slice(n, n + 80));
+    counts[table] = rows.length;
+  }
+  return c.json({ restored: counts });
 });
 
 app.route("/v1", settingsRoutes({ todayKey }));
