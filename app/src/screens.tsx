@@ -9,6 +9,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { openAppSettings } from "./alarm";
 import { api, type Day } from "./api";
 import {
   BriefCard,
@@ -26,15 +27,16 @@ import {
 import { useDay } from "./DayContext";
 import { label, longDate, shift } from "./dates";
 import { guessChecklist, guessHabit } from "./guess";
+import type { Tab } from "./nav";
 import { nextStep } from "./next";
 import { c, f } from "./theme";
 import { Icon, IconButton, Meter, WeekStrip, Tap } from "./ui";
 
-export type Tab = "home" | "train" | "eat" | "progress" | "you";
+export type { Tab } from "./nav";
 
 /** The frame every day screen shares: date header, pull to refresh, error and loading states. */
 function DayScreen(props: { title?: string; right?: ReactNode; children: (day: Day) => ReactNode }) {
-  const { date, setDate, isToday, day, error, reload } = useDay();
+  const { date, setDate, isToday, day, error, reload, saveError, dismissSaveError } = useDay();
   const [refreshing, setRefreshing] = useState(false);
   return (
     <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
@@ -68,6 +70,12 @@ function DayScreen(props: { title?: string; right?: ReactNode; children: (day: D
             <Text style={s.errorHint}>Tap to retry</Text>
           </Tap>
         )}
+        {saveError && (
+          <Tap style={s.error} onPress={dismissSaveError}>
+            <Text style={s.errorText}>{saveError}</Text>
+            <Text style={s.errorHint}>That change was not saved. What you see is what is stored. Tap to dismiss.</Text>
+          </Tap>
+        )}
         {day ? props.children(day) : !error && <ActivityIndicator color={c.dim} style={s.loading} />}
       </ScrollView>
     </KeyboardAvoidingView>
@@ -75,7 +83,7 @@ function DayScreen(props: { title?: string; right?: ReactNode; children: (day: D
 }
 
 export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openSettings: () => void }) {
-  const { date, setDate, isToday, run, health, connectHealth } = useDay();
+  const { date, setDate, isToday, run, health, connectHealth, reminders } = useDay();
   return (
     <DayScreen right={<IconButton name="cog-outline" label="Settings" onPress={openSettings} />}>
       {(day) => {
@@ -100,6 +108,19 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
             </View>
 
             {isToday && <Restart day={day} />}
+
+            {reminders === "denied" && (
+              <Tap style={[s.card, h.sunday]} onPress={openAppSettings}>
+                <Icon name="bell-off-outline" size={22} color={c.warn} />
+                <View style={s.flex}>
+                  <Text style={h.connectTitle}>Reminders are switched off</Text>
+                  <Text style={s.dim}>
+                    Notifications are not allowed for Fit, so the wake-up and every other reminder stay silent. Tap to
+                    allow them in settings.
+                  </Text>
+                </View>
+              </Tap>
+            )}
 
             {isToday && day.due.is_sunday && (day.due.measurements || day.due.review || day.due.benchmarks) && (
               <Tap style={[s.card, h.sunday]} onPress={() => go("progress")}>

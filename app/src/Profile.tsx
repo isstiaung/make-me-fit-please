@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { api, type CalendarMonth, type ProfileData } from "./api";
+import { api, type ProfileData } from "./api";
 import { useDay } from "./DayContext";
 import { fromKey } from "./dates";
 import { c, f } from "./theme";
-import { Icon, IconButton, Tap } from "./ui";
+import { useLoad } from "./useLoad";
+import { Icon, IconButton, LoadNotice, Tap } from "./ui";
 
 const monthName = (key: string, style: "long" | "short" = "long") =>
   new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1).toLocaleDateString(undefined, {
@@ -20,21 +21,7 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /** Everything on record about their training: lifetime totals, the calendar, patterns and best lifts. */
 export function ProfileScreen({ openDay }: { openDay: (date: string) => void }) {
-  const [data, setData] = useState<ProfileData | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-
-  const load = useCallback(async () => {
-    try {
-      setData(await api.profile());
-      setError(null);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
+  const { state, data, reload: load, refresh, refreshing } = useLoad(api.profile);
 
   return (
     <ScrollView
@@ -43,23 +30,13 @@ export function ProfileScreen({ openDay }: { openDay: (date: string) => void }) 
         <RefreshControl
           refreshing={refreshing}
           tintColor={c.dim}
-          onRefresh={async () => {
-            setRefreshing(true);
-            await load();
-            setRefreshing(false);
-          }}
+          onRefresh={refresh}
         />
       }
     >
       <Text style={s.h1}>You</Text>
-      {error && (
-        <Tap style={s.error} onPress={load}>
-          <Text style={s.errorText}>{error}</Text>
-        </Tap>
-      )}
-      {!data ? (
-        !error && <ActivityIndicator color={c.dim} style={s.loading} />
-      ) : (
+      <LoadNotice state={state} onRetry={load} />
+      {data && (
         <>
           <Lifetime data={data} />
           <Calendar today={data.today} first={data.first_workout} openDay={openDay} />
@@ -112,21 +89,10 @@ function Stat({ value, label }: { value: string; label: string }) {
 
 function Calendar({ today, first, openDay }: { today: string; first: string | null; openDay: (date: string) => void }) {
   const [month, setMonth] = useState(today.slice(0, 7));
-  const [data, setData] = useState<CalendarMonth | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    setData(null);
-    setSelected(null);
-    api.calendar(month).then(
-      (m) => live && setData(m),
-      () => live && setData(null),
-    );
-    return () => {
-      live = false;
-    };
-  }, [month]);
+  // Keyed by month: changing month resets to loading, and a failed month says so and can be retried.
+  const { state, data, reload } = useLoad(() => api.calendar(month), month);
+  useEffect(() => setSelected(null), [month]);
 
   // Blank cells before the 1st so the grid starts on a Monday.
   const lead = data ? (fromKey(data.days[0].date).getDay() + 6) % 7 : 0;
@@ -184,7 +150,7 @@ function Calendar({ today, first, openDay }: { today: string; first: string | nu
           );
         })}
       </View>
-      {!data && <ActivityIndicator color={c.dim} />}
+      <LoadNotice state={state} onRetry={reload} compact />
       {picked ? (
         <View style={s.picked}>
           <View style={s.flex}>

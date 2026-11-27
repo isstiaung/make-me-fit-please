@@ -1,9 +1,10 @@
 // Shared pieces of the visual language: icons, the week strip and meters.
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { useEffect, useRef, type ComponentProps } from "react";
-import { Animated, Pressable, StyleSheet, Text, View, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
+import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import type { Day } from "./api";
 import { fromKey } from "./dates";
+import type { Load } from "./load";
 import { c, f } from "./theme";
 
 /** Every tappable thing: dims the instant it is pressed, so a tap is always acknowledged. */
@@ -11,6 +12,25 @@ export function Tap({ style, ...rest }: Omit<PressableProps, "style"> & { style?
   return <Pressable {...rest} style={({ pressed }) => [style, pressed && !rest.disabled && tapPressed]} />;
 }
 const tapPressed: ViewStyle = { opacity: 0.55 };
+
+/**
+ * What every screen shows around its data: a spinner while there is nothing yet, and the
+ * reason with a way to retry when a load or a save failed. Data already on screen stays.
+ */
+export function LoadNotice<T>({ state, onRetry, compact }: { state: Load<T>; onRetry: () => void; compact?: boolean }) {
+  if (state.status === "ready") return null;
+  if (state.status === "loading") {
+    return <ActivityIndicator color={c.dim} style={compact ? undefined : u.loading} />;
+  }
+  return (
+    <Tap style={u.notice} onPress={onRetry} accessibilityRole="button">
+      <Text style={u.noticeText}>{state.error}</Text>
+      <Text style={u.noticeHint}>
+        {state.status === "stale" ? "What you see is the last saved version. Tap to reload." : "Tap to try again."}
+      </Text>
+    </Tap>
+  );
+}
 
 export type IconName = ComponentProps<typeof MaterialCommunityIcons>["name"];
 
@@ -118,6 +138,10 @@ export function Meter(props: {
 }
 
 const u = StyleSheet.create({
+  loading: { marginTop: 48 },
+  notice: { backgroundColor: c.warnBg, borderRadius: 12, padding: 14, gap: 2 },
+  noticeText: { color: c.warn, fontSize: 14, fontFamily: f.semi },
+  noticeHint: { color: c.dim, fontSize: 12, fontFamily: f.regular },
   iconButton: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   iconButtonFilled: { backgroundColor: c.accent, width: 52, height: 52, borderRadius: 26 },
   faded: { opacity: 0.25 },

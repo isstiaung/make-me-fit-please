@@ -43,6 +43,8 @@ export async function estimateFood(
   creds: Credentials,
   input: { text?: string; image?: FoodImage },
   profile: string,
+  /** What is already counted for this day, so the same food is not logged twice. */
+  already: { ticked: string[]; logged: string[] } = { ticked: [], logged: [] },
 ): Promise<FoodLog> {
   const client = makeClient(creds);
 
@@ -53,9 +55,17 @@ export async function estimateFood(
       source: { type: "base64", media_type: input.image.media_type, data: input.image.data },
     });
   }
+  const counted = [
+    already.ticked.length
+      ? `Already ticked on their checklist today and counted: ${already.ticked.join("; ")}.`
+      : null,
+    already.logged.length ? `Already logged today: ${already.logged.join("; ")}.` : null,
+  ].filter(Boolean);
   content.push({
     type: "text",
-    text: input.text?.trim() || "Log the food in this photo.",
+    text:
+      (input.text?.trim() || "Log the food in this photo.") +
+      (counted.length ? `\n\n<already_counted>\n${counted.join("\n")}\n</already_counted>` : ""),
   });
 
   const response = await client.messages.parse({

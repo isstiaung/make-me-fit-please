@@ -139,8 +139,15 @@ const RETURN_BODY = "It has been a while. One emergency floor gets you back: wei
 const enabled = Platform.OS === "android";
 let futureScheduledFor: string | null = null;
 
-export async function setupNotifications(): Promise<boolean> {
-  if (!enabled) return false;
+/**
+ * unsupported  not an Android phone
+ * denied       notifications are not allowed, so no reminder can fire
+ * on           allowed; reminders are scheduled
+ */
+export type ReminderState = "unsupported" | "denied" | "on";
+
+export async function setupNotifications(): Promise<ReminderState> {
+  if (!enabled) return "unsupported";
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
       shouldShowBanner: true,
@@ -169,8 +176,8 @@ export async function setupNotifications(): Promise<boolean> {
     importance: Notifications.AndroidImportance.HIGH,
   });
   const current = await Notifications.getPermissionsAsync();
-  if (current.granted) return true;
-  return (await Notifications.requestPermissionsAsync()).granted;
+  if (current.granted) return "on";
+  return (await Notifications.requestPermissionsAsync()).granted ? "on" : "denied";
 }
 
 function occurrences(dateKey: string, anchor: Anchor): { id: string; at: Date }[] {

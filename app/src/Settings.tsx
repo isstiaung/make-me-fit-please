@@ -1,13 +1,14 @@
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { api, type ChecklistDef, type ReminderId, type Rules, type Settings } from "./api";
 import { openAppSettings, setPhoneAlarm } from "./alarm";
 import { useDay } from "./DayContext";
 import { fromKey } from "./dates";
 import { c, f } from "./theme";
-import { IconButton, Tap } from "./ui";
+import { useLoad } from "./useLoad";
+import { IconButton, LoadNotice, Tap } from "./ui";
 
 const day = (key: string) =>
   fromKey(key).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
@@ -26,29 +27,19 @@ const REMINDER_LABEL: Record<ReminderId, string> = {
 
 export function SettingsScreen({ onClose }: { onClose: () => void }) {
   const { reload, refreshReminders } = useDay();
-  const [data, setData] = useState<Settings | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { state, data, error, reload: loadSettings, run } = useLoad(api.settings);
   const [saved, setSaved] = useState<string | null>(null);
-
-  useEffect(() => {
-    api.settings().then(setData, (e) => setError((e as Error).message));
-  }, []);
 
   /** Saves one section, then refreshes whatever else depends on it. */
   const save = useCallback(
     async (key: Parameters<typeof api.saveSetting>[0], body: unknown, note: string) => {
-      try {
-        setData(await api.saveSetting(key, body));
-        setError(null);
-        setSaved(note);
-        if (key === "reminders") await refreshReminders();
-        if (key === "targets" || key === "checklist") await reload();
-      } catch (e) {
-        setSaved(null);
-        setError((e as Error).message);
-      }
+      const ok = await run(() => api.saveSetting(key, body));
+      setSaved(ok ? note : null);
+      if (!ok) return;
+      if (key === "reminders") await refreshReminders();
+      if (key === "targets" || key === "checklist" || key === "habits") await reload();
     },
-    [reload, refreshReminders],
+    [reload, refreshReminders, run],
   );
 
   return (
@@ -57,15 +48,9 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
         <Text style={s.h1}>Settings</Text>
         <IconButton name="close" label="Close settings" onPress={onClose} />
       </View>
-      {error && (
-        <View style={s.error}>
-          <Text style={s.errorText}>{error}</Text>
-        </View>
-      )}
+      <LoadNotice state={state} onRetry={loadSettings} />
       {saved && !error && <Text style={s.saved}>{saved}</Text>}
-      {!data ? (
-        !error && <ActivityIndicator color={c.dim} style={s.loading} />
-      ) : (
+      {data && (
         <>
           <Targets data={data} save={save} />
           <GoalCard data={data} save={save} />
@@ -73,7 +58,7 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
           <ProfileCard data={data} save={save} />
           <ChecklistCard data={data} save={save} />
           <HabitsCard data={data} save={save} />
-          <RulesCard data={data} save={save} onCancel={async () => setData(await api.cancelRuleChange())} />
+          <RulesCard data={data} save={save} onCancel={() => run(api.cancelRuleChange)} />
           <ProgramCard data={data} save={save} />
           <BackupCard />
         </>

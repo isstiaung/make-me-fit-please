@@ -7,15 +7,16 @@ import {
   useFonts,
 } from "@expo-google-fonts/hanken-grotesk";
 import { StatusBar } from "expo-status-bar";
-import { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { BackHandler, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { isConfigured } from "./src/api";
 import { DayProvider } from "./src/DayContext";
 import { useDay } from "./src/DayContext";
 import { ProfileScreen } from "./src/Profile";
 import { ProgressScreen } from "./src/Progress";
-import { EatScreen, HomeScreen, TrainScreen, type Tab } from "./src/screens";
+import { back, closeSettings, openSettings, openTab, START, type Screen, type Tab } from "./src/nav";
+import { EatScreen, HomeScreen, TrainScreen } from "./src/screens";
 import { SettingsScreen } from "./src/Settings";
 import { c, f } from "./src/theme";
 import { RestBar } from "./src/Workout";
@@ -58,15 +59,27 @@ const TABS: { id: Tab; label: string; icon: IconName; iconOn: IconName }[] = [
 ];
 
 function Tabs() {
-  const [tab, setTab] = useState<Tab>("home");
-  const [settings, setSettings] = useState(false);
+  const [screen, setScreen] = useState<Screen>(START);
   const { setDate } = useDay();
   const insets = useSafeAreaInsets();
+  const tab = screen.name === "tabs" ? screen.tab : screen.from;
+  const setTab = (next: Tab) => setScreen(openTab(next));
 
-  if (settings) {
+  // Back closes Settings, then returns to Home, and only then leaves the app.
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      const previous = back(screen);
+      if (!previous) return false;
+      setScreen(previous);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [screen]);
+
+  if (screen.name === "settings") {
     return (
       <View style={[s.flex, { paddingBottom: insets.bottom }]}>
-        <SettingsScreen onClose={() => setSettings(false)} />
+        <SettingsScreen onClose={() => setScreen(closeSettings(screen))} />
       </View>
     );
   }
@@ -75,7 +88,7 @@ function Tabs() {
     <View style={s.flex}>
       {/* The day tabs stay mounted so a half-typed log or weight survives a look elsewhere. */}
       <View style={[s.flex, tab !== "home" && s.hidden]}>
-        <HomeScreen go={setTab} openSettings={() => setSettings(true)} />
+        <HomeScreen go={setTab} openSettings={() => setScreen(openSettings(screen))} />
       </View>
       <View style={[s.flex, tab !== "train" && s.hidden]}>
         <TrainScreen />

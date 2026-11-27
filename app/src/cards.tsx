@@ -436,25 +436,26 @@ export function LogBox(props: {
   onError: (message: string) => void;
 }) {
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  // idle: waiting for input. sending: the coach is estimating. logged: done, with what it assumed.
+  const [state, setState] = useState<{ status: "idle" } | { status: "sending" } | { status: "logged"; note: string | null }>({
+    status: "idle",
+  });
+  const busy = state.status === "sending";
+  const note = state.status === "logged" ? state.note : null;
 
   const send = async (input: Parameters<typeof api.log>[1]) => {
-    setBusy(true);
-    setNote(null);
+    setState({ status: "sending" });
     try {
       const result = await api.log(props.date, input);
       props.onLogged(result.day);
       setText("");
-      setNote(
-        result.added.length
-          ? result.note || null
-          : result.note || "Nothing to log in that. Try describing the food.",
-      );
+      setState({
+        status: "logged",
+        note: result.added.length ? result.note || null : result.note || "Nothing to log in that. Try describing the food.",
+      });
     } catch (e) {
       props.onError((e as Error).message);
-    } finally {
-      setBusy(false);
+      setState({ status: "idle" });
     }
   };
 

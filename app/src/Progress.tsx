@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import {
   ActivityIndicator,
   RefreshControl,
@@ -13,7 +13,8 @@ import { fromKey } from "./dates";
 import { Photos } from "./Photos";
 import { sendOnWhatsApp } from "./share";
 import { c, f } from "./theme";
-import { WeekStrip, Tap } from "./ui";
+import { useLoad } from "./useLoad";
+import { LoadNotice, Tap, WeekStrip } from "./ui";
 
 const short = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
@@ -28,33 +29,7 @@ const VERDICT = {
 } as const;
 
 export function ProgressScreen() {
-  const [data, setData] = useState<Data | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-
-  const load = useCallback(async () => {
-    try {
-      setData(await api.progress());
-      setError(null);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  const run = useCallback(async (action: () => Promise<Data>) => {
-    try {
-      setData(await action());
-      setError(null);
-      return true;
-    } catch (e) {
-      setError((e as Error).message);
-      return false;
-    }
-  }, []);
+  const { state, data, error, reload: load, run, refresh, refreshing } = useLoad(api.progress);
 
   return (
     <ScrollView
@@ -64,23 +39,13 @@ export function ProgressScreen() {
         <RefreshControl
           refreshing={refreshing}
           tintColor={c.dim}
-          onRefresh={async () => {
-            setRefreshing(true);
-            await load();
-            setRefreshing(false);
-          }}
+          onRefresh={refresh}
         />
       }
     >
       <Text style={s.h1}>Progress</Text>
-      {error && (
-        <Tap style={s.error} onPress={load}>
-          <Text style={s.errorText}>{error}</Text>
-        </Tap>
-      )}
-      {!data ? (
-        !error && <ActivityIndicator color={c.dim} style={s.loading} />
-      ) : (
+      <LoadNotice state={state} onRetry={load} />
+      {data && (
         <>
           <Week data={data} />
           <Weight data={data} />

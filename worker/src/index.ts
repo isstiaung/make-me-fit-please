@@ -451,10 +451,15 @@ app.post("/v1/day/:date/log", async (c) => {
   let result;
   try {
     const cfg = await Config.load(c.env.DB);
+    const before = await loadDay(c.env.DB, date);
     result = await estimateFood(
       { apiKey: c.env.ANTHROPIC_API_KEY, authToken: c.env.ANTHROPIC_AUTH_TOKEN },
       body,
       profileText(cfg.get("profile", date), cfg.get("goal", date)),
+      {
+        ticked: before.checklist.filter((i) => i.done).map((i) => `${i.label} (${i.quantity}, ${i.protein_g}g protein)`),
+        logged: before.entries.filter((e) => e.source !== "checklist").map((e) => `${e.description}${e.quantity ? ` (${e.quantity})` : ""}`),
+      },
     );
   } catch (error) {
     const failure = coachFailure(error);
