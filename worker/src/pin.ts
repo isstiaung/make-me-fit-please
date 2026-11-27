@@ -44,10 +44,11 @@ const esc = (v: unknown) =>
   String(v).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 
 /** The page shown in place of the progress page until the PIN is entered. */
-export function renderPinPage(message: string | null, locked: boolean): string {
+/** `action` is the address the box posts to. */
+export function renderPinPage(message: string | null, locked: boolean, action = ""): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex"><title>Progress</title>
+<meta name="robots" content="noindex"><title>Private page</title>
 <style>
 :root{--bg:#f6f7f5;--card:#fff;--text:#131614;--dim:#5f6963;--line:#e2e6e3;--bad:#b3421a;--go:#131614;--goText:#fff}
 @media (prefers-color-scheme:dark){:root{--bg:#0b0d0c;--card:#151917;--text:#f2f5f3;--dim:#8c9690;--line:#252b28;--bad:#ff8a5b;--go:#f2f5f3;--goText:#0b0d0c}}
@@ -60,13 +61,13 @@ input:focus-visible,button:focus-visible{outline:3px solid var(--text);outline-o
 button{width:100%;margin-top:14px;padding:14px;border:0;border-radius:12px;background:var(--go);color:var(--goText);font:600 16px system-ui,sans-serif}
 .bad{color:var(--bad);font-weight:600}
 </style></head><body><main>
-<h1>Progress</h1>
-<p>Enter the PIN you were given. This phone is then remembered for ${PIN_REMEMBER_DAYS} days.</p>
+<h1>Enter the PIN</h1>
+<p>This page is private. This phone is then remembered for ${PIN_REMEMBER_DAYS} days.</p>
 ${message ? `<p class="bad" role="alert">${esc(message)}</p>` : ""}
 ${
   locked
     ? ""
-    : `<form method="post"><label for="pin">PIN</label>
+    : `<form method="post"${action ? ` action="${esc(action)}"` : ""}><label for="pin">PIN</label>
 <input id="pin" name="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required autofocus>
 <button type="submit">Open</button></form>`
 }

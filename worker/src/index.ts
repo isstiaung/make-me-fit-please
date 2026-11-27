@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { writeBrief, type Brief } from "./brief";
 import { estimateFood, RefusedError, type FoodImage } from "./claude";
@@ -7,6 +7,7 @@ import { carriedKcal, suggestedToday } from "./budget";
 import { Config, profileText, type Rules } from "./config";
 import { renderPage, type PageDay } from "./page";
 import { hevyRoutes, pastLifts } from "./hevy";
+import { renderTestsPage, TEST_KEYS } from "./checklist";
 import { historyRoutes } from "./history";
 import { guessesLeft, passValue, PIN_COOKIE, PIN_REMEMBER_DAYS, PIN_WINDOW_MINUTES, readCookie, renderPinPage, sameText } from "./pin";
 import { maintenanceState } from "./maintenance";
@@ -38,6 +39,9 @@ type Env = {
   VIEW_TOKEN?: string;
   /** When set, the partner page asks for this PIN after the link. */
   VIEW_PIN?: string;
+  /** The link code and PIN of their own test checklist page. Separate from the partner page's. */
+  TESTS_TOKEN?: string;
+  TESTS_PIN?: string;
   HEVY_API_KEY?: string;
 };
 
@@ -87,15 +91,36 @@ const wrongPins = async (db: D1Database) =>
   (await db.prepare(`SELECT COUNT(*) AS n FROM pin_attempt WHERE at > datetime('now', '-${PIN_WINDOW_MINUTES} minutes')`).first<{ n: number }>())?.n ?? 0;
 const LOCKED_PIN = `Too many wrong PINs. Try again in ${PIN_WINDOW_MINUTES} minutes.`;
 
-// The PIN box posts here. A right PIN sets a cookie and returns to the page; a wrong one is counted.
-app.post("/r/:token", async (c) => {
-  if (!c.env.VIEW_TOKEN || !sameText(c.req.param("token"), c.env.VIEW_TOKEN)) return c.text("Not found", 404);
-  if (!c.env.VIEW_PIN) return c.redirect(c.req.path, 303);
+/**
+ * A page that opens with a secret code in its link and then a PIN. There are two, with
+ * separate codes, PINs and cookies, so being let into one never lets anyone into the other.
+ */
+type Door = { prefix: "r" | "t"; token?: string; pin?: string; cookie: string };
+const partnerDoor = (env: Env): Door => ({ prefix: "r", token: env.VIEW_TOKEN, pin: env.VIEW_PIN, cookie: PIN_COOKIE });
+/** Their own checklist. Unlike the partner page it is never served without a PIN. */
+const testsDoor = (env: Env): Door => ({ prefix: "t", token: env.TESTS_TOKEN, pin: env.TESTS_PIN, cookie: "fit_tests" });
+const homeOf = (door: Door) => `/${door.prefix}/${door.token}`;
+
+/** Returns the response to send when the visitor may not pass, or null when they may. */
+async function gate(c: Context<{ Bindings: Env }>, door: Door): Promise<Response | null> {
+  if (!door.token || !sameText(c.req.param("token") ?? "", door.token)) return c.text("Not found", 404);
+  if (!door.pin) return door.prefix === "r" ? null : c.text("Not found", 404);
+  const pass = readCookie(c.req.header("Cookie"), door.cookie);
+  if (pass && sameText(pass, await passValue(door.token, door.pin))) return null;
+  const locked = guessesLeft(await wrongPins(c.env.DB)) === 0;
+  return c.html(renderPinPage(locked ? LOCKED_PIN : null, locked, homeOf(door)), locked ? 429 : 401, PAGE_HEADERS);
+}
+
+/** Handles the PIN box of a door: a right PIN sets that door's cookie; a wrong one is counted. */
+async function enterPin(c: Context<{ Bindings: Env }>, door: Door): Promise<Response> {
+  if (!door.token || !sameText(c.req.param("token") ?? "", door.token)) return c.text("Not found", 404);
+  const home = homeOf(door);
+  if (!door.pin) return door.prefix === "r" ? c.redirect(home, 303) : c.text("Not found", 404);
   const db = c.env.DB;
   if (guessesLeft(await wrongPins(db)) === 0) return c.html(renderPinPage(LOCKED_PIN, true), 429, PAGE_HEADERS);
   const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
   const pin = typeof form.pin === "string" ? form.pin.trim() : "";
-  if (!sameText(pin, c.env.VIEW_PIN)) {
+  if (!sameText(pin, door.pin)) {
     await db.batch([
       db.prepare("INSERT INTO pin_attempt DEFAULT VALUES"),
       db.prepare("DELETE FROM pin_attempt WHERE at < datetime('now', '-1 day')"),
@@ -103,27 +128,69 @@ app.post("/r/:token", async (c) => {
     const left = guessesLeft(await wrongPins(db));
     return left === 0
       ? c.html(renderPinPage(LOCKED_PIN, true), 429, PAGE_HEADERS)
-      : c.html(renderPinPage(`That PIN is not right. ${left} ${left === 1 ? "try" : "tries"} left.`, false), 401, PAGE_HEADERS);
+      : c.html(renderPinPage(`That PIN is not right. ${left} ${left === 1 ? "try" : "tries"} left.`, false, home), 401, PAGE_HEADERS);
   }
-  // Only this page's address gets the cookie, only over HTTPS, and scripts cannot read it.
+  // Only this door's pages get the cookie, only over HTTPS, and scripts cannot read it.
   c.header(
     "Set-Cookie",
-    `${PIN_COOKIE}=${await passValue(c.env.VIEW_TOKEN, c.env.VIEW_PIN)}; Path=/r; Max-Age=${PIN_REMEMBER_DAYS * 86400}; HttpOnly; Secure; SameSite=Lax`,
+    `${door.cookie}=${await passValue(door.token, door.pin)}; Path=/${door.prefix}; Max-Age=${PIN_REMEMBER_DAYS * 86400}; HttpOnly; Secure; SameSite=Lax`,
   );
-  return c.redirect(c.req.path, 303);
+  return c.redirect(home, 303);
+}
+
+app.post("/r/:token", (c) => enterPin(c, partnerDoor(c.env)));
+app.post("/t/:token", (c) => enterPin(c, testsDoor(c.env)));
+
+// The phone test checklist: their own page, with its own link code and PIN. Ticks and notes are
+// kept in the database so they are the same on every device and can be read back when fixing things.
+app.get("/t/:token", async (c) => {
+  const refused = await gate(c, testsDoor(c.env));
+  if (refused) return refused;
+  const [ticks, note] = await c.env.DB.batch([
+    c.env.DB.prepare("SELECT key FROM test_tick"),
+    c.env.DB.prepare("SELECT body FROM test_note WHERE id = 1"),
+  ]);
+  return c.html(
+    renderTestsPage(
+      homeOf(testsDoor(c.env)),
+      new Set((ticks.results as { key: string }[]).map((r) => r.key)),
+      (note.results[0] as { body: string } | undefined)?.body ?? "",
+      c.req.query("saved") === "1",
+    ),
+    200,
+    PAGE_HEADERS,
+  );
+});
+
+app.post("/t/:token/notes", async (c) => {
+  const refused = await gate(c, testsDoor(c.env));
+  if (refused) return refused;
+  const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
+  const body = typeof form.body === "string" ? form.body.slice(0, 8000) : "";
+  await c.env.DB.prepare(
+    "INSERT INTO test_note (id, body) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET body = excluded.body, updated_at = datetime('now')",
+  )
+    .bind(body)
+    .run();
+  return c.redirect(`${homeOf(testsDoor(c.env))}?saved=1`, 303);
+});
+
+// Ticks or unticks one item.
+app.post("/t/:token/tick/:key", async (c) => {
+  const refused = await gate(c, testsDoor(c.env));
+  if (refused) return refused;
+  const key = c.req.param("key");
+  if (!TEST_KEYS.has(key)) return c.text("Not found", 404);
+  const removed = await c.env.DB.prepare("DELETE FROM test_tick WHERE key = ?").bind(key).run();
+  if (!removed.meta.changes) await c.env.DB.prepare("INSERT INTO test_tick (key) VALUES (?)").bind(key).run();
+  return c.redirect(homeOf(testsDoor(c.env)), 303);
 });
 
 // Read-only progress page for the accountability partner. The secret in the link reaches the
 // PIN box; the PIN (remembered on that phone for a month) reaches the page.
 app.get("/r/:token", async (c) => {
-  if (!c.env.VIEW_TOKEN || !sameText(c.req.param("token"), c.env.VIEW_TOKEN)) return c.text("Not found", 404);
-  if (c.env.VIEW_PIN) {
-    const pass = readCookie(c.req.header("Cookie"), PIN_COOKIE);
-    if (!pass || !sameText(pass, await passValue(c.env.VIEW_TOKEN, c.env.VIEW_PIN))) {
-      const locked = guessesLeft(await wrongPins(c.env.DB)) === 0;
-      return c.html(renderPinPage(locked ? LOCKED_PIN : null, locked), locked ? 429 : 401, PAGE_HEADERS);
-    }
-  }
+  const refused = await gate(c, partnerDoor(c.env));
+  if (refused) return refused;
   const db = c.env.DB;
   const today = todayKey();
   const cfg = await Config.load(db);
