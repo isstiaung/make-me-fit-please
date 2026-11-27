@@ -53,6 +53,14 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
           kcal: Math.round(i.kcal),
         }))
       : "The checklist needs 1 to 10 items, each with a name, protein from 0 to 100g and calories from 0 to 1,500.",
+  habits: (v: { key: string; label: string; detail: string }[]) =>
+    Array.isArray(v) && v.length <= 12 && v.every((h) => text(h?.label, 40) && h.label.trim() && text(h?.detail ?? "", 80))
+      ? v.map((h, n) => ({
+          key: text(h.key, 40) && h.key ? h.key : `habit_${Date.now().toString(36)}_${n}`,
+          label: h.label.trim(),
+          detail: (h.detail ?? "").trim(),
+        }))
+      : "Up to 12 habits, each with a name.",
   goal: (v: Goal, today) =>
     between(v?.weight_kg, 40, 150) && between(v?.body_fat_pct, 5, 35) && between(v?.weekly_loss_kg, 0, 1) && DATE_RE.test(v?.date ?? "") && v.date > today
       ? { weight_kg: v.weight_kg, body_fat_pct: v.body_fat_pct, date: v.date, weekly_loss_kg: v.weekly_loss_kg }

@@ -63,7 +63,7 @@ app.get("/r/:token", async (c) => {
   const cfg = await Config.load(db);
   const programStart = cfg.get("program", today).start;
   const from = addDays(today, -13);
-  const [types, days, food, briefs, sets, targets, firstWeight] = await db.batch([
+  const [types, days, food, briefs, sets, targets, firstWeight, habitTicks] = await db.batch([
     db.prepare("SELECT date, day_type FROM day WHERE day_type IS NOT NULL AND date >= ?").bind(programStart),
     db.prepare("SELECT date, weight_kg, day_type FROM day WHERE date >= ?").bind(from),
     db.prepare("SELECT date, SUM(protein_g) AS protein_g FROM food_entry WHERE date >= ? GROUP BY date").bind(from),
@@ -71,7 +71,9 @@ app.get("/r/:token", async (c) => {
     db.prepare("SELECT date, COUNT(*) AS n FROM session_set WHERE date >= ? GROUP BY date").bind(from),
     db.prepare("SELECT effective_from, protein_g FROM target_set ORDER BY effective_from"),
     db.prepare("SELECT weight_kg FROM day WHERE weight_kg IS NOT NULL ORDER BY date LIMIT 1"),
+    db.prepare("SELECT date, COUNT(*) AS n FROM habit_tick WHERE date >= ? GROUP BY date").bind(from),
   ]);
+  const habitsDone = new Map((habitTicks.results as { date: string; n: number }[]).map((r) => [r.date, r.n]));
   const typeMap = new Map((types.results as { date: string; day_type: DayType }[]).map((r) => [r.date, r.day_type]));
   const dayBy = new Map((days.results as { date: string; weight_kg: number | null }[]).map((r) => [r.date, r]));
   const foodBy = new Map((food.results as { date: string; protein_g: number }[]).map((r) => [r.date, r.protein_g]));
@@ -94,6 +96,8 @@ app.get("/r/:token", async (c) => {
       sets_done: setsBy.get(d) ?? 0,
       sets_planned: brief ? brief.session.exercises.reduce((n, e) => n + e.sets, 0) : 0,
       session: brief?.session.title ?? null,
+      habits_done: habitsDone.get(d) ?? 0,
+      habits_total: cfg.get("habits", d).length,
     });
   }
   const snapshot = await loadDay(db, today);
@@ -169,7 +173,8 @@ async function loadDay(db: D1Database, date: string) {
   // The rules and checklist that were in force on this day, not today's.
   const rules = cfg.get("rules", date);
   const checklist = cfg.get("checklist", date);
-  const [day, entries, targets, weights, types, brief, sets] = await db.batch([
+  const habits = cfg.get("habits", date);
+  const [day, entries, targets, weights, types, brief, sets, ticks] = await db.batch([
     db.prepare("SELECT date, weight_kg, notes, day_type, steps, sleep_hours, lights_out FROM day WHERE date = ?").bind(date),
     db.prepare("SELECT * FROM food_entry WHERE date = ? ORDER BY id").bind(date),
     db
@@ -187,7 +192,9 @@ async function loadDay(db: D1Database, date: string) {
     db
       .prepare("SELECT exercise_idx, set_idx, reps, weight_kg FROM session_set WHERE date = ? ORDER BY exercise_idx, set_idx")
       .bind(date),
+    db.prepare("SELECT key FROM habit_tick WHERE date = ?").bind(date),
   ]);
+  const ticked = new Set((ticks.results as { key: string }[]).map((r) => r.key));
 
   const rows = entries.results as FoodRow[];
   const done = new Set(rows.map((r) => r.checklist_key).filter(Boolean));
@@ -269,6 +276,9 @@ async function loadDay(db: D1Database, date: string) {
     },
     entries: rows,
     checklist: checklist.map((item) => ({ ...item, done: done.has(item.key) })),
+    // Daily habits: ticked, seen by the coach and on the
+    // partner page, but not part of whether the day can be closed.
+    habits: habits.map((h) => ({ ...h, done: ticked.has(h.key) })),
   };
 }
 
@@ -414,6 +424,15 @@ app.post("/v1/day/:date/brief", async (c) => {
   }
 
   const from = addDays(date, -7);
+  const briefCfgEarly = await Config.load(c.env.DB);
+  const habitRows = await c.env.DB.prepare("SELECT date, key FROM habit_tick WHERE date >= ? AND date < ?")
+    .bind(from, date)
+    .all<{ date: string; key: string }>();
+  const habitLabels = new Map(briefCfgEarly.get("habits", date).map((h) => [h.key, h.label]));
+  const habitsBy = new Map<string, string[]>();
+  for (const r of habitRows.results) {
+    habitsBy.set(r.date, [...(habitsBy.get(r.date) ?? []), habitLabels.get(r.key) ?? r.key]);
+  }
   const [days, food, briefs, pastSets] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT date, weight_kg, day_type, steps, sleep_hours, lights_out FROM day WHERE date >= ? AND date < ?").bind(from, date),
     c.env.DB.prepare(
@@ -465,6 +484,7 @@ app.post("/v1/day/:date/brief", async (c) => {
       kcal: foodBy.get(d)?.kcal ?? 0,
       protein_g: Math.round(foodBy.get(d)?.protein_g ?? 0),
       planned_session: briefBy.get(d)?.session.title ?? null,
+      habits_done: habitsBy.get(d) ?? [],
       steps: dayBy.get(d)?.steps ?? null,
       sleep_hours: dayBy.get(d)?.sleep_hours ?? null,
       lights_out: dayBy.get(d)?.lights_out ?? null,
@@ -537,6 +557,19 @@ app.post("/v1/day/:date/session/set", async (c) => {
     await c.env.DB.prepare("DELETE FROM session_set WHERE date = ? AND exercise_idx = ? AND set_idx = ?")
       .bind(date, body.exercise, body.set)
       .run();
+  }
+  return c.json(await loadDay(c.env.DB, date));
+});
+
+app.post("/v1/day/:date/habit/:key", async (c) => {
+  const date = c.req.param("date");
+  const key = c.req.param("key");
+  const cfg = await Config.load(c.env.DB);
+  if (!cfg.get("habits", date).some((h) => h.key === key)) return c.json({ error: "unknown habit" }, 404);
+  if (isLocked(date, todayKey())) return c.json({ error: "That day is locked." }, 409);
+  const removed = await c.env.DB.prepare("DELETE FROM habit_tick WHERE date = ? AND key = ?").bind(date, key).run();
+  if (!removed.meta.changes) {
+    await c.env.DB.prepare("INSERT INTO habit_tick (date, key) VALUES (?, ?)").bind(date, key).run();
   }
   return c.json(await loadDay(c.env.DB, date));
 });

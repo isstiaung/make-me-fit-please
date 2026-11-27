@@ -16,6 +16,7 @@ import {
   Checklist,
   CloseDay,
   Entries,
+  Habits,
   LogBox,
   Progress,
   Restart,
@@ -167,6 +168,8 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
                 </>
               )}
             </View>
+
+            <Habits day={day} onToggle={(key) => run(() => api.toggleHabit(date, key))} />
 
             <CloseDay day={day} onPick={(type) => run(() => api.closeDay(date, type))} />
           </>

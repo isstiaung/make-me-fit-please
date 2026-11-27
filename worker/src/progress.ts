@@ -158,6 +158,8 @@ export function progressRoutes(deps: Deps) {
     const monday = weekStart(today);
     const from = addDays(today, -20);
     const progress = await loadProgress(db, today);
+    const habitCounts = await db.prepare("SELECT date, COUNT(*) AS n FROM habit_tick WHERE date >= ? GROUP BY date").bind(from).all<{ date: string; n: number }>();
+    const habitsBy = new Map(habitCounts.results.map((r) => [r.date, r.n]));
     const [days, food, briefs, sets] = await db.batch([
       db.prepare("SELECT date, weight_kg, day_type, steps, sleep_hours, lights_out FROM day WHERE date >= ?").bind(from),
       db.prepare("SELECT date, SUM(kcal) AS kcal, SUM(protein_g) AS protein_g FROM food_entry WHERE date >= ? GROUP BY date").bind(from),
@@ -188,6 +190,7 @@ export function progressRoutes(deps: Deps) {
         steps: dayBy.get(d)?.steps ?? null,
         sleep_hours: dayBy.get(d)?.sleep_hours ?? null,
         lights_out: dayBy.get(d)?.lights_out ?? null,
+        habits_ticked: habitsBy.get(d) ?? 0,
         kcal_logged: foodBy.get(d)?.kcal ?? 0,
         protein_logged_g: Math.round(foodBy.get(d)?.protein_g ?? 0),
         session: brief?.session.title ?? null,

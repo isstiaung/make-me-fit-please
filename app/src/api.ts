@@ -73,6 +73,8 @@ export type Day = {
   totals: { kcal: number; protein_g: number };
   entries: FoodEntry[];
   checklist: ChecklistItem[];
+  /** Supplement slots: ticked but not part of closing the day. */
+  habits: { key: string; label: string; detail: string; done: boolean }[];
 };
 
 export type LogResult = {
@@ -229,6 +231,7 @@ export const api = {
     date: string,
     input: { exercise: number; set: number; done: boolean; reps?: number | null; weight_kg?: number | null },
   ) => request<Day>(`/v1/day/${date}/session/set`, { method: "POST", body: JSON.stringify(input) }),
+  toggleHabit: (date: string, key: string) => request<Day>(`/v1/day/${date}/habit/${key}`, { method: "POST" }),
   toggleChecklist: (date: string, key: string) =>
     request<Day>(`/v1/day/${date}/checklist/${key}`, { method: "POST" }),
   log: (date: string, input: { text?: string; image?: { media_type: "image/jpeg"; data: string } }) =>

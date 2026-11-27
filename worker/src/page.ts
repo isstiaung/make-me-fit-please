@@ -12,6 +12,8 @@ export type PageDay = {
   sets_done: number;
   sets_planned: number;
   session: string | null;
+  habits_done: number;
+  habits_total: number;
 };
 
 export type PageData = {
@@ -66,6 +68,7 @@ export function renderPage(d: PageData): string {
         day.weight_kg != null ? `${day.weight_kg.toFixed(1)} kg` : "No weigh-in",
         `Protein ${day.protein_g}/${day.protein_target}g`,
         day.sets_planned ? `${day.sets_done}/${day.sets_planned} sets` : "No session planned",
+        ...(day.habits_total ? [`Habits ${day.habits_done}/${day.habits_total}`] : []),
       ];
       return `<li class="${cls}"><div><strong>${esc(fmt(day.date))}</strong><span class="tag">${esc(label)}</span></div>
 <p>${day.session ? `${esc(day.session)} · ` : ""}${evidence.map(esc).join(" · ")}</p></li>`;

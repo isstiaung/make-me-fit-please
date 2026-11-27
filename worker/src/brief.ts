@@ -55,6 +55,8 @@ export type BriefContext = {
     kcal: number;
     protein_g: number;
     planned_session: string | null;
+    /** Daily habits the person ticked. */
+    habits_done: string[];
     steps: number | null;
     sleep_hours: number | null;
     lights_out: string | null;

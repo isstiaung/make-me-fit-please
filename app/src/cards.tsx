@@ -21,6 +21,7 @@ import type { HealthState } from "./health";
 import { sendOnWhatsApp } from "./share";
 import { briefPhase } from "./briefPhase";
 import { c, f } from "./theme";
+import { Icon } from "./ui";
 
 export function Restart({ day }: { day: Day }) {
   if (day.day_type || day.standing.misses_before_today < 2) return null;
@@ -512,6 +513,42 @@ export function Checklist({ day, onToggle }: { day: Day; onToggle: (key: string)
   );
 }
 
+/** Supplement slots: one tap each. */
+export function Habits({ day, onToggle }: { day: Day; onToggle: (key: string) => void }) {
+  if (!day.habits.length) return null;
+  const done = day.habits.filter((h) => h.done).length;
+  return (
+    <View style={s.card}>
+      <View style={s.rowBetween}>
+        <Text style={s.cardTitle}>Daily habits</Text>
+        <Text style={s.dim}>
+          {done} of {day.habits.length}
+        </Text>
+      </View>
+      {day.habits.map((h, n) => (
+        <Pressable
+          key={h.key}
+          style={[s.habit, n > 0 && s.habitRule]}
+          onPress={() => onToggle(h.key)}
+          disabled={day.locked}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: h.done }}
+        >
+          <Icon
+            name={h.done ? "check-circle" : "checkbox-blank-circle-outline"}
+            size={26}
+            color={h.done ? c.accent : c.dim}
+          />
+          <View style={s.flex}>
+            <Text style={s.entryName}>{h.label}</Text>
+            {!!h.detail && <Text style={s.dim}>{h.detail}</Text>}
+          </View>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 export function LogBox(props: {
   date: string;
   onLogged: (day: Day) => void;
@@ -689,6 +726,8 @@ export const s = StyleSheet.create({
     justifyContent: "center",
   },
   setChipText: { color: c.text, fontSize: 15, fontFamily: f.bold },
+  habit: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 },
+  habitRule: { borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10 },
   option: {
     borderColor: c.line,
     borderWidth: 1,
