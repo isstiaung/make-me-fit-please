@@ -51,9 +51,14 @@ export function clampTargets(
   current: { kcal: number; protein_g: number; steps: number },
   proposed: Review["targets"],
   dietBreak: boolean,
+  /** True when last week was a maintenance week and this one is not. */
+  leavingBreak = false,
 ) {
   const kcal = dietBreak
     ? Math.max(KCAL_FLOOR, Math.min(2700, proposed.kcal))
+    : leavingBreak
+      ? // Back to the deficit in one step, but never above where maintenance was.
+        Math.max(KCAL_FLOOR, Math.min(current.kcal, proposed.kcal))
     : Math.max(
         KCAL_FLOOR,
         Math.min(current.kcal + KCAL_MAX_STEP, Math.max(current.kcal - KCAL_MAX_STEP, proposed.kcal)),

@@ -116,7 +116,7 @@ export function profileRoutes(deps: Deps) {
   // One calendar month: how each day was closed, and what was trained on it.
   app.get("/calendar/:month", async (c) => {
     const month = c.req.param("month");
-    if (!/^\d{4}-\d{2}$/.test(month)) return c.json({ error: "month must look like 2026-12" }, 400);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ error: "month must look like 2026-12" }, 400);
     const today = deps.todayKey();
     const cfg = await Config.load(c.env.DB);
     const programStart = cfg.get("program", today).start;

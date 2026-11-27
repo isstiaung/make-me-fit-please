@@ -64,6 +64,8 @@ export type Day = {
   weight_kg: number | null;
   notes: string | null;
   day_type: DayType | null;
+  /** Why a day that had been closed is open again. Null once it is closed. */
+  reopened_note: string | null;
   steps: number | null;
   sleep_hours: number | null;
   lights_out: string | null;
@@ -151,7 +153,8 @@ export type Progress = {
   goal: Goal;
   stake: {
     owed_inr: number;
-    weeks: { week_start: string; misses: number; owed_inr: number; settled: boolean }[];
+    /** owed_inr is the week's total; remaining_inr is what is still unpaid. */
+    weeks: { week_start: string; misses: number; owed_inr: number; paid_inr: number; remaining_inr: number; settled: boolean }[];
   };
 };
 
@@ -236,7 +239,8 @@ export const api = {
     request<Progress>(`/v1/measurement/${date}`, { method: "PUT", body: JSON.stringify(body) }),
   setBenchmark: (date: string, body: Omit<Benchmark, "date">) =>
     request<Progress>(`/v1/benchmark/${date}`, { method: "PUT", body: JSON.stringify(body) }),
-  settleWeek: (week: string) => request<Progress>(`/v1/stake/${week}/settle`, { method: "POST" }),
+  settleWeek: (week: string, paid: boolean) =>
+    request<Progress>(`/v1/stake/${week}/settle`, { method: "POST", body: JSON.stringify({ paid }) }),
   writeReview: () => request<Progress>("/v1/review", { method: "POST", body: "{}" }),
   day: (date: string) => request<Day>(`/v1/day/${date}`),
   setWeight: (date: string, weight_kg: number) =>

@@ -5,7 +5,7 @@ import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, Text, TextInp
 import { api, type ChecklistDef, type ReminderId, type Rules, type Settings } from "./api";
 import { openAppSettings, setPhoneAlarm } from "./alarm";
 import { useDay } from "./DayContext";
-import { fromKey } from "./dates";
+import { fromKey, toKey } from "./dates";
 import { c, f } from "./theme";
 import { useLoad } from "./useLoad";
 import { IconButton, LoadNotice, Tap } from "./ui";
@@ -52,13 +52,14 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
       {saved && !error && <Text style={s.saved}>{saved}</Text>}
       {data && (
         <>
-          <Targets data={data} save={save} />
+          {/* Keyed by what they show, so a form starts again from the stored values after a save or a cancelled change. */}
+          <Targets key={`targets-${data.targets_pending?.effective_from ?? data.targets.effective_from}`} data={data} save={save} />
           <GoalCard data={data} save={save} />
           <RemindersCard data={data} save={save} />
           <ProfileCard data={data} save={save} />
           <ChecklistCard data={data} save={save} />
           <HabitsCard data={data} save={save} />
-          <RulesCard data={data} save={save} onCancel={() => run(api.cancelRuleChange)} />
+          <RulesCard key={`rules-${data.rules_pending?.from ?? "current"}`} data={data} save={save} onCancel={() => run(api.cancelRuleChange)} />
           <ProgramCard data={data} save={save} />
           <BackupCard />
         </>
@@ -345,7 +346,7 @@ function BackupCard() {
     setState("busy");
     try {
       const data = await api.exportAll();
-      const file = new File(Paths.cache, `fit-export-${new Date().toISOString().slice(0, 10)}.json`);
+      const file = new File(Paths.cache, `fit-export-${toKey(new Date())}.json`);
       if (file.exists) file.delete();
       file.create();
       file.write(JSON.stringify(data));

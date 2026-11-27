@@ -3,10 +3,16 @@ import type { Brief } from "./brief";
 import { Config, profileText } from "./config";
 import { clampTargets, writeReview, type Review } from "./review";
 import { stakeLedger } from "./stake";
-import { dayStatus } from "./status";
+import { dayStatus, validDate } from "./status";
 import { addDays, standing, weekStart, type DayType } from "./streak";
 
 export const HEIGHT_CM = 180;
+
+/** How a day is described to the coach: its type if kept, otherwise its status. */
+export function describeDay(date: string, type: DayType | null, today: string, programStart: string): string {
+  const status = dayStatus(date, type, { today, programStart });
+  return status === "kept" && type ? type : status;
+}
 
 /** US Navy estimate for men, from waist, neck and height in centimetres. */
 export function bodyFatPct(waist_cm: number | null, neck_cm: number | null): number | null {
@@ -22,7 +28,7 @@ type Deps = {
   coachFailure: (e: unknown) => { error: string; status: 422 | 429 | 502 | 503 } | null;
 };
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DATE_RE = { test: validDate };
 const num = (v: unknown, min: number, max: number) =>
   v == null || v === "" ? null : typeof v === "number" && v >= min && v <= max ? v : undefined;
 
@@ -33,16 +39,19 @@ export async function loadLedger(db: D1Database, today: string, cfg: Config) {
     db.prepare("SELECT week_start, amount_inr, settled_at FROM stake_settlement"),
   ]);
   const typeMap = new Map((types.results as { date: string; day_type: DayType }[]).map((r) => [r.date, r.day_type]));
-  const paid = new Map((settled.results as { week_start: string; amount_inr: number }[]).map((r) => [r.week_start, r]));
+  const paid = new Map((settled.results as { week_start: string; amount_inr: number }[]).map((r) => [r.week_start, r.amount_inr]));
   // Yesterday can still be closed today, so only locked days count.
-  const weeks = stakeLedger(typeMap, start, addDays(today, -2), (d) => cfg.get("rules", d)).map((w) => ({
-    ...w,
-    settled: paid.has(w.week_start),
-  }));
+  // A payment covers the amount that was owed when it was made. A fine that lands in the week
+  // afterwards (Saturday and Sunday lock after a Sunday review) is still owed.
+  const weeks = stakeLedger(typeMap, start, addDays(today, -2), (d) => cfg.get("rules", d)).map((w) => {
+    const paid_inr = Math.min(paid.get(w.week_start) ?? 0, w.owed_inr);
+    const remaining_inr = w.owed_inr - paid_inr;
+    return { ...w, paid_inr, remaining_inr, settled: w.owed_inr > 0 && remaining_inr === 0 };
+  });
   return {
     typeMap,
     weeks,
-    owed_inr: weeks.filter((w) => !w.settled).reduce((n, w) => n + w.owed_inr, 0),
+    owed_inr: weeks.reduce((n, w) => n + w.remaining_inr, 0),
   };
 }
 
@@ -136,16 +145,22 @@ export function progressRoutes(deps: Deps) {
     return c.json(await loadProgress(c.env.DB, deps.todayKey()));
   });
 
-  // Marks a week's stake as paid, or unpaid if it already was.
+  // Records that everything owed for a week so far has been paid, or removes that record.
+  // The wanted state is sent, not toggled, so a double tap or a repeated request changes nothing.
   app.post("/stake/:week/settle", async (c) => {
     const week = c.req.param("week");
+    const body = await c.req.json<{ paid?: boolean }>().catch(() => ({}) as { paid?: boolean });
     const ledger = await loadLedger(c.env.DB, deps.todayKey(), await Config.load(c.env.DB));
     const row = ledger.weeks.find((w) => w.week_start === week);
     if (!row) return c.json({ error: "Nothing is owed for that week." }, 404);
-    if (row.settled) {
+    if (body.paid === false) {
       await c.env.DB.prepare("DELETE FROM stake_settlement WHERE week_start = ?").bind(week).run();
     } else {
-      await c.env.DB.prepare("INSERT INTO stake_settlement (week_start, amount_inr) VALUES (?, ?)").bind(week, row.owed_inr).run();
+      await c.env.DB.prepare(
+        "INSERT INTO stake_settlement (week_start, amount_inr) VALUES (?, ?) ON CONFLICT (week_start) DO UPDATE SET amount_inr = excluded.amount_inr, settled_at = datetime('now')",
+      )
+        .bind(week, row.owed_inr)
+        .run();
     }
     return c.json(await loadProgress(c.env.DB, deps.todayKey()));
   });
@@ -155,9 +170,15 @@ export function progressRoutes(deps: Deps) {
     if (!c.env.ANTHROPIC_API_KEY && !c.env.ANTHROPIC_AUTH_TOKEN) return c.json({ error: "coach is not configured" }, 503);
     const db = c.env.DB;
     const today = deps.todayKey();
-    const monday = weekStart(today);
+    // On a Monday, if last week was never reviewed, this review is last week's: it was simply
+    // written after midnight. Its targets then start today, not a week from now.
+    const thisMonday = weekStart(today);
+    const lastMonday = addDays(thisMonday, -7);
+    const lastReviewed = await db.prepare("SELECT 1 FROM review WHERE week_start = ?").bind(lastMonday).first();
+    const monday = today === thisMonday && !lastReviewed ? lastMonday : thisMonday;
     const from = addDays(today, -20);
     const progress = await loadProgress(db, today);
+    const programStart = (await Config.load(db)).get("program", today).start;
     const habitCounts = await db.prepare("SELECT date, COUNT(*) AS n FROM habit_tick WHERE date >= ? GROUP BY date").bind(from).all<{ date: string; n: number }>();
     const habitsBy = new Map(habitCounts.results.map((r) => [r.date, r.n]));
     const [days, food, briefs, sets] = await db.batch([
@@ -186,7 +207,8 @@ export function progressRoutes(deps: Deps) {
       daily.push({
         date: d,
         weight_kg: dayBy.get(d)?.weight_kg ?? null,
-        closed_as: dayBy.get(d)?.day_type ?? (d < today ? "miss" : "open"),
+        // The same status the app and the partner page use: practice and still-open days are not misses.
+        closed_as: describeDay(d, (dayBy.get(d)?.day_type as DayType | null | undefined) ?? null, today, programStart),
         steps: dayBy.get(d)?.steps ?? null,
         sleep_hours: dayBy.get(d)?.sleep_hours ?? null,
         lights_out: dayBy.get(d)?.lights_out ?? null,
@@ -229,7 +251,9 @@ export function progressRoutes(deps: Deps) {
       return c.json({ error: failure.error }, failure.status);
     }
 
-    review.targets = clampTargets(current, review.targets, review.diet_break);
+    // Coming off a maintenance week, calories may return to the deficit in one step.
+    const leavingBreak = progress.reviews[0]?.diet_break === true && !review.diet_break;
+    review.targets = clampTargets(current, review.targets, review.diet_break, leavingBreak);
     // Next week's targets are always written, changed or not, so rewriting the review
     // replaces what an earlier run set and never removes a row it did not create.
     const nextMonday = addDays(monday, 7);

@@ -254,14 +254,14 @@ export function TrainScreen() {
 }
 
 export function EatScreen() {
-  const { date, isToday, run, setDay, setError } = useDay();
+  const { date, isToday, run, setDay, setError, reload } = useDay();
   return (
     <DayScreen title="Eat">
       {(day) => (
         <>
           <Progress day={day} kcalTarget={isToday ? day.week_budget.suggested_today_kcal : day.targets.kcal} />
           <Checklist day={day} onToggle={(key) => run(() => api.toggleChecklist(date, key), (d) => guessChecklist(d, key))} />
-          <LogBox date={date} onLogged={setDay} onError={setError} />
+          {!day.locked && <LogBox date={date} onLogged={setDay} onError={setError} onFailed={reload} />}
           <Entries
             day={day}
             onDelete={(id) => run(() => api.deleteEntry(id))}

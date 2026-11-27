@@ -1,3 +1,4 @@
+import { File, Paths } from "expo-file-system";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import type { Day, ReminderId, Reminders } from "./api";
@@ -45,7 +46,9 @@ const ANCHORS: Anchor[] = [
     everyMin: 20,
     times: 3,
     channel: "anchors",
-    cleared: (d) => d.checklist.some((i) => i.key === "whey_1" && i.done),
+    // Answered by finishing the workout or ticking any whey item, whatever its key, so
+    // renaming or re-adding the checklist item cannot leave this reminder unanswerable.
+    cleared: (d) => d.workout.status === "finished" || d.checklist.some((i) => i.done && /whey/i.test(i.label)),
   },
   {
     id: "meal",
@@ -125,11 +128,43 @@ function anchors(): Anchor[] {
  * scheduled is cleared so old times and switched-off reminders do not linger.
  */
 export async function applyReminderSettings(reminders: Reminders): Promise<void> {
-  const changed = JSON.stringify(reminders) !== JSON.stringify(overrides);
+  // Compared with what was last applied on this phone, so a normal launch cancels nothing.
+  const before = overrides ?? readSaved();
+  const changed = JSON.stringify(reminders) !== JSON.stringify(before);
   overrides = reminders;
-  if (!enabled || !changed) return;
+  if (!enabled) return;
+  writeSaved(reminders);
+  if (!changed) return;
   await Notifications.cancelAllScheduledNotificationsAsync();
   futureScheduledFor = null;
+}
+
+/** Uses the settings last saved on this phone, for when the backend cannot be reached. False if there are none. */
+export async function useSavedReminderSettings(): Promise<boolean> {
+  if (overrides) return true;
+  const saved = readSaved();
+  if (!saved) return false;
+  overrides = saved;
+  return true;
+}
+
+const savedFile = () => new File(Paths.document, "reminders.json");
+function readSaved(): Reminders | null {
+  try {
+    const file = savedFile();
+    return file.exists ? (JSON.parse(file.textSync()) as Reminders) : null;
+  } catch {
+    return null;
+  }
+}
+function writeSaved(reminders: Reminders) {
+  try {
+    const file = savedFile();
+    if (!file.exists) file.create();
+    file.write(JSON.stringify(reminders));
+  } catch {
+    // Not being able to remember the settings only costs a reschedule on the next launch.
+  }
 }
 
 const DAYS_AHEAD = 7;

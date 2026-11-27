@@ -49,7 +49,8 @@ function useElapsed(day: Day): number {
  */
 export function Workout({ day, onChange, onError }: Props) {
   const session = day.brief!.session;
-  const status = day.workout.status;
+  // A workout left running on a day that has since locked is shown as it ended, not as live.
+  const status = day.locked && day.workout.status === "active" ? "finished" : day.workout.status;
   const elapsed = useElapsed(day);
   const p = day.session_progress;
   const volume = day.session_sets.reduce((kg, s) => kg + (s.weight_kg ?? 0) * (s.reps ?? 0), 0);

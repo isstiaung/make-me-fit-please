@@ -232,6 +232,14 @@ export function CloseDay({ day, onPick }: { day: Day; onPick: (type: DayType | n
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>{day.locked ? "This day is locked" : "Close the day"}</Text>
+      {day.reopened_note && !day.locked && (
+        <View style={s.reopened}>
+          <Icon name="alert-circle-outline" size={22} color={c.warn} />
+          <Text style={[s.body, s.flex]}>
+            {day.reopened_note} Close it again once it qualifies, or it becomes a miss when the day locks.
+          </Text>
+        </View>
+      )}
       {DAY_OPTIONS.map((o) => {
         const on = day.day_type === o.type;
         // The backend says which types this day qualifies for and, if not, what is missing.
@@ -273,7 +281,11 @@ export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => Prom
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
 
-  useEffect(() => setEditing(false), [day.date]);
+  // A new day starts with an empty box: yesterday's number must never be one tap from being saved again.
+  useEffect(() => {
+    setEditing(false);
+    setValue("");
+  }, [day.date]);
 
   const save = async () => {
     const kg = Number(value.replace(",", "."));
@@ -372,6 +384,7 @@ export function Checklist({ day, onToggle }: { day: Day; onToggle: (key: string)
           <Tap
             key={item.key}
             style={[s.gridItem, item.done && s.chipOn]}
+            disabled={day.locked}
             onPress={() => onToggle(item.key)}
             accessibilityRole="checkbox"
             accessibilityState={{ checked: item.done }}
@@ -434,6 +447,8 @@ export function LogBox(props: {
   date: string;
   onLogged: (day: Day) => void;
   onError: (message: string) => void;
+  /** Called after a failed log, to reload the day. */
+  onFailed: () => void;
 }) {
   const [text, setText] = useState("");
   // idle: waiting for input. sending: the coach is estimating. logged: done, with what it assumed.
@@ -456,6 +471,9 @@ export function LogBox(props: {
     } catch (e) {
       props.onError((e as Error).message);
       setState({ status: "idle" });
+      // The entries may have been saved even though the reply was lost; show what is stored
+      // before the person sends the same meal again.
+      props.onFailed();
     }
   };
 
@@ -580,6 +598,7 @@ export function Entries(props: {
           )}
           <Tap
             hitSlop={10}
+            disabled={day.locked}
             onPress={() =>
               Alert.alert("Remove entry?", e.description, [
                 { text: "Keep", style: "cancel" },
@@ -662,6 +681,7 @@ export const s = StyleSheet.create({
     justifyContent: "center",
   },
   setChipText: { color: c.text, fontSize: 15, fontFamily: f.bold },
+  reopened: { flexDirection: "row", gap: 10, backgroundColor: c.warnBg, borderRadius: 12, padding: 12 },
   habit: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 },
   habitRule: { borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10 },
   option: {

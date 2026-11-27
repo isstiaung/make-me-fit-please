@@ -1,8 +1,15 @@
+import { AppState } from "react-native";
 import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { api, type Day } from "./api";
 import { toKey } from "./dates";
 import { connectHealth, healthState, syncHealth, type HealthState } from "./health";
-import { applyReminderSettings, setupNotifications, syncNotifications, type ReminderState } from "./notifications";
+import {
+  applyReminderSettings,
+  setupNotifications,
+  syncNotifications,
+  useSavedReminderSettings,
+  type ReminderState,
+} from "./notifications";
 import { syncReducer, type Sync } from "./sync";
 import { refreshWidget } from "./widget/task-handler";
 
@@ -59,7 +66,12 @@ export function DayProvider({ children }: { children: ReactNode }) {
   // The last day the backend actually sent. A guess is shown on top of it and, if the change
   // fails, the screen returns to this at once, with or without a connection.
   const confirmed = useRef<Day | null>(null);
+  // The day being viewed, readable from replies that arrive later. A reply about another day
+  // (a slow load, or a food log finished after the person moved on) is never put on screen.
+  const viewing = useRef(date);
+  viewing.current = date;
   const show = useCallback((fromBackend: Day) => {
+    if (fromBackend.date !== viewing.current) return;
     confirmed.current = fromBackend;
     setDay(fromBackend);
   }, []);
@@ -81,12 +93,17 @@ export function DayProvider({ children }: { children: ReactNode }) {
   }, [date, load]);
 
   const refreshReminders = useCallback(async () => {
+    let known = false;
     try {
       await applyReminderSettings((await api.settings()).reminders);
+      known = true;
     } catch {
-      // Offline or failing: the reminders already scheduled stay as they are.
+      // Offline or failing: fall back to the settings last saved on this phone.
+      known = await useSavedReminderSettings();
     }
-    setRemindersReady((n) => n + 1);
+    // With no settings at all, nothing is rescheduled: what is already scheduled stays, and
+    // reminders the person switched off are not brought back at their default times.
+    if (known) setRemindersReady((n) => n + 1);
   }, []);
 
   useEffect(() => {
@@ -112,12 +129,39 @@ export function DayProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadedDate, isToday]);
 
-  // Keep the reminders and the home-screen widget in step with what is on screen.
+  // Coming back to the app: if the calendar day has changed while it sat in memory, follow it
+  // (so a morning weigh-in can never land on yesterday); otherwise refresh the day and the
+  // watch data, which may both have moved on.
+  const today = useRef(toKey(new Date()));
   useEffect(() => {
-    if (!day || remindersReady === 0) return;
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      const now = toKey(new Date());
+      if (now !== today.current) {
+        const wasOnToday = viewing.current === today.current;
+        today.current = now;
+        if (wasOnToday) setDate(now);
+        return;
+      }
+      load(viewing.current, true).then(() => {
+        if (viewing.current === now && confirmed.current) pullHealth(confirmed.current);
+      });
+    });
+    return () => subscription.remove();
+  }, [load, pullHealth]);
+
+  // Keep the reminders and the home-screen widget in step with today, whichever day is on screen.
+  useEffect(() => {
+    if (!day || remindersReady === 0 || day.date !== toKey(new Date())) return;
     syncNotifications(day).catch(() => {});
     refreshWidget(day);
   }, [day, remindersReady]);
+  useEffect(() => {
+    const now = toKey(new Date());
+    if (remindersReady === 0 || !loadedDate || loadedDate === now) return;
+    // Looking at another day: reminders are still scheduled from today's data.
+    api.day(now).then((todayData) => syncNotifications(todayData)).catch(() => {});
+  }, [loadedDate, remindersReady]);
 
   // Counts changes in flight. An answer is only shown if no newer change has started since,
   // so a slow reply to an earlier tap can never undo a later one on screen.
@@ -164,7 +208,11 @@ export function DayProvider({ children }: { children: ReactNode }) {
           setSaveError(null);
           dispatchSync("acknowledged");
         },
-        reload: () => load(date),
+        // Pull to refresh also re-reads the watch.
+        reload: async () => {
+          await load(date);
+          if (date === toKey(new Date()) && confirmed.current) pullHealth(confirmed.current);
+        },
         run,
         sync: syncState.sync,
         reminders,

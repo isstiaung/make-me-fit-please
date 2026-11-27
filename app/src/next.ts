@@ -8,6 +8,7 @@ export type NextStep = { text: string; detail: string; go: "home" | "train" | "e
 export function nextStep(day: Day, now: Date): NextStep {
   const hour = now.getHours() + now.getMinutes() / 60;
   if (day.day_type) return { text: "Day kept", detail: TYPE_LABEL[day.day_type], go: "home" };
+  if (day.reopened_note) return { text: "Close again", detail: "This day was reopened. See why below", go: "home" };
   if (day.weight_kg == null) return { text: "Weigh in", detail: "Then your plan for today is written", go: "home" };
   if (!day.brief) return { text: "Get your plan", detail: "Say where you are training today", go: "train" };
   const p = day.session_progress;

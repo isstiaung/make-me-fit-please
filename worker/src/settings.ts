@@ -17,7 +17,7 @@ import {
 type Env = { DB: D1Database };
 type Deps = { todayKey: () => string };
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+import { validDate } from "./status";
 const between = (v: unknown, min: number, max: number): v is number => typeof v === "number" && v >= min && v <= max;
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
 
@@ -62,7 +62,7 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
         }))
       : "Up to 12 habits, each with a name.",
   goal: (v: Goal, today) =>
-    between(v?.weight_kg, 40, 150) && between(v?.body_fat_pct, 5, 35) && between(v?.weekly_loss_kg, 0, 1) && DATE_RE.test(v?.date ?? "") && v.date > today
+    between(v?.weight_kg, 40, 150) && between(v?.body_fat_pct, 5, 35) && between(v?.weekly_loss_kg, 0, 1) && validDate(v?.date) && v.date > today
       ? { weight_kg: v.weight_kg, body_fat_pct: v.body_fat_pct, date: v.date, weekly_loss_kg: v.weekly_loss_kg }
       : "Goal weight must be 40 to 150kg, body fat 5 to 35%, weekly loss 0 to 1kg, and the date in the future.",
   profile: (v: Profile) =>
@@ -77,7 +77,7 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
   },
   program: (v: Program, today, current) => {
     if (today >= current.start) return "The program has started, so its start date can no longer be moved.";
-    return DATE_RE.test(v?.start ?? "") && v.start >= today ? { start: v.start } : "The start date must be today or later.";
+    return validDate(v?.start) && v.start >= today ? { start: v.start } : "The start date must be a real date, today or later.";
   },
 };
 
@@ -132,6 +132,13 @@ export function settingsRoutes(deps: Deps) {
        ON CONFLICT (effective_from) DO UPDATE SET kcal = excluded.kcal, protein_g = excluded.protein_g, steps = excluded.steps, reason = excluded.reason`,
     )
       .bind(addDays(today, 1), Math.round(v.kcal), Math.round(v.protein_g), Math.round(v.steps))
+      .run();
+    // A target set by hand holds until the next Sunday review changes it, so rows already
+    // dated later (the seeded start, or the coach's next Monday) take the same numbers.
+    await c.env.DB.prepare(
+      "UPDATE target_set SET kcal = ?, protein_g = ?, steps = ?, reason = 'Set by hand in Settings' WHERE effective_from > ?",
+    )
+      .bind(Math.round(v.kcal), Math.round(v.protein_g), Math.round(v.steps), addDays(today, 1))
       .run();
     return c.json(await snapshot(c.env.DB, today));
   });

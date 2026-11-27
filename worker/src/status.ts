@@ -40,6 +40,13 @@ export function dayStatus(date: string, type: DayType | null, ctx: StatusContext
   return "miss";
 }
 
+/** A real calendar date in YYYY-MM-DD form: 2026-02-31 and 2026-13-01 are refused. */
+export function validDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 /** A day can be closed, changed or reopened until the end of the following day. */
 export function isLocked(date: string, today: string): boolean {
   return date < addDays(today, -1);
@@ -75,6 +82,7 @@ export const proteinNeeded = (target: number, rules: Rules) => Math.ceil(target 
 
 /** The first thing standing between this day and being closed as `type`, or null. */
 export function closeBlocker(type: DayType, f: CloseFacts, rules: Rules): string | null {
+  if (f.date > f.today) return "That day has not happened yet.";
   if (isLocked(f.date, f.today)) {
     return "That day is locked. A day can be closed or changed until the end of the next day.";
   }

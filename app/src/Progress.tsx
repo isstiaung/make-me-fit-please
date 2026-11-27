@@ -9,6 +9,7 @@ import {
   View,
 } from "react-native";
 import { api, type Benchmark, type Progress as Data } from "./api";
+import { useDay } from "./DayContext";
 import { fromKey } from "./dates";
 import { Photos } from "./Photos";
 import { sendOnWhatsApp } from "./share";
@@ -29,7 +30,14 @@ const VERDICT = {
 } as const;
 
 export function ProgressScreen() {
-  const { state, data, error, reload: load, run, refresh, refreshing } = useLoad(api.progress);
+  const { state, data, reload: load, run: save, refresh, refreshing } = useLoad(api.progress);
+  const { reload: reloadDay } = useDay();
+  // Measurements, benchmarks and the review change what Home says is due, so the day is refreshed too.
+  const run = async (action: () => Promise<Data>) => {
+    const ok = await save(action);
+    if (ok) reloadDay();
+    return ok;
+  };
 
   return (
     <ScrollView
@@ -52,7 +60,7 @@ export function ProgressScreen() {
           <Measurements data={data} onSave={(b) => run(() => api.setMeasurement(data.today, b))} />
           <Benchmarks data={data} onSave={(b) => run(() => api.setBenchmark(data.today, b))} />
           <Photos today={data.today} />
-          <Stake data={data} onSettle={(week) => run(() => api.settleWeek(week))} />
+          <Stake data={data} onSettle={(week, paid) => run(() => api.settleWeek(week, paid))} />
           <ReviewCard data={data} onWrite={() => run(api.writeReview)} />
         </>
       )}
@@ -258,8 +266,15 @@ function Benchmarks(props: { data: Data; onSave: (b: Omit<Benchmark, "date">) =>
   );
 }
 
-function Stake({ data, onSettle }: { data: Data; onSettle: (week: string) => void }) {
+function Stake({ data, onSettle }: { data: Data; onSettle: (week: string, paid: boolean) => Promise<boolean> }) {
   const weeks = data.stake.weeks.filter((w) => w.owed_inr > 0);
+  const [busy, setBusy] = useState<string | null>(null);
+  const settle = async (week: string, paid: boolean) => {
+    if (busy) return;
+    setBusy(week);
+    await onSettle(week, paid);
+    setBusy(null);
+  };
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>Stake</Text>
@@ -274,10 +289,11 @@ function Stake({ data, onSettle }: { data: Data; onSettle: (week: string) => voi
               Week of {short(w.week_start)}: {inr(w.owed_inr)}
             </Text>
             <Text style={s.dim}>
-              {w.misses} missed · {w.settled ? "paid" : "not paid"}
+              {w.misses} missed,{" "}
+              {w.settled ? "paid" : w.paid_inr > 0 ? `${inr(w.paid_inr)} paid, ${inr(w.remaining_inr)} added since` : "not paid"}
             </Text>
           </View>
-          <Tap style={s.ghost} onPress={() => onSettle(w.week_start)}>
+          <Tap style={[s.ghost, busy === w.week_start && s.busy]} disabled={busy !== null} onPress={() => settle(w.week_start, !w.settled)}>
             <Text style={s.ghostText}>{w.settled ? "Undo" : "Mark paid"}</Text>
           </Tap>
         </View>
@@ -383,6 +399,7 @@ const s = StyleSheet.create({
   },
   buttonText: { color: c.accentInk, fontSize: 16, fontFamily: f.bold },
   off: { backgroundColor: c.line },
+  busy: { opacity: 0.5 },
   offText: { color: c.dim },
   ghost: {
     borderColor: c.line,
