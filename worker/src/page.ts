@@ -3,6 +3,7 @@ import type { StakeWeek } from "./stake";
 export type PageDay = {
   date: string;
   day_type: string | null;
+  practice: boolean;
   counted: boolean;
   weight_kg: number | null;
   protein_g: number;
@@ -22,6 +23,7 @@ export type PageData = {
   owed_inr: number;
   weeks: StakeWeek[];
   days: PageDay[];
+  program_start: string;
 };
 
 const esc = (v: unknown) =>
@@ -33,7 +35,9 @@ const fmt = (date: string) =>
 const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
 export function renderPage(d: PageData): string {
-  const headline = !d.started
+  const headline = d.today < d.program_start
+    ? `Starts ${fmt(d.program_start)}`
+    : !d.started
     ? "Not started yet"
     : d.misses_in_a_row > 0
       ? `${d.misses_in_a_row} missed day${d.misses_in_a_row === 1 ? "" : "s"} in a row`
@@ -45,8 +49,16 @@ export function renderPage(d: PageData): string {
 
   const rows = d.days
     .map((day) => {
-      const label = day.day_type ? TYPE[day.day_type] : day.counted ? "Miss" : day.date === d.today ? "Not closed yet" : "Not counted";
-      const cls = day.day_type ? "kept" : day.counted ? "miss" : "open";
+      const label = day.practice
+        ? "Practice"
+        : day.day_type
+          ? TYPE[day.day_type]
+          : day.counted
+            ? "Miss"
+            : day.date === d.today
+              ? "Not closed yet"
+              : "Not counted";
+      const cls = day.practice ? "open" : day.day_type ? "kept" : day.counted ? "miss" : "open";
       const evidence = [
         day.weight_kg != null ? `${day.weight_kg.toFixed(1)} kg` : "No weigh-in",
         `Protein ${day.protein_g}/${day.protein_target}g`,

@@ -180,6 +180,9 @@ function Restart({ day }: { day: Day }) {
 
 function Standing({ day }: { day: Day }) {
   const { streak, misses_before_today, started } = day.standing;
+  if (day.date < day.program_start) {
+    return <Text style={s.standing}>Practice day. Counting starts {longDate(day.program_start)}.</Text>;
+  }
   if (!started) return null;
   if (!day.day_type && misses_before_today >= 2) return null;
   if (!day.day_type && misses_before_today > 0) {

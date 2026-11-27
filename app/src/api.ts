@@ -41,6 +41,7 @@ export type Day = {
   weight_kg: number | null;
   notes: string | null;
   day_type: DayType | null;
+  program_start: string;
   standing: {
     streak: number;
     misses_before_today: number;

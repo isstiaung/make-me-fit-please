@@ -21,7 +21,12 @@ type Env = {
   ANTHROPIC_AUTH_TOKEN?: string;
   /** Long random string in the link given to the accountability partner. */
   VIEW_TOKEN?: string;
+  /** First day that counts. Earlier days are practice. */
+  PROGRAM_START?: string;
 };
+
+// Read from configuration on every request; the same for all of them.
+let programStart = "2026-12-10";
 
 // The protein anchor from docs/03-training-food-supplements.md. One tap each.
 const CHECKLIST = [
@@ -48,6 +53,11 @@ const app = new Hono<{ Bindings: Env }>();
 
 app.use("*", cors());
 
+app.use("*", async (c, next) => {
+  if (c.env.PROGRAM_START && DATE_RE.test(c.env.PROGRAM_START)) programStart = c.env.PROGRAM_START;
+  await next();
+});
+
 app.get("/", (c) => c.text("ok"));
 
 // Read-only progress page for the accountability partner. The token in the link is the only key.
@@ -57,7 +67,7 @@ app.get("/r/:token", async (c) => {
   const today = todayKey();
   const from = addDays(today, -13);
   const [types, days, food, briefs, sets, targets, firstWeight] = await db.batch([
-    db.prepare("SELECT date, day_type FROM day WHERE day_type IS NOT NULL"),
+    db.prepare("SELECT date, day_type FROM day WHERE day_type IS NOT NULL AND date >= ?").bind(programStart),
     db.prepare("SELECT date, weight_kg, day_type FROM day WHERE date >= ?").bind(from),
     db.prepare("SELECT date, SUM(protein_g) AS protein_g FROM food_entry WHERE date >= ? GROUP BY date").bind(from),
     db.prepare("SELECT date, body FROM brief WHERE date >= ?").bind(from),
@@ -81,6 +91,7 @@ app.get("/r/:token", async (c) => {
     list.push({
       date: d,
       day_type: typeMap.get(d) ?? null,
+      practice: d < programStart,
       // Today can still be closed, and days before the person started are not misses.
       counted: first !== undefined && d >= first && d < today,
       weight_kg: dayBy.get(d)?.weight_kg ?? null,
@@ -92,7 +103,7 @@ app.get("/r/:token", async (c) => {
     });
   }
   const snapshot = await loadDay(db, today);
-  const ledger = await loadLedger(db, today);
+  const ledger = await loadLedger(db, today, programStart);
   const weeks = ledger.weeks.filter((w) => !w.settled);
   return c.html(
     renderPage({
@@ -105,6 +116,7 @@ app.get("/r/:token", async (c) => {
       owed_inr: ledger.owed_inr,
       weeks,
       days: list,
+      program_start: programStart,
     }),
     200,
     { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" },
@@ -175,7 +187,7 @@ async function loadDay(db: D1Database, date: string) {
         "SELECT date, weight_kg FROM day WHERE weight_kg IS NOT NULL AND date <= ? AND date > date(?, '-7 days') ORDER BY date",
       )
       .bind(date, date),
-    db.prepare("SELECT date, day_type FROM day WHERE day_type IS NOT NULL AND date <= ?").bind(date),
+    db.prepare("SELECT date, day_type FROM day WHERE day_type IS NOT NULL AND date <= ? AND date >= ?").bind(date, programStart),
     db.prepare("SELECT body FROM brief WHERE date = ?").bind(date),
     db
       .prepare("SELECT exercise_idx, set_idx, reps, weight_kg FROM session_set WHERE date = ? ORDER BY exercise_idx, set_idx")
@@ -204,6 +216,7 @@ async function loadDay(db: D1Database, date: string) {
     weight_kg: dayRow?.weight_kg ?? null,
     notes: dayRow?.notes ?? null,
     day_type: dayRow?.day_type ?? null,
+    program_start: programStart,
     standing: standing(typeMap, date),
     max_floors_per_week: MAX_FLOORS_PER_WEEK,
     brief: parsedBrief,
@@ -551,6 +564,6 @@ app.get("/v1/weights", async (c) => {
   return c.json({ weights: rows.results.reverse() });
 });
 
-app.route("/v1", progressRoutes({ todayKey, coachFailure }));
+app.route("/v1", progressRoutes({ todayKey, coachFailure, programStart: () => programStart }));
 
 export default app;
