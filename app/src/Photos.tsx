@@ -3,7 +3,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Image, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { fromKey } from "./dates";
-import { c } from "./theme";
+import { c, f } from "./theme";
 
 // Progress photos never leave the phone: they are kept in the app's private folder and are
 // not uploaded, backed up to the server or shown on the partner page.
@@ -109,9 +109,9 @@ function Frame({ photo, caption }: { photo: Photo; caption: string }) {
 }
 
 const s = StyleSheet.create({
-  card: { backgroundColor: c.card, borderRadius: 16, padding: 16, gap: 12 },
-  title: { color: c.dim, fontSize: 12, fontWeight: "600", letterSpacing: 0.8, textTransform: "uppercase" },
-  dim: { color: c.dim, fontSize: 13 },
+  card: { backgroundColor: c.card, borderRadius: 22, padding: 18, gap: 12 },
+  title: { color: c.dim, fontSize: 14, fontFamily: f.semi },
+  dim: { color: c.dim, fontSize: 13, fontFamily: f.regular },
   block: { gap: 8 },
   pair: { flexDirection: "row", gap: 10 },
   frameWrap: { flex: 1, gap: 4 },
@@ -135,5 +135,5 @@ const s = StyleSheet.create({
     justifyContent: "center",
     alignSelf: "flex-start",
   },
-  buttonText: { color: c.text, fontSize: 15, fontWeight: "600" },
+  buttonText: { color: c.text, fontSize: 15, fontFamily: f.semi },
 });

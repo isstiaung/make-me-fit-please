@@ -12,7 +12,6 @@ import {
 } from "react-native";
 import { api, type Day } from "./api";
 import {
-  Body,
   BriefCard,
   Checklist,
   CloseDay,
@@ -27,7 +26,8 @@ import {
 import { useDay } from "./DayContext";
 import { label, longDate, shift } from "./dates";
 import { nextStep } from "./next";
-import { c } from "./theme";
+import { c, f } from "./theme";
+import { Icon, IconButton, Meter, WeekStrip } from "./ui";
 
 export type Tab = "home" | "train" | "eat" | "progress";
 
@@ -52,22 +52,14 @@ function DayScreen(props: { title?: string; right?: ReactNode; children: (day: D
           />
         }
       >
-        <View style={s.header}>
-          <Pressable hitSlop={12} onPress={() => setDate(shift(date, -1))}>
-            <Text style={s.nav}>‹</Text>
-          </Pressable>
-          <View style={s.headerText}>
-            <Text style={s.h1}>{props.title ?? label(date)}</Text>
-            <Text style={s.dim}>
-              {props.title ? `${label(date)} · ` : ""}
-              {longDate(date)}
-            </Text>
+        <View style={h.header}>
+          <View style={s.flex}>
+            <Text style={h.title}>{props.title ?? label(date)}</Text>
+            <Text style={h.date}>{props.title ? `${label(date)}, ${longDate(date)}` : longDate(date)}</Text>
           </View>
-          {props.right ?? (
-            <Pressable hitSlop={12} disabled={isToday} onPress={() => setDate(shift(date, 1))}>
-              <Text style={[s.nav, isToday && s.navOff]}>›</Text>
-            </Pressable>
-          )}
+          <IconButton name="chevron-left" label="Previous day" onPress={() => setDate(shift(date, -1))} />
+          <IconButton name="chevron-right" label="Next day" disabled={isToday} onPress={() => setDate(shift(date, 1))} />
+          {props.right}
         </View>
         {error && (
           <Pressable style={s.error} onPress={reload}>
@@ -84,104 +76,103 @@ function DayScreen(props: { title?: string; right?: ReactNode; children: (day: D
 export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openSettings: () => void }) {
   const { date, setDate, isToday, run, health, connectHealth } = useDay();
   return (
-    <DayScreen
-      right={
-        <View style={h.headerRight}>
-          {!isToday && (
-            <Pressable hitSlop={12} onPress={() => setDate(shift(date, 1))}>
-              <Text style={s.nav}>›</Text>
-            </Pressable>
-          )}
-          <Pressable hitSlop={12} onPress={openSettings} accessibilityLabel="Settings">
-            <Text style={h.gear}>⚙</Text>
-          </Pressable>
-        </View>
-      }
-    >
+    <DayScreen right={<IconButton name="cog-outline" label="Settings" onPress={openSettings} />}>
       {(day) => {
         const next = nextStep(day, new Date());
         const p = day.session_progress;
         const proteinLeft = day.targets.protein_g - day.totals.protein_g;
+        const kcalLeft = day.targets.kcal - day.totals.kcal;
         return (
           <>
-            <View style={h.standing}>
+            <View style={h.strip}>
+              <WeekStrip week={day.week} selected={date} onSelect={setDate} />
               <Standing day={day} />
             </View>
+
             {isToday && <Restart day={day} />}
+
             {isToday && (
-              <Pressable style={[s.card, h.next]} onPress={() => next.go !== "home" && go(next.go)}>
-                <Text style={s.cardTitle}>Next</Text>
-                <View style={s.rowBetween}>
-                  <Text style={h.nextText}>{next.text}</Text>
-                  {next.go !== "home" && <Text style={h.chevron}>›</Text>}
+              <Pressable style={h.hero} onPress={() => next.go !== "home" && go(next.go)} disabled={next.go === "home"}>
+                <View style={s.flex}>
+                  <Text style={h.heroLabel}>{day.day_type ? "Today" : "Next"}</Text>
+                  <Text style={h.heroText}>{next.text}</Text>
                 </View>
+                {next.go !== "home" && (
+                  <IconButton filled name="arrow-right" label={`Go to ${next.go}`} onPress={() => go(next.go)} />
+                )}
               </Pressable>
             )}
+
             <Weight day={day} onSave={(kg) => run(() => api.setWeight(date, kg))} />
-            <View style={h.tiles}>
-              <Tile
-                title="Protein"
-                value={`${day.totals.protein_g}`}
-                unit={` / ${day.targets.protein_g}g`}
+
+            <View style={[s.card, h.sheet]}>
+              <Meter
+                icon="food-drumstick-outline"
+                label="Protein"
+                value={day.totals.protein_g}
+                target={day.targets.protein_g}
+                display={`${day.totals.protein_g} / ${day.targets.protein_g}g`}
                 caption={proteinLeft > 0 ? `${proteinLeft}g to go` : "Target hit"}
                 onPress={() => go("eat")}
               />
-              <Tile
-                title="Calories"
-                value={`${day.totals.kcal}`}
-                unit={` / ${day.targets.kcal}`}
-                caption={day.targets.kcal - day.totals.kcal >= 0 ? `${day.targets.kcal - day.totals.kcal} left` : `${day.totals.kcal - day.targets.kcal} over`}
-                warn={day.totals.kcal > day.targets.kcal}
+              <View style={h.rule} />
+              <Meter
+                icon="fire"
+                label="Calories"
+                value={day.totals.kcal}
+                target={day.targets.kcal}
+                display={`${day.totals.kcal.toLocaleString()} / ${day.targets.kcal.toLocaleString()}`}
+                caption={kcalLeft >= 0 ? `${kcalLeft.toLocaleString()} left` : `${(-kcalLeft).toLocaleString()} over`}
+                capIsLimit
                 onPress={() => go("eat")}
               />
-            </View>
-            <View style={h.tiles}>
-              <Tile
-                title="Session"
-                value={day.brief ? `${p.done}` : "–"}
-                unit={day.brief ? ` / ${p.planned} sets` : ""}
-                caption={day.brief ? day.brief.session.title : isToday ? "No plan yet" : "No plan that day"}
+              <View style={h.rule} />
+              <Meter
+                icon="dumbbell"
+                label="Session"
+                value={day.brief ? p.done : null}
+                target={Math.max(p.planned, 1)}
+                display={day.brief ? `${p.done} / ${p.planned} sets` : "No plan"}
+                caption={day.brief ? day.brief.session.title : isToday ? "Weigh in, then pick where you are training" : undefined}
                 onPress={() => go("train")}
               />
+              <View style={h.rule} />
               {health === "needs_permission" && isToday ? (
-                <Tile title="Sleep and steps" value="Connect" unit="" caption="Bring in your watch's data" onPress={connectHealth} />
+                <Pressable style={h.connect} onPress={connectHealth}>
+                  <Icon name="watch-variant" size={20} color={c.accent} />
+                  <View style={s.flex}>
+                    <Text style={h.connectTitle}>Connect your watch</Text>
+                    <Text style={s.dim}>Brings in sleep and steps from your watch, so you never type them.</Text>
+                  </View>
+                  <Icon name="chevron-right" size={20} color={c.dim} />
+                </Pressable>
               ) : (
-                <Tile
-                  title="Steps"
-                  value={day.steps != null ? day.steps.toLocaleString() : "–"}
-                  unit={` / ${day.targets.steps.toLocaleString()}`}
-                  caption={day.steps != null ? "From your watch" : "Not synced yet"}
-                />
+                <>
+                  <Meter
+                    icon="shoe-print"
+                    label="Steps"
+                    value={day.steps}
+                    target={day.targets.steps}
+                    display={day.steps != null ? `${day.steps.toLocaleString()} / ${day.targets.steps.toLocaleString()}` : "Not synced"}
+                  />
+                  <View style={h.rule} />
+                  <Meter
+                    icon="weather-night"
+                    label="Sleep"
+                    value={day.sleep_hours}
+                    target={7}
+                    display={day.sleep_hours != null ? `${day.sleep_hours.toFixed(1)} h` : "Not synced"}
+                    caption={day.lights_out ? `Lights out ${day.lights_out}` : undefined}
+                  />
+                </>
               )}
             </View>
-            <Body day={day} health={isToday ? health : "connected"} onConnect={connectHealth} sleepOnly />
+
             <CloseDay day={day} onPick={(type) => run(() => api.closeDay(date, type))} />
           </>
         );
       }}
     </DayScreen>
-  );
-}
-
-function Tile(props: {
-  title: string;
-  value: string;
-  unit: string;
-  caption: string;
-  warn?: boolean;
-  onPress?: () => void;
-}) {
-  return (
-    <Pressable style={[s.card, h.tile]} onPress={props.onPress} disabled={!props.onPress}>
-      <Text style={s.cardTitle}>{props.title}</Text>
-      <Text style={[h.tileValue, props.warn && s.warnText]} numberOfLines={1} adjustsFontSizeToFit>
-        {props.value}
-        <Text style={s.unit}>{props.unit}</Text>
-      </Text>
-      <Text style={s.dim} numberOfLines={1}>
-        {props.caption}
-      </Text>
-    </Pressable>
   );
 }
 
@@ -220,13 +211,15 @@ export function EatScreen() {
 }
 
 const h = StyleSheet.create({
-  headerRight: { flexDirection: "row", alignItems: "center", gap: 4 },
-  gear: { color: c.text, fontSize: 24, paddingHorizontal: 10 },
-  standing: { alignItems: "center", marginTop: -8, minHeight: 20 },
-  next: { borderColor: c.accent, borderWidth: 1 },
-  nextText: { color: c.text, fontSize: 24, fontWeight: "700", flex: 1 },
-  chevron: { color: c.accent, fontSize: 30, lineHeight: 32 },
-  tiles: { flexDirection: "row", gap: 12 },
-  tile: { flex: 1, gap: 4 },
-  tileValue: { color: c.text, fontSize: 26, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  header: { flexDirection: "row", alignItems: "center", paddingTop: 4, paddingBottom: 8 },
+  title: { color: c.text, fontSize: 44, lineHeight: 46, fontFamily: f.display, letterSpacing: 0.3 },
+  date: { color: c.dim, fontSize: 14, fontFamily: f.medium },
+  strip: { gap: 10, alignItems: "stretch", paddingBottom: 4 },
+  hero: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12 },
+  heroLabel: { color: c.accent, fontSize: 15, fontFamily: f.bold },
+  heroText: { color: c.text, fontSize: 56, lineHeight: 56, fontFamily: f.display, letterSpacing: 0.2, paddingTop: 4 },
+  sheet: { gap: 0, paddingVertical: 6 },
+  rule: { height: StyleSheet.hairlineWidth, backgroundColor: c.line },
+  connect: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 14 },
+  connectTitle: { color: c.text, fontSize: 16, fontFamily: f.semi },
 });

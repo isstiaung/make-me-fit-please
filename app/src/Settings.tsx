@@ -3,7 +3,8 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, Tex
 import { api, type ChecklistDef, type ReminderId, type Rules, type Settings } from "./api";
 import { useDay } from "./DayContext";
 import { fromKey } from "./dates";
-import { c } from "./theme";
+import { c, f } from "./theme";
+import { IconButton } from "./ui";
 
 const day = (key: string) =>
   fromKey(key).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
@@ -49,11 +50,8 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
   return (
     <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
       <View style={s.header}>
-        <Pressable hitSlop={12} onPress={onClose}>
-          <Text style={s.back}>‹</Text>
-        </Pressable>
         <Text style={s.h1}>Settings</Text>
-        <View style={s.backSpace} />
+        <IconButton name="close" label="Close settings" onPress={onClose} />
       </View>
       {error && (
         <View style={s.error}>
@@ -373,15 +371,15 @@ const s = StyleSheet.create({
   flex: { flex: 1 },
   flex2: { flex: 2 },
   header: { flexDirection: "row", alignItems: "center", paddingVertical: 8 },
-  back: { color: c.text, fontSize: 34, paddingHorizontal: 12, lineHeight: 38 },
+  back: { color: c.text, fontSize: 34, paddingHorizontal: 12, lineHeight: 38, fontFamily: f.regular },
   backSpace: { width: 44 },
-  h1: { color: c.text, fontSize: 26, fontWeight: "700", flex: 1, textAlign: "center" },
+  h1: { color: c.text, fontSize: 44, lineHeight: 46, fontFamily: f.display, letterSpacing: 0.3, flex: 1 },
   loading: { marginTop: 48 },
-  card: { backgroundColor: c.card, borderRadius: 16, padding: 16, gap: 10 },
-  cardTitle: { color: c.dim, fontSize: 12, fontWeight: "600", letterSpacing: 0.8, textTransform: "uppercase" },
-  dim: { color: c.dim, fontSize: 13, lineHeight: 18 },
-  body: { color: c.text, fontSize: 15, lineHeight: 22 },
-  label: { color: c.text, fontSize: 14, fontWeight: "600", marginTop: 4 },
+  card: { backgroundColor: c.card, borderRadius: 22, padding: 18, gap: 10 },
+  cardTitle: { color: c.dim, fontSize: 14, fontFamily: f.semi },
+  dim: { color: c.dim, fontSize: 13, lineHeight: 18, fontFamily: f.regular },
+  body: { color: c.text, fontSize: 15, lineHeight: 22, fontFamily: f.regular },
+  label: { color: c.text, fontSize: 14, marginTop: 4, fontFamily: f.semi },
   off: { color: c.dim },
   row: { flexDirection: "row", gap: 10, alignItems: "flex-end" },
   field: { flex: 1, gap: 4 },
@@ -394,18 +392,19 @@ const s = StyleSheet.create({
     fontSize: 16,
     paddingHorizontal: 12,
     minHeight: 48,
+    fontFamily: f.regular,
   },
   multiline: { minHeight: 88, paddingVertical: 10, textAlignVertical: "top" },
   time: { width: 76, textAlign: "center" },
   reminder: { flexDirection: "row", alignItems: "center", gap: 10 },
   item: { gap: 8, paddingBottom: 12, borderBottomColor: c.line, borderBottomWidth: StyleSheet.hairlineWidth },
-  remove: { color: c.dim, fontSize: 26, paddingHorizontal: 8 },
+  remove: { color: c.dim, fontSize: 26, paddingHorizontal: 8, fontFamily: f.regular },
   pending: { backgroundColor: c.bg, borderRadius: 12, padding: 12, gap: 8 },
   button: { backgroundColor: c.accent, borderRadius: 12, paddingHorizontal: 18, minHeight: 48, alignItems: "center", justifyContent: "center" },
-  buttonText: { color: c.accentInk, fontSize: 16, fontWeight: "700" },
+  buttonText: { color: c.accentInk, fontSize: 16, fontFamily: f.bold },
   ghost: { borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, minHeight: 44, alignItems: "center", justifyContent: "center", alignSelf: "flex-start" },
-  ghostText: { color: c.text, fontSize: 15, fontWeight: "600" },
-  saved: { color: c.accent, fontSize: 14, fontWeight: "600", textAlign: "center" },
-  error: { backgroundColor: "#2A1712", borderRadius: 12, padding: 14 },
-  errorText: { color: c.warn, fontSize: 14, fontWeight: "600" },
+  ghostText: { color: c.text, fontSize: 15, fontFamily: f.semi },
+  saved: { color: c.accent, fontSize: 14, textAlign: "center", fontFamily: f.semi },
+  error: { backgroundColor: c.warnBg, borderRadius: 12, padding: 14 },
+  errorText: { color: c.warn, fontSize: 14, fontFamily: f.semi },
 });

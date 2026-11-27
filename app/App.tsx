@@ -1,3 +1,11 @@
+import { BigShoulders_600SemiBold, BigShoulders_800ExtraBold } from "@expo-google-fonts/big-shoulders";
+import {
+  HankenGrotesk_400Regular,
+  HankenGrotesk_500Medium,
+  HankenGrotesk_600SemiBold,
+  HankenGrotesk_700Bold,
+  useFonts,
+} from "@expo-google-fonts/hanken-grotesk";
 import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -7,9 +15,20 @@ import { DayProvider } from "./src/DayContext";
 import { ProgressScreen } from "./src/Progress";
 import { EatScreen, HomeScreen, TrainScreen, type Tab } from "./src/screens";
 import { SettingsScreen } from "./src/Settings";
-import { c } from "./src/theme";
+import { c, f } from "./src/theme";
+import { Icon, type IconName } from "./src/ui";
 
 export default function App() {
+  const [fontsReady] = useFonts({
+    BigShoulders_600SemiBold,
+    BigShoulders_800ExtraBold,
+    HankenGrotesk_400Regular,
+    HankenGrotesk_500Medium,
+    HankenGrotesk_600SemiBold,
+    HankenGrotesk_700Bold,
+  });
+  // A plain indigo screen for the moment the fonts take to load, so text never flashes in a fallback face.
+  if (!fontsReady) return <View style={s.safe} />;
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
@@ -26,11 +45,11 @@ export default function App() {
   );
 }
 
-const TABS: { id: Tab; label: string }[] = [
-  { id: "home", label: "Home" },
-  { id: "train", label: "Train" },
-  { id: "eat", label: "Eat" },
-  { id: "progress", label: "Progress" },
+const TABS: { id: Tab; label: string; icon: IconName; iconOn: IconName }[] = [
+  { id: "home", label: "Home", icon: "home-variant-outline", iconOn: "home-variant" },
+  { id: "train", label: "Train", icon: "dumbbell", iconOn: "dumbbell" },
+  { id: "eat", label: "Eat", icon: "silverware-fork-knife", iconOn: "silverware-fork-knife" },
+  { id: "progress", label: "Progress", icon: "chart-line", iconOn: "chart-line" },
 ];
 
 function Tabs() {
@@ -53,11 +72,24 @@ function Tabs() {
       </View>
       {tab === "progress" && <ProgressScreen />}
       <View style={s.tabs}>
-        {TABS.map((t) => (
-          <Pressable key={t.id} style={s.tab} onPress={() => setTab(t.id)}>
-            <Text style={[s.tabText, tab === t.id && s.tabTextOn]}>{t.label}</Text>
-          </Pressable>
-        ))}
+        {TABS.map((t) => {
+          const on = tab === t.id;
+          return (
+            <Pressable
+              key={t.id}
+              style={s.tab}
+              onPress={() => setTab(t.id)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: on }}
+            >
+              {/* Keyed so the pill is drawn afresh when it turns on; restyling it in place loses its rounded corners. */}
+              <View key={on ? "on" : "off"} style={[s.tabPill, on && s.tabPillOn]}>
+                <Icon name={on ? t.iconOn : t.icon} size={22} color={on ? c.accentInk : c.dim} />
+              </View>
+              <Text style={[s.tabText, on && s.tabTextOn]}>{t.label}</Text>
+            </Pressable>
+          );
+        })}
       </View>
     </View>
   );
@@ -80,10 +112,21 @@ const s = StyleSheet.create({
   flex: { flex: 1 },
   hidden: { display: "none" },
   center: { flex: 1, justifyContent: "center", padding: 24, gap: 8 },
-  h1: { color: c.text, fontSize: 26, fontWeight: "700" },
-  dim: { color: c.dim, fontSize: 13 },
-  tabs: { flexDirection: "row", borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth, backgroundColor: c.bg },
-  tab: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: 52 },
-  tabText: { color: c.dim, fontSize: 15, fontWeight: "600" },
-  tabTextOn: { color: c.accent },
+  h1: { color: c.text, fontSize: 26, fontFamily: f.display },
+  dim: { color: c.dim, fontSize: 13, fontFamily: f.regular },
+  tabs: { flexDirection: "row", backgroundColor: c.card, paddingTop: 8, paddingBottom: 6 },
+  tab: { flex: 1, alignItems: "center", justifyContent: "center", gap: 4, minHeight: 56 },
+  // The background is always set (clear when off) and clipped, so the rounded shape survives a tab change.
+  tabPill: {
+    width: 56,
+    height: 30,
+    borderRadius: 15,
+    overflow: "hidden",
+    backgroundColor: "transparent",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  tabPillOn: { backgroundColor: c.accent },
+  tabText: { color: c.dim, fontSize: 12, fontFamily: f.medium },
+  tabTextOn: { color: c.text, fontFamily: f.bold },
 });

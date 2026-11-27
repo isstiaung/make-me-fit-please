@@ -48,6 +48,8 @@ export type Day = {
   /** True once the day can no longer be closed, changed or reopened. */
   locked: boolean;
   close_options: CloseOption[];
+  /** Monday to Sunday of this day's week. */
+  week: { date: string; day_type: DayType | null; status: DayStatus }[];
   weight_kg: number | null;
   notes: string | null;
   day_type: DayType | null;

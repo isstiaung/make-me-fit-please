@@ -19,6 +19,7 @@ import {
   addDays,
   DAY_TYPES,
   standing,
+  weekStart,
   type DayType,
 } from "./streak";
 
@@ -180,7 +181,7 @@ async function loadDay(db: D1Database, date: string) {
         "SELECT date, weight_kg FROM day WHERE weight_kg IS NOT NULL AND date <= ? AND date > date(?, '-7 days') ORDER BY date",
       )
       .bind(date, date),
-    db.prepare("SELECT date, day_type FROM day WHERE day_type IS NOT NULL AND date <= ? AND date >= ?").bind(date, programStart),
+    db.prepare("SELECT date, day_type FROM day WHERE day_type IS NOT NULL AND date <= ? AND date >= ?").bind(addDays(weekStart(date), 6), programStart),
     db.prepare("SELECT body FROM brief WHERE date = ?").bind(date),
     db
       .prepare("SELECT exercise_idx, set_idx, reps, weight_kg FROM session_set WHERE date = ? ORDER BY exercise_idx, set_idx")
@@ -249,6 +250,11 @@ async function loadDay(db: D1Database, date: string) {
     lights_out: dayRow?.lights_out ?? null,
     program_start: programStart,
     standing: standingNow,
+    // Monday to Sunday of this day's week, for the strip at the top of Home.
+    week: Array.from({ length: 7 }, (_, n) => {
+      const d = addDays(weekStart(date), n);
+      return { date: d, day_type: typeMap.get(d) ?? null, status: dayStatus(d, typeMap.get(d) ?? null, { today, programStart }) };
+    }),
     max_floors_per_week: rules.max_floors_per_week,
     brief: parsedBrief,
     session_sets: setRows,

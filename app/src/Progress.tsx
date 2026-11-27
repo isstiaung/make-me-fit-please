@@ -13,7 +13,8 @@ import { api, type Benchmark, type Progress as Data } from "./api";
 import { fromKey } from "./dates";
 import { Photos } from "./Photos";
 import { sendOnWhatsApp } from "./share";
-import { c } from "./theme";
+import { c, f } from "./theme";
+import { WeekStrip } from "./ui";
 
 const short = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
@@ -102,24 +103,7 @@ function Week({ data }: { data: Data }) {
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>This week</Text>
-      <View style={s.weekRow}>
-        {data.week.map((d) => (
-          <View key={d.date} style={s.weekDay}>
-            <View
-              style={[
-                s.dot,
-                d.status === "kept" && s.dotKept,
-                d.status === "miss" && s.dotMiss,
-                d.status === "late" && s.dotLate,
-                d.date === data.today && s.dotToday,
-              ]}
-            />
-            <Text style={s.dim}>
-              {fromKey(d.date).toLocaleDateString(undefined, { weekday: "narrow" })}
-            </Text>
-          </View>
-        ))}
-      </View>
+      <WeekStrip week={data.week} selected={data.today} onSelect={() => {}} />
       <Text style={s.body}>
         {kept} kept{missed ? `, ${missed} missed` : ""}
         {data.standing.streak ? ` · ${data.standing.streak} in a row` : ""}
@@ -387,19 +371,19 @@ function ReviewCard({ data, onWrite }: { data: Data; onWrite: () => Promise<bool
 const s = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 48, gap: 12 },
   flex: { flex: 1 },
-  h1: { color: c.text, fontSize: 26, fontWeight: "700", textAlign: "center", paddingVertical: 8 },
+  h1: { color: c.text, fontSize: 44, lineHeight: 46, fontFamily: f.display, letterSpacing: 0.3, paddingTop: 4, paddingBottom: 8 },
   loading: { marginTop: 48 },
-  card: { backgroundColor: c.card, borderRadius: 16, padding: 16, gap: 10 },
-  cardTitle: { color: c.dim, fontSize: 12, fontWeight: "600", letterSpacing: 0.8, textTransform: "uppercase" },
-  dim: { color: c.dim, fontSize: 13 },
-  body: { color: c.text, fontSize: 15, lineHeight: 22 },
-  strong: { color: c.text, fontSize: 15, fontWeight: "600" },
-  label: { color: c.dim, fontSize: 12, fontWeight: "600", marginTop: 4 },
-  focus: { color: c.accent, fontSize: 15, lineHeight: 22, fontWeight: "600" },
+  card: { backgroundColor: c.card, borderRadius: 22, padding: 18, gap: 10 },
+  cardTitle: { color: c.dim, fontSize: 14, fontFamily: f.semi },
+  dim: { color: c.dim, fontSize: 13, fontFamily: f.regular },
+  body: { color: c.text, fontSize: 15, lineHeight: 22, fontFamily: f.regular },
+  strong: { color: c.text, fontSize: 15, fontFamily: f.semi },
+  label: { color: c.dim, fontSize: 12, marginTop: 4, fontFamily: f.semi },
+  focus: { color: c.accent, fontSize: 15, lineHeight: 22, fontFamily: f.semi },
   warn: { color: c.warn },
-  big: { color: c.text, fontSize: 44, fontWeight: "700", fontVariant: ["tabular-nums"] },
-  mid: { color: c.text, fontSize: 26, fontWeight: "700", fontVariant: ["tabular-nums"] },
-  unit: { color: c.dim, fontSize: 15, fontWeight: "500" },
+  big: { color: c.text, fontSize: 68, lineHeight: 68, fontVariant: ["tabular-nums"], fontFamily: f.display },
+  mid: { color: c.text, fontSize: 38, lineHeight: 40, fontVariant: ["tabular-nums"], fontFamily: f.display, letterSpacing: 0.3 },
+  unit: { color: c.dim, fontSize: 15, fontFamily: f.medium },
   right: { alignItems: "flex-end", flexShrink: 1 },
   rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end", gap: 12 },
   weekRow: { flexDirection: "row", justifyContent: "space-between" },
@@ -423,6 +407,7 @@ const s = StyleSheet.create({
     fontSize: 16,
     paddingHorizontal: 12,
     height: 48,
+    fontFamily: f.regular,
   },
   button: {
     backgroundColor: c.accent,
@@ -432,7 +417,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  buttonText: { color: c.accentInk, fontSize: 16, fontWeight: "700" },
+  buttonText: { color: c.accentInk, fontSize: 16, fontFamily: f.bold },
   off: { opacity: 0.4 },
   ghost: {
     borderColor: c.line,
@@ -444,7 +429,7 @@ const s = StyleSheet.create({
     justifyContent: "center",
     alignSelf: "flex-start",
   },
-  ghostText: { color: c.text, fontSize: 15, fontWeight: "600" },
+  ghostText: { color: c.text, fontSize: 15, fontFamily: f.semi },
   stakeRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -453,6 +438,6 @@ const s = StyleSheet.create({
     borderTopColor: c.line,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  error: { backgroundColor: "#2A1712", borderRadius: 12, padding: 14 },
-  errorText: { color: c.warn, fontSize: 14, fontWeight: "600" },
+  error: { backgroundColor: c.warnBg, borderRadius: 12, padding: 14 },
+  errorText: { color: c.warn, fontSize: 14, fontFamily: f.semi },
 });
