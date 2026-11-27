@@ -96,8 +96,9 @@ export function ProgressScreen() {
 }
 
 function Week({ data }: { data: Data }) {
-  const kept = data.week.filter((d) => d.state === "kept").length;
-  const missed = data.week.filter((d) => d.state === "miss").length;
+  const kept = data.week.filter((d) => d.status === "kept").length;
+  const missed = data.week.filter((d) => d.status === "miss").length;
+  const late = data.week.some((d) => d.status === "late");
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>This week</Text>
@@ -107,8 +108,9 @@ function Week({ data }: { data: Data }) {
             <View
               style={[
                 s.dot,
-                d.state === "kept" && s.dotKept,
-                d.state === "miss" && s.dotMiss,
+                d.status === "kept" && s.dotKept,
+                d.status === "miss" && s.dotMiss,
+                d.status === "late" && s.dotLate,
                 d.date === data.today && s.dotToday,
               ]}
             />
@@ -122,6 +124,7 @@ function Week({ data }: { data: Data }) {
         {kept} kept{missed ? `, ${missed} missed` : ""}
         {data.standing.streak ? ` · ${data.standing.streak} in a row` : ""}
       </Text>
+      {late && <Text style={[s.dim, s.warn]}>Yesterday is still open. Close it today or it becomes a miss.</Text>}
     </View>
   );
 }
@@ -404,6 +407,7 @@ const s = StyleSheet.create({
   dot: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: c.line },
   dotKept: { backgroundColor: c.accent, borderColor: c.accent },
   dotMiss: { backgroundColor: c.warn, borderColor: c.warn },
+  dotLate: { borderColor: c.warn },
   dotToday: { borderColor: c.text },
   chart: { flexDirection: "row", alignItems: "flex-end", height: 60, gap: 3 },
   barSlot: { flex: 1, justifyContent: "flex-end" },

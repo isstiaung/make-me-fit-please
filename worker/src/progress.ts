@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Brief } from "./brief";
 import { clampTargets, writeReview, type Review } from "./review";
 import { stakeLedger } from "./stake";
+import { dayStatus } from "./status";
 import { addDays, standing, weekStart, type DayType } from "./streak";
 
 export const HEIGHT_CM = 180;
@@ -58,13 +59,11 @@ async function loadProgress(db: D1Database, today: string, start: string) {
     return { date: row.date, weight_kg: row.weight_kg, avg_7d: Math.round((win.reduce((s, x) => s + x.weight_kg, 0) / win.length) * 10) / 10 };
   });
   const monday = weekStart(today);
+  const firstKept = [...ledger.typeMap.keys()].sort()[0];
   const week = [];
   for (let d = monday; d <= addDays(monday, 6); d = addDays(d, 1)) {
-    week.push({
-      date: d,
-      day_type: ledger.typeMap.get(d) ?? null,
-      state: ledger.typeMap.has(d) ? "kept" : d >= today ? "open" : ledger.typeMap.size && d >= [...ledger.typeMap.keys()].sort()[0] ? "miss" : "open",
-    });
+    const type = ledger.typeMap.get(d) ?? null;
+    week.push({ date: d, day_type: type, status: dayStatus(d, type, { today, programStart: start, firstKept }) });
   }
   return {
     today,

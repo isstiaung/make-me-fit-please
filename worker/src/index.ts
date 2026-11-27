@@ -7,11 +7,17 @@ import { renderPage, type PageDay } from "./page";
 import { hevyRoutes, pastLifts } from "./hevy";
 import { loadLedger, progressRoutes } from "./progress";
 import {
+  closeOptions,
+  dayStatus,
+  isLocked,
+  programPhase,
+  setsNeededForFull,
+} from "./status";
+import {
   addDays,
   DAY_TYPES,
   MAX_FLOORS_PER_WEEK,
   standing,
-  weekStart,
   type DayType,
 } from "./streak";
 
@@ -93,9 +99,7 @@ app.get("/r/:token", async (c) => {
     list.push({
       date: d,
       day_type: typeMap.get(d) ?? null,
-      practice: d < programStart,
-      // Today can still be closed, and days before the person started are not misses.
-      counted: first !== undefined && d >= first && d < today,
+      status: dayStatus(d, typeMap.get(d) ?? null, { today, programStart, firstKept: first }),
       weight_kg: dayBy.get(d)?.weight_kg ?? null,
       protein_g: Math.round(foodBy.get(d) ?? 0),
       protein_target: targetFor(d),
@@ -140,11 +144,6 @@ app.use("/v1/day/:date/*", async (c, next) => {
 
 type SetRow = { exercise_idx: number; set_idx: number; reps: number | null; weight_kg: number | null };
 
-// A full day needs this share of the planned sets ticked off.
-const FULL_DAY_SET_SHARE = 0.8;
-// Full and light days need this share of the protein target; a floor needs this many checklist ticks.
-const PROTEIN_SHARE = 0.8;
-const FLOOR_CHECKLIST_TICKS = 3;
 // Days are judged in the user's timezone. A day can be closed or changed until the end of the next day.
 const TIME_ZONE = "Asia/Kolkata";
 
@@ -157,7 +156,7 @@ function sessionProgress(brief: Brief | null, rows: SetRow[]) {
   const done = brief
     ? rows.filter((r) => r.set_idx < (brief.session.exercises[r.exercise_idx]?.sets ?? 0)).length
     : 0;
-  return { done, planned, needed_for_full: Math.ceil(planned * FULL_DAY_SET_SHARE) };
+  return { done, planned, needed_for_full: setsNeededForFull(planned) };
 }
 
 function coachFailure(error: unknown): { error: string; status: 422 | 429 | 502 | 503 } | null {
@@ -220,8 +219,37 @@ async function loadDay(db: D1Database, date: string) {
   const parsedBrief = briefRow ? (JSON.parse(briefRow.body) as Brief) : null;
   const setRows = sets.results as SetRow[];
 
+  const today = todayKey();
+  const totalProtein = Math.round(rows.reduce((sum, r) => sum + r.protein_g, 0));
+  const targetRow = (targets.results[0] as { kcal: number; protein_g: number; steps: number }) ?? {
+    kcal: 2000,
+    protein_g: 120,
+    steps: 8000,
+  };
+  const standingNow = standing(typeMap, date);
+  const progress = sessionProgress(parsedBrief, setRows);
+
   return {
     date,
+    phase: programPhase(today, programStart),
+    status: dayStatus(date, dayRow?.day_type ?? null, {
+      today,
+      programStart,
+      firstKept: [...typeMap.keys()].sort()[0],
+    }),
+    locked: isLocked(date, today),
+    close_options: closeOptions({
+      date,
+      today,
+      weight_kg: dayRow?.weight_kg ?? null,
+      protein_g: totalProtein,
+      protein_target: targetRow.protein_g,
+      checklist_ticks: done.size,
+      floors_this_week: standingNow.floors_this_week,
+      has_plan: parsedBrief != null,
+      sets_done: progress.done,
+      sets_planned: progress.planned,
+    }),
     weight_kg: dayRow?.weight_kg ?? null,
     notes: dayRow?.notes ?? null,
     day_type: dayRow?.day_type ?? null,
@@ -229,21 +257,17 @@ async function loadDay(db: D1Database, date: string) {
     sleep_hours: dayRow?.sleep_hours ?? null,
     lights_out: dayRow?.lights_out ?? null,
     program_start: programStart,
-    standing: standing(typeMap, date),
+    standing: standingNow,
     max_floors_per_week: MAX_FLOORS_PER_WEEK,
     brief: parsedBrief,
     session_sets: setRows,
-    session_progress: sessionProgress(parsedBrief, setRows),
+    session_progress: progress,
     weight_avg_7d: avg,
     weight_days_in_avg: recent.length,
-    targets: (targets.results[0] as { kcal: number; protein_g: number; steps: number }) ?? {
-      kcal: 2000,
-      protein_g: 120,
-      steps: 8000,
-    },
+    targets: targetRow,
     totals: {
-      kcal: rows.reduce((s, r) => s + r.kcal, 0),
-      protein_g: Math.round(rows.reduce((s, r) => s + r.protein_g, 0)),
+      kcal: rows.reduce((sum, r) => sum + r.kcal, 0),
+      protein_g: totalProtein,
     },
     entries: rows,
     checklist: CHECKLIST.map((item) => ({ ...item, done: done.has(item.key) })),
@@ -280,64 +304,9 @@ app.put("/v1/day/:date", async (c) => {
   if (body.day_type != null && !DAY_TYPES.includes(body.day_type)) {
     return c.json({ error: "day_type must be full, light or floor" }, 400);
   }
-  if (body.day_type != null) {
-    // Every tier, including the emergency floor, includes the weigh-in.
-    const logged =
-      body.weight_kg ??
-      (await c.env.DB.prepare("SELECT weight_kg FROM day WHERE date = ?").bind(date).first<{ weight_kg: number | null }>())
-        ?.weight_kg;
-    if (logged == null) {
-      return c.json({ error: "Weigh in first. Every kind of day includes the weigh-in." }, 409);
-    }
-  }
-  if ("day_type" in body && date < addDays(todayKey(), -1)) {
+  // Changing the type of a locked day is refused before anything is written.
+  if ("day_type" in body && isLocked(date, todayKey())) {
     return c.json({ error: "That day is locked. A day can be closed or changed until the end of the next day." }, 409);
-  }
-  if (body.day_type != null) {
-    const current = await loadDay(c.env.DB, date);
-    if (body.day_type === "floor") {
-      const ticks = current.checklist.filter((i) => i.done).length;
-      if (ticks < FLOOR_CHECKLIST_TICKS) {
-        return c.json(
-          { error: `An emergency floor needs ${FLOOR_CHECKLIST_TICKS} protein checklist items ticked. You have ${ticks}.` },
-          409,
-        );
-      }
-    } else {
-      const need = Math.ceil(current.targets.protein_g * PROTEIN_SHARE);
-      if (current.totals.protein_g < need) {
-        return c.json(
-          { error: `A ${body.day_type} day needs at least ${need}g protein logged. You have ${current.totals.protein_g}g.` },
-          409,
-        );
-      }
-    }
-    if (body.day_type === "full") {
-      const p = current.session_progress;
-      if (!current.brief) {
-        return c.json({ error: "There is no plan for this day, so it cannot be a full day. Close it as a light day." }, 409);
-      }
-      if (p.done < p.needed_for_full) {
-        return c.json(
-          { error: `A full day needs ${p.needed_for_full} of the ${p.planned} planned sets ticked off. You have ${p.done}.` },
-          409,
-        );
-      }
-    }
-  }
-  if (body.day_type === "floor") {
-    const monday = weekStart(date);
-    const used = await c.env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM day WHERE day_type = 'floor' AND date >= ? AND date <= ? AND date != ?",
-    )
-      .bind(monday, addDays(monday, 6), date)
-      .first<{ n: number }>();
-    if ((used?.n ?? 0) >= MAX_FLOORS_PER_WEEK) {
-      return c.json(
-        { error: `You have used both emergency floors this week. Today needs a light day or more to count.` },
-        409,
-      );
-    }
   }
   await c.env.DB.prepare(
     `INSERT INTO day (date, weight_kg, notes, day_type, steps, sleep_hours, lights_out)
@@ -357,8 +326,8 @@ app.put("/v1/day/:date", async (c) => {
       body.notes ?? null,
       "weight_kg" in body ? 1 : 0,
       "notes" in body ? 1 : 0,
-      body.day_type ?? null,
-      "day_type" in body ? 1 : 0,
+      null,
+      0,
       body.steps != null ? Math.round(body.steps) : null,
       "steps" in body ? 1 : 0,
       body.sleep_hours ?? null,
@@ -367,6 +336,19 @@ app.put("/v1/day/:date", async (c) => {
       "lights_out" in body ? 1 : 0,
     )
     .run();
+
+  // The day type is the one guarded transition: everything else sent in the same request is
+  // saved first, then the rules are checked against the day as it now stands.
+  if ("day_type" in body) {
+    if (body.day_type != null) {
+      const current = await loadDay(c.env.DB, date);
+      const option = current.close_options.find((o) => o.type === body.day_type);
+      if (option?.blocked_by) return c.json({ error: option.blocked_by, day: current }, 409);
+    }
+    await c.env.DB.prepare("UPDATE day SET day_type = ?, updated_at = datetime('now') WHERE date = ?")
+      .bind(body.day_type ?? null, date)
+      .run();
+  }
   return c.json(await loadDay(c.env.DB, date));
 });
 

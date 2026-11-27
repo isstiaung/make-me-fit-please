@@ -1,10 +1,10 @@
 import type { StakeWeek } from "./stake";
+import type { DayStatus } from "./status";
 
 export type PageDay = {
   date: string;
   day_type: string | null;
-  practice: boolean;
-  counted: boolean;
+  status: DayStatus;
   weight_kg: number | null;
   protein_g: number;
   protein_target: number;
@@ -30,6 +30,15 @@ const esc = (v: unknown) =>
   String(v).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 
 const TYPE = { full: "Full day", light: "Light day", floor: "Emergency floor" } as Record<string, string>;
+const STATUS_LABEL: Record<DayStatus, string> = {
+  future: "",
+  practice: "Practice",
+  not_started: "Not counted",
+  open: "Not closed yet",
+  late: "Not closed, can still be closed today",
+  kept: "",
+  miss: "Miss",
+};
 const fmt = (date: string) =>
   new Date(`${date}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
@@ -49,16 +58,8 @@ export function renderPage(d: PageData): string {
 
   const rows = d.days
     .map((day) => {
-      const label = day.practice
-        ? "Practice"
-        : day.day_type
-          ? TYPE[day.day_type]
-          : day.counted
-            ? "Miss"
-            : day.date === d.today
-              ? "Not closed yet"
-              : "Not counted";
-      const cls = day.practice ? "open" : day.day_type ? "kept" : day.counted ? "miss" : "open";
+      const label = day.status === "kept" ? TYPE[day.day_type ?? ""] : STATUS_LABEL[day.status];
+      const cls = day.status === "kept" ? "kept" : day.status === "miss" ? "miss" : "open";
       const evidence = [
         day.weight_kg != null ? `${day.weight_kg.toFixed(1)} kg` : "No weigh-in",
         `Protein ${day.protein_g}/${day.protein_target}g`,

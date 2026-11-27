@@ -36,8 +36,18 @@ export type Brief = {
   focus: string;
 };
 
+/** Worked out by the backend; the app never re-derives them. */
+export type ProgramPhase = "practice" | "active";
+export type DayStatus = "future" | "practice" | "not_started" | "open" | "late" | "kept" | "miss";
+export type CloseOption = { type: DayType; allowed: boolean; blocked_by: string | null };
+
 export type Day = {
   date: string;
+  phase: ProgramPhase;
+  status: DayStatus;
+  /** True once the day can no longer be closed, changed or reopened. */
+  locked: boolean;
+  close_options: CloseOption[];
   weight_kg: number | null;
   notes: string | null;
   day_type: DayType | null;
@@ -114,7 +124,7 @@ export type Benchmark = {
 export type Progress = {
   today: string;
   week_start: string;
-  week: { date: string; day_type: DayType | null; state: "kept" | "miss" | "open" }[];
+  week: { date: string; day_type: DayType | null; status: DayStatus }[];
   standing: Day["standing"];
   weights: { date: string; weight_kg: number; avg_7d: number }[];
   measurements: { date: string; waist_cm: number | null; neck_cm: number | null; body_fat_pct: number | null }[];

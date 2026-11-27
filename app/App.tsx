@@ -23,6 +23,7 @@ import { setupNotifications, syncNotifications } from "./src/notifications";
 import { ProgressScreen } from "./src/Progress";
 import { sendOnWhatsApp } from "./src/share";
 import { refreshWidget } from "./src/widget/task-handler";
+import { briefPhase } from "./src/briefPhase";
 import { c } from "./src/theme";
 
 export default function App() {
@@ -249,7 +250,7 @@ function Body({ day, health, onConnect }: { day: Day; health: HealthState; onCon
 
 function Standing({ day }: { day: Day }) {
   const { streak, misses_before_today, started } = day.standing;
-  if (day.date < day.program_start) {
+  if (day.status === "practice") {
     return <Text style={s.standing}>Practice day. Counting starts {longDate(day.program_start)}.</Text>;
   }
   if (!started) return null;
@@ -290,17 +291,18 @@ function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: Day) => 
   );
 
 
+  const phase = briefPhase(day, isToday, busy);
+  if (phase === "hidden") return null;
   if (!day.brief) {
-    if (!isToday) return null;
     return (
       <View style={s.card}>
         <Text style={s.cardTitle}>Today's brief</Text>
-        {busy ? (
+        {phase === "writing" ? (
           <View style={s.row}>
             <ActivityIndicator color={c.dim} />
             <Text style={s.dim}>Your coach is writing today's plan.</Text>
           </View>
-        ) : day.weight_kg == null ? (
+        ) : phase === "needs_weigh_in" ? (
           <Text style={s.body}>Weigh in to get today's plan.</Text>
         ) : (
           <>
@@ -358,10 +360,10 @@ function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: Day) => 
           ))}
         </View>
       </View>
-      {isToday && !day.day_type && (
+      {(phase === "ready" || phase === "swapping") && (
         <View>
           <Text style={s.label}>Can't do this one? Swap it</Text>
-          {busy ? (
+          {phase === "swapping" ? (
             <View style={[s.row, s.swapRow]}>
               <ActivityIndicator color={c.dim} />
               <Text style={s.dim}>Rewriting today's session.</Text>
@@ -495,29 +497,35 @@ function CloseDay({ day, onPick }: { day: Day; onPick: (type: DayType | null) =>
   const floorsLeft = day.max_floors_per_week - day.standing.floors_this_week;
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Close the day</Text>
+      <Text style={s.cardTitle}>{day.locked ? "This day is locked" : "Close the day"}</Text>
       {DAY_OPTIONS.map((o) => {
         const on = day.day_type === o.type;
-        const blocked = o.type === "floor" && floorsLeft <= 0 && !on;
+        // The backend says which types this day qualifies for and, if not, what is missing.
+        const rule = day.close_options.find((c) => c.type === o.type);
+        const blocked = !on && rule != null && !rule.allowed;
         return (
           <Pressable
             key={o.type}
-            style={[s.option, on && s.optionOn, blocked && s.buttonOff]}
-            disabled={blocked}
+            style={[s.option, on && s.optionOn, blocked && s.optionBlocked]}
+            disabled={blocked || day.locked}
             onPress={() => onPick(on ? null : o.type)}
           >
-            <Text style={[s.optionTitle, on && s.chipTextOn]}>{o.title}</Text>
+            <Text style={[s.optionTitle, on && s.chipTextOn, blocked && s.optionTitleBlocked]}>{o.title}</Text>
             <Text style={[s.dim, on && s.chipTextOn]}>
-              {o.type === "floor"
-                ? `${o.detail} · ${Math.max(floorsLeft, 0)} left this week`
-                : o.detail}
+              {blocked && !day.locked
+                ? rule?.blocked_by
+                : o.type === "floor"
+                  ? `${o.detail} · ${Math.max(floorsLeft, 0)} left this week`
+                  : o.detail}
             </Text>
           </Pressable>
         );
       })}
-      {!day.day_type && (
-        <Text style={s.dim}>Anything less than the emergency floor is a miss.</Text>
+      {day.status === "open" && <Text style={s.dim}>Anything less than the emergency floor is a miss.</Text>}
+      {day.status === "late" && (
+        <Text style={[s.dim, s.warnText]}>This day closes for good at midnight tonight.</Text>
       )}
+      {day.status === "miss" && <Text style={[s.dim, s.warnText]}>Counted as a miss.</Text>}
       {day.day_type && (
         <Pressable style={s.swapChip} onPress={() => sendOnWhatsApp(dayMessage(day))}>
           <Text style={s.chipText}>Send today to the partner</Text>
@@ -855,6 +863,8 @@ const s = StyleSheet.create({
     gap: 2,
   },
   optionOn: { backgroundColor: c.accent, borderColor: c.accent },
+  optionBlocked: { borderStyle: "dashed" },
+  optionTitleBlocked: { color: c.dim },
   optionTitle: { color: c.text, fontSize: 16, fontWeight: "700" },
   card: { backgroundColor: c.card, borderRadius: 16, padding: 16, gap: 10 },
   cardTitle: {
