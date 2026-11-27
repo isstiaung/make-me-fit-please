@@ -17,7 +17,8 @@ import {
 type Env = { DB: D1Database };
 type Deps = { todayKey: () => string };
 
-import { validDate } from "./status";
+import { goalReached, maintenanceKcal, maintenanceState } from "./maintenance";
+import { programPhase, validDate } from "./status";
 const between = (v: unknown, min: number, max: number): v is number => typeof v === "number" && v >= min && v <= max;
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
 
@@ -76,9 +77,13 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
     return Object.fromEntries(ids.map((id) => [id, { enabled: v[id].enabled, hour: Math.round(v[id].hour), minute: Math.round(v[id].minute) }])) as Reminders;
   },
   program: (v: Program, today, current) => {
+    // Only the start date is set here. Maintenance has its own route, because starting it also sets calories.
     if (today >= current.start) return "The program has started, so its start date can no longer be moved.";
-    return validDate(v?.start) && v.start >= today ? { start: v.start } : "The start date must be a real date, today or later.";
+    return validDate(v?.start) && v.start >= today
+      ? { ...current, start: v.start }
+      : "The start date must be a real date, today or later.";
   },
+
 };
 
 async function snapshot(db: D1Database, today: string) {
@@ -87,27 +92,48 @@ async function snapshot(db: D1Database, today: string) {
     .prepare("SELECT effective_from, kcal, protein_g, steps, reason FROM target_set WHERE effective_from <= ? ORDER BY effective_from DESC LIMIT 1")
     .bind(today)
     .first<{ effective_from: string; kcal: number; protein_g: number; steps: number; reason: string | null }>();
+  const now = targets ?? { effective_from: today, kcal: 2000, protein_g: 120, steps: 8000, reason: null };
   // The next change already scheduled: one made here, or the coach's targets for next week.
+  // A later row with the same numbers (the seeded start, a review that changed nothing) is not a change.
   const targetsPending = await db
-    .prepare("SELECT effective_from, kcal, protein_g, steps, reason FROM target_set WHERE effective_from > ? ORDER BY effective_from LIMIT 1")
-    .bind(today)
+    .prepare(
+      `SELECT effective_from, kcal, protein_g, steps, reason FROM target_set
+       WHERE effective_from > ? AND (kcal != ? OR protein_g != ? OR steps != ?) ORDER BY effective_from LIMIT 1`,
+    )
+    .bind(today, now.kcal, now.protein_g, now.steps)
     .first<{ effective_from: string; kcal: number; protein_g: number; steps: number; reason: string | null }>();
+  const weights = await db
+    .prepare("SELECT weight_kg FROM day WHERE weight_kg IS NOT NULL AND date > date(?, '-7 days') AND date <= ?")
+    .bind(today, today)
+    .all<{ weight_kg: number }>();
+  const average = weights.results.length
+    ? Math.round((weights.results.reduce((sum, r) => sum + r.weight_kg, 0) / weights.results.length) * 10) / 10
+    : null;
+  const program = cfg.get("program", today);
+  const goal = cfg.get("goal", today);
   const pendingRules = cfg.pending("rules", today);
   const pendingChecklist = cfg.pending("checklist", today);
   return {
     today,
-    targets: targets ?? { effective_from: today, kcal: 2000, protein_g: 120, steps: 8000, reason: null },
+    targets: now,
     targets_pending: targetsPending ?? null,
     checklist_pending: pendingChecklist ? { from: pendingChecklist.from, checklist: pendingChecklist.value } : null,
     // Targets and the checklist decide whether today can be closed, so an edit starts tomorrow.
     next_day: addDays(today, 1),
-    goal: cfg.get("goal", today),
+    goal,
     profile: cfg.get("profile", today),
     checklist: cfg.get("checklist", today),
     habits: cfg.get("habits", today),
     reminders: cfg.get("reminders", today),
-    program: cfg.get("program", today),
-    program_started: today >= cfg.get("program", today).start,
+    program,
+    program_started: today >= program.start,
+    phase: programPhase(today, program.start, program.maintenance_from),
+    /** The band the person is holding, once maintaining; null while losing weight. */
+    maintenance: maintenanceState(program, today, average, goal),
+    /** Their 7-day average is at the goal weight, so maintenance can sensibly begin. */
+    goal_reached: goalReached(program, today, average, weights.results.length, goal),
+    /** What calories would be set to if maintenance began today. Null without a weigh-in this week. */
+    maintenance_kcal_estimate: average == null ? null : maintenanceKcal(average),
     rules: cfg.get("rules", today),
     // A rule change waits for the next Monday, so a rule cannot be loosened on the day it would bite.
     rules_pending: pendingRules ? { from: pendingRules.from, rules: pendingRules.value } : null,
@@ -148,6 +174,64 @@ export function settingsRoutes(deps: Deps) {
     const today = deps.todayKey();
     await c.env.DB.prepare("DELETE FROM config WHERE key = 'rules' AND effective_from > ?").bind(today).run();
     return c.json(await snapshot(c.env.DB, today));
+  });
+
+  // Starts or ends maintenance, from today. Starting it records the weight to hold (today's
+  // 7-day average) and sets calories to an estimate of maintenance, which the coach then tunes
+  // each Sunday. Ending it puts back the calories that were in force when maintenance began.
+  app.post("/settings/maintenance", async (c) => {
+    const body = await c.req.json<{ on?: unknown }>().catch(() => null);
+    if (typeof body?.on !== "boolean") return c.json({ error: "Say whether maintenance is on or off." }, 400);
+    const today = deps.todayKey();
+    const db = c.env.DB;
+    const cfg = await Config.load(db);
+    const program = cfg.get("program", today);
+    if (today < program.start) return c.json({ error: "Maintenance can only begin once the program has started." }, 409);
+    const active = programPhase(today, program.start, program.maintenance_from) === "maintenance";
+    if (body.on === active) return c.json(await snapshot(db, today));
+
+    const targetOn = (date: string) =>
+      db
+        .prepare("SELECT kcal, protein_g, steps FROM target_set WHERE effective_from <= ? ORDER BY effective_from DESC LIMIT 1")
+        .bind(date)
+        .first<{ kcal: number; protein_g: number; steps: number }>();
+    const current = (await targetOn(today)) ?? { kcal: 2000, protein_g: 120, steps: 8000 };
+    let kcal: number;
+    let next: Program;
+    if (body.on) {
+      const weights = await db
+        .prepare("SELECT weight_kg FROM day WHERE weight_kg IS NOT NULL AND date > date(?, '-7 days') AND date <= ?")
+        .bind(today, today)
+        .all<{ weight_kg: number }>();
+      if (!weights.results.length) {
+        return c.json({ error: "Weigh in first. Maintenance holds the weight you are at, so it needs a weigh-in from the last week." }, 409);
+      }
+      const average = Math.round((weights.results.reduce((sum, r) => sum + r.weight_kg, 0) / weights.results.length) * 10) / 10;
+      kcal = maintenanceKcal(average);
+      next = { ...program, maintenance_from: today, maintenance_hold_kg: average };
+    } else {
+      // The day maintenance began was still judged against the cutting target.
+      kcal = (await targetOn(program.maintenance_from!))?.kcal ?? 2000;
+      next = { ...program, maintenance_from: null, maintenance_hold_kg: null };
+    }
+    const reason = body.on ? "Maintenance began" : "Back to losing weight";
+    const tomorrow = addDays(today, 1);
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO config (key, effective_from, body) VALUES ('program', ?, ?) ON CONFLICT (key, effective_from) DO UPDATE SET body = excluded.body, updated_at = datetime('now')",
+        )
+        .bind(today, JSON.stringify(next)),
+      // Calories change tomorrow, like any target set by hand: today is judged against today's.
+      db
+        .prepare(
+          `INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (effective_from) DO UPDATE SET kcal = excluded.kcal, protein_g = excluded.protein_g, steps = excluded.steps, reason = excluded.reason`,
+        )
+        .bind(tomorrow, kcal, current.protein_g, current.steps, reason),
+      db.prepare("UPDATE target_set SET kcal = ?, reason = ? WHERE effective_from > ?").bind(kcal, reason, tomorrow),
+    ]);
+    return c.json(await snapshot(db, today));
   });
 
   app.put("/settings/:key", async (c) => {

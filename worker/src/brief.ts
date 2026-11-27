@@ -46,6 +46,8 @@ export type BriefContext = {
   /** From the watch. Null when it has not synced yet. */
   last_night: { sleep_hours: number | null; lights_out: string | null };
   targets: { kcal: number; protein_g: number; steps: number };
+  /** Set once the person is maintaining: the band their 7-day average should stay inside. Null while losing weight. */
+  maintenance: { since: string; hold_kg: number; low_kg: number; high_kg: number; position: string } | null;
   misses_before_today: number;
   floors_this_week: number;
   streak: number;
@@ -103,6 +105,7 @@ export async function writeBrief(creds: Credentials, ctx: BriefContext): Promise
             last_night_sleep_hours: ctx.last_night.sleep_hours,
             last_night_lights_out: ctx.last_night.lights_out,
             targets: ctx.targets,
+            ...(ctx.maintenance ? { maintenance: ctx.maintenance } : {}),
             calories_this_week: ctx.week_budget,
             streak_days: ctx.streak,
             consecutive_misses_before_today: ctx.misses_before_today,

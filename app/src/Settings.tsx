@@ -61,6 +61,16 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
           <HabitsCard key={`habits-${JSON.stringify(data.habits)}`} data={data} save={save} />
           <RulesCard key={`rules-${data.rules_pending?.from ?? "current"}`} data={data} save={save} onCancel={() => run(api.cancelRuleChange)} />
           <ProgramCard key={`program-${data.program.start}`} data={data} save={save} />
+          {data.program_started && (
+            <MaintenanceCard
+              data={data}
+              onChange={async (on) => {
+                const ok = await run(() => api.setMaintenance(on));
+                setSaved(ok ? (on ? "Maintenance started. Calories change tomorrow." : "Back to losing weight. Calories change tomorrow.") : null);
+                if (ok) await reload();
+              }}
+            />
+          )}
           <BackupCard />
         </>
       )}
@@ -359,7 +369,7 @@ function BackupCard() {
   return (
     <Card
       title="Backup"
-      hint="Everything on record as one file: days, food, sessions, measurements, reviews, settings and your imported workout history. Save it to Drive or email it to yourself. Progress photos are not included; they live only on this phone."
+      hint="Everything on record as one file: days, food, sessions, measurements, reviews, settings and your imported workout history. Save it to Drive or email it to yourself. Progress photos are not included; copy those out from the Progress tab."
     >
       <Tap style={s.ghost} onPress={run} disabled={state === "busy"}>
         <Text style={s.ghostText}>{state === "busy" ? "Preparing the file" : "Export my data"}</Text>
@@ -447,6 +457,55 @@ function ProgramCard({ data, save }: CardProps) {
         <Text style={s.dim}>Start date (year-month-day)</Text>
         <TextInput style={s.input} value={start} onChangeText={setStart} placeholder="2026-12-10" placeholderTextColor={c.dim} />
       </View>
+    </Card>
+  );
+}
+
+/** Starts or ends the maintenance phase. Both ask first, because calories change with it. */
+function MaintenanceCard({ data, onChange }: { data: Settings; onChange: (on: boolean) => Promise<void> }) {
+  const m = data.maintenance;
+  const estimate = data.maintenance_kcal_estimate;
+  const ask = (on: boolean) =>
+    Alert.alert(
+      on ? "Start maintenance?" : "Go back to losing weight?",
+      on
+        ? `From tomorrow calories go to about ${estimate?.toLocaleString()} kcal, and the aim becomes holding your weight within a kilogram either side of today's 7-day average. The day rules, streak and stake do not change.`
+        : "From tomorrow calories return to what they were before maintenance began, and the coach goes back to judging your rate of loss.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: on ? "Start maintenance" : "Go back", onPress: () => onChange(on) },
+      ],
+    );
+  if (m) {
+    return (
+      <Card title="Maintenance">
+        <Text style={s.body}>
+          Maintaining since {day(m.since)}. The aim is to keep your 7-day average between {m.low_kg.toFixed(1)} and {m.high_kg.toFixed(1)} kg. The coach
+          adjusts calories on Sundays to keep it there.
+        </Text>
+        <Text style={s.dim}>Days still have to be closed, and misses still cost what they did.</Text>
+        <Tap style={s.ghost} onPress={() => ask(false)}>
+          <Text style={s.ghostText}>Go back to losing weight</Text>
+        </Tap>
+      </Card>
+    );
+  }
+  return (
+    <Card
+      title="Maintenance"
+      hint={
+        data.goal_reached
+          ? `Your 7-day average has reached ${data.goal.weight_kg} kg. When your waist and photos agree, start holding here.`
+          : `For when you reach ${data.goal.weight_kg} kg. Calories rise to maintenance and the aim becomes holding your weight, with the same daily rules.`
+      }
+    >
+      {estimate == null ? (
+        <Text style={s.dim}>Weigh in first: maintenance holds the weight you are at.</Text>
+      ) : (
+        <Tap style={data.goal_reached ? s.button : s.ghost} onPress={() => ask(true)}>
+          <Text style={data.goal_reached ? s.buttonText : s.ghostText}>Start maintenance</Text>
+        </Tap>
+      )}
     </Card>
   );
 }

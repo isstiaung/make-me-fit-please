@@ -1,9 +1,10 @@
 import { Hono } from "hono";
 import type { Brief } from "./brief";
 import { Config, profileText } from "./config";
+import { goalReached, maintenanceState } from "./maintenance";
 import { clampTargets, writeReview, type Review } from "./review";
 import { stakeLedger } from "./stake";
-import { dayStatus, validDate } from "./status";
+import { dayStatus, programPhase, validDate } from "./status";
 import { addDays, standing, weekStart, type DayType } from "./streak";
 
 export const HEIGHT_CM = 180;
@@ -55,9 +56,18 @@ export async function loadLedger(db: D1Database, today: string, cfg: Config) {
   };
 }
 
+type TargetRow = { effective_from: string; kcal: number; protein_g: number; steps: number };
+
+/** The targets in force on the day before `nextMonday`. `rows` may be in any order. */
+export function currentTargets(rows: TargetRow[], nextMonday: string): TargetRow {
+  const before = rows.filter((t) => t.effective_from < nextMonday).sort((a, b) => b.effective_from.localeCompare(a.effective_from));
+  return before[0] ?? [...rows].sort((a, b) => a.effective_from.localeCompare(b.effective_from))[0] ?? { effective_from: nextMonday, kcal: 2000, protein_g: 120, steps: 8000 };
+}
+
 async function loadProgress(db: D1Database, today: string) {
   const cfg = await Config.load(db);
-  const start = cfg.get("program", today).start;
+  const program = cfg.get("program", today);
+  const start = program.start;
   const [weights, measurements, benchmarks, reviews, targets] = await db.batch([
     db.prepare("SELECT date, weight_kg FROM day WHERE weight_kg IS NOT NULL AND date > date(?, '-120 days') ORDER BY date").bind(today),
     db.prepare("SELECT date, waist_cm, neck_cm FROM measurement ORDER BY date DESC LIMIT 30"),
@@ -73,6 +83,9 @@ async function loadProgress(db: D1Database, today: string) {
     const win = w.filter((x) => x.date >= from && x.date <= row.date);
     return { date: row.date, weight_kg: row.weight_kg, avg_7d: Math.round((win.reduce((s, x) => s + x.weight_kg, 0) / win.length) * 10) / 10 };
   });
+  // The same 7-day average the day screen shows: weigh-ins from the last seven days, today included.
+  const lastWeek = w.filter((x) => x.date > addDays(today, -7) && x.date <= today);
+  const average = lastWeek.length ? Math.round((lastWeek.reduce((s, x) => s + x.weight_kg, 0) / lastWeek.length) * 10) / 10 : null;
   const monday = weekStart(today);
   const week = [];
   for (let d = monday; d <= addDays(monday, 6); d = addDays(d, 1)) {
@@ -86,6 +99,11 @@ async function loadProgress(db: D1Database, today: string) {
     week,
     standing: standing(ledger.typeMap, today, start),
     goal: cfg.get("goal", today),
+    phase: programPhase(today, start, program.maintenance_from),
+    /** The band the person is holding, once maintaining; null while losing weight. */
+    maintenance: maintenanceState(program, today, average, cfg.get("goal", today)),
+    /** Their 7-day average is at the goal weight, so maintenance can sensibly begin. */
+    goal_reached: goalReached(program, today, average, lastWeek.length, cfg.get("goal", today)),
     weights: trend,
     measurements: (measurements.results as { date: string; waist_cm: number | null; neck_cm: number | null }[]).map((m) => ({
       ...m,
@@ -220,9 +238,11 @@ export function progressRoutes(deps: Deps) {
         sets_planned: brief ? brief.session.exercises.reduce((n, e) => n + e.sets, 0) : 0,
       });
     }
-    // The targets in force today, not a row an earlier review wrote for next week.
+    // What next week's targets are judged against: the latest targets before the Monday this
+    // review sets. That includes a change made by hand or by starting maintenance that begins
+    // tomorrow, and leaves out the row an earlier run of this review wrote for that Monday.
     const rows = progress.targets as { effective_from: string; kcal: number; protein_g: number; steps: number }[];
-    const current = rows.find((t) => t.effective_from <= today) ?? rows[rows.length - 1] ?? { kcal: 2000, protein_g: 120, steps: 8000 };
+    const current = currentTargets(rows, addDays(monday, 7));
     const thisWeek = progress.stake.weeks.find((w) => w.week_start === monday);
 
     const reviewCfg = await Config.load(db);
@@ -234,6 +254,7 @@ export function progressRoutes(deps: Deps) {
           today,
           week_start: monday,
           current_targets: { kcal: current.kcal, protein_g: current.protein_g, steps: current.steps },
+          ...(progress.maintenance ? { maintenance: progress.maintenance } : {}),
           weight_trend: progress.weights.slice(-21),
           daily,
           measurements: progress.measurements.slice(0, 6),
@@ -243,7 +264,7 @@ export function progressRoutes(deps: Deps) {
           owed_unpaid_total_inr: progress.stake.owed_inr,
           previous_reviews: progress.reviews.slice(0, 2).map((r) => ({ week_start: r.week_start, verdict: r.verdict, change: r.change, diet_break: r.diet_break })),
         },
-        profileText(reviewCfg.get("profile", today), reviewCfg.get("goal", today)),
+        profileText(reviewCfg.get("profile", today), reviewCfg.get("goal", today), progress.maintenance),
       );
     } catch (error) {
       const failure = deps.coachFailure(error);
@@ -251,8 +272,10 @@ export function progressRoutes(deps: Deps) {
       return c.json({ error: failure.error }, failure.status);
     }
 
+    // There is no deficit to take a break from once the person is maintaining, whatever the coach returned.
+    if (progress.maintenance) review.diet_break = false;
     // Coming off a maintenance week, calories may return to the deficit in one step.
-    const leavingBreak = progress.reviews[0]?.diet_break === true && !review.diet_break;
+    const leavingBreak = !progress.maintenance && progress.reviews[0]?.diet_break === true && !review.diet_break;
     review.targets = clampTargets(current, review.targets, review.diet_break, leavingBreak);
     // Next week's targets are always written, changed or not, so rewriting the review
     // replaces what an earlier run set and never removes a row it did not create.

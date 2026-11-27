@@ -7,6 +7,8 @@ import { carriedKcal, suggestedToday } from "./budget";
 import { Config, profileText, type Rules } from "./config";
 import { renderPage, type PageDay } from "./page";
 import { hevyRoutes, pastLifts } from "./hevy";
+import { historyRoutes } from "./history";
+import { maintenanceState } from "./maintenance";
 import { profileRoutes } from "./profile";
 import { describeDay, loadLedger, progressRoutes } from "./progress";
 import { settingsRoutes } from "./settings";
@@ -133,6 +135,7 @@ app.get("/r/:token", async (c) => {
       started: snapshot.standing.started,
       weight_avg_7d: snapshot.weight_avg_7d,
       weight_first: (firstWeight.results[0] as { weight_kg: number } | undefined)?.weight_kg ?? null,
+      maintenance: snapshot.maintenance,
       owed_inr: ledger.owed_inr,
       weeks,
       days: list,
@@ -191,7 +194,8 @@ function coachFailure(error: unknown): { error: string; status: 422 | 429 | 502 
 
 async function loadDay(db: D1Database, date: string) {
   const cfg = await Config.load(db);
-  const programStart = cfg.get("program", todayKey()).start;
+  const program = cfg.get("program", todayKey());
+  const programStart = program.start;
   // The rules and checklist that were in force on this day, not today's.
   const rules = cfg.get("rules", date);
   const checklist = cfg.get("checklist", date);
@@ -323,7 +327,9 @@ async function loadDay(db: D1Database, date: string) {
       review: weekReview.results.length === 0,
       days_since_benchmarks: sinceBench,
     },
-    phase: programPhase(today, programStart),
+    phase: programPhase(today, programStart, program.maintenance_from),
+    /** The band the person is holding, once maintaining; null while losing weight. */
+    maintenance: maintenanceState(program, today, avg, cfg.get("goal", today)),
     status: dayStatus(date, dayRow?.day_type ?? null, {
       today,
       programStart,
@@ -509,7 +515,7 @@ app.post("/v1/day/:date/log", async (c) => {
     result = await estimateFood(
       { apiKey: c.env.ANTHROPIC_API_KEY, authToken: c.env.ANTHROPIC_AUTH_TOKEN },
       body,
-      profileText(cfg.get("profile", date), cfg.get("goal", date)),
+      profileText(cfg.get("profile", date), cfg.get("goal", date), before.maintenance),
       {
         ticked: before.checklist.filter((i) => i.done).map((i) => `${i.label} (${i.quantity}, ${i.protein_g}g protein)`),
         logged: before.entries.filter((e) => e.source !== "checklist").map((e) => `${e.description}${e.quantity ? ` (${e.quantity})` : ""}`),
@@ -641,7 +647,8 @@ app.post("/v1/day/:date/brief", async (c) => {
         weight_kg: today.weight_kg,
         weight_avg_7d: today.weight_avg_7d,
         week_budget: today.week_budget,
-        profile: profileText(briefCfg.get("profile", date), briefCfg.get("goal", date)),
+        profile: profileText(briefCfg.get("profile", date), briefCfg.get("goal", date), today.maintenance),
+        maintenance: today.maintenance,
         last_night: { sleep_hours: today.sleep_hours, lights_out: today.lights_out },
         targets: today.targets,
         misses_before_today: today.standing.misses_before_today,
@@ -878,6 +885,7 @@ app.post("/v1/import", async (c) => {
 
 app.route("/v1", settingsRoutes({ todayKey }));
 app.route("/v1", profileRoutes({ todayKey }));
+app.route("/v1", historyRoutes());
 app.route("/v1", progressRoutes({ todayKey, coachFailure }));
 
 export default app;

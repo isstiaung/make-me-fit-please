@@ -23,6 +23,8 @@ export type PageData = {
   started: boolean;
   weight_avg_7d: number | null;
   weight_first: number | null;
+  /** Set once the person is maintaining. */
+  maintenance: { since: string; low_kg: number; high_kg: number; position: string } | null;
   owed_inr: number;
   weeks: StakeWeek[];
   days: PageDay[];
@@ -55,8 +57,10 @@ export function renderPage(d: PageData): string {
     : d.misses_in_a_row > 0
       ? `${d.misses_in_a_row} missed day${d.misses_in_a_row === 1 ? "" : "s"} in a row`
       : `${d.streak} day${d.streak === 1 ? "" : "s"} in a row`;
-  const change =
-    d.weight_avg_7d != null && d.weight_first != null
+  const HOLDING = { inside: "inside it", above: "above it", below: "below it", unknown: "no weigh-ins this week" } as Record<string, string>;
+  const change = d.maintenance
+    ? `Holding ${d.maintenance.low_kg.toFixed(1)} to ${d.maintenance.high_kg.toFixed(1)} kg since ${fmt(d.maintenance.since)}: ${HOLDING[d.maintenance.position]}`
+    : d.weight_avg_7d != null && d.weight_first != null
       ? `${(d.weight_avg_7d - d.weight_first >= 0 ? "+" : "")}${(d.weight_avg_7d - d.weight_first).toFixed(1)} kg since the start`
       : "";
 

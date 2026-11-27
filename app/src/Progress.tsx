@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -27,7 +28,13 @@ const VERDICT = {
   too_fast: "Faster than planned",
   stalled: "Stalled",
   not_enough_data: "Not enough data yet",
+  holding: "Holding",
+  drifting_up: "Drifting up",
+  drifting_down: "Drifting down",
 } as const;
+/** Verdicts that are shown in the warning colour. */
+const OFF_COURSE: Data["reviews"][number]["verdict"][] = ["too_slow", "too_fast", "stalled", "drifting_up", "drifting_down"];
+const BAND = { inside: "inside the band", above: "above the band", below: "below the band", unknown: "no weigh-ins this week" } as const;
 
 export function ProgressScreen() {
   const { state, data, reload: load, run: save, refresh, refreshing } = useLoad(api.progress);
@@ -57,6 +64,7 @@ export function ProgressScreen() {
         <>
           <Week data={data} />
           <Weight data={data} />
+          {data.goal_reached && <GoalReached data={data} onStarted={load} />}
           <Measurements data={data} onSave={(b) => run(() => api.setMeasurement(data.today, b))} />
           <Benchmarks data={data} onSave={(b) => run(() => api.setBenchmark(data.today, b))} />
           <Photos today={data.today} />
@@ -127,9 +135,56 @@ function Weight({ data }: { data: Data }) {
           ))}
         </View>
       )}
-      <Text style={s.dim}>
-        {recent.length} weigh-in{recent.length === 1 ? "" : "s"} shown · goal {data.goal.weight_kg} kg
+      {data.maintenance ? (
+        <Text style={[s.dim, (data.maintenance.position === "above" || data.maintenance.position === "below") && s.warn]}>
+          Maintaining since {short(data.maintenance.since)}: holding {data.maintenance.low_kg.toFixed(1)} to {data.maintenance.high_kg.toFixed(1)} kg. Your
+          average is {BAND[data.maintenance.position]}.
+        </Text>
+      ) : (
+        <Text style={s.dim}>
+          {recent.length} weigh-in{recent.length === 1 ? "" : "s"} shown, goal {data.goal.weight_kg} kg
+        </Text>
+      )}
+    </View>
+  );
+}
+
+/** Shown once the 7-day average reaches the goal weight: the moment to stop losing and start holding. */
+function GoalReached({ data, onStarted }: { data: Data; onStarted: () => void }) {
+  const { reload: reloadDay } = useDay();
+  const [busy, setBusy] = useState(false);
+  const start = () =>
+    Alert.alert(
+      "Start maintenance?",
+      "From tomorrow your calories go up to an estimate of maintenance, and the coach tunes them each Sunday. The aim becomes holding your weight within a kilogram either side of today's average. The day rules, streak and stake stay exactly as they are. You can go back in Settings.",
+      [
+        { text: "Not yet", style: "cancel" },
+        {
+          text: "Start maintenance",
+          onPress: async () => {
+            setBusy(true);
+            try {
+              await api.setMaintenance(true);
+              reloadDay();
+              onStarted();
+            } catch (e) {
+              Alert.alert("Could not start maintenance", (e as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          },
+        },
+      ],
+    );
+  return (
+    <View style={[s.card, s.reached]}>
+      <Text style={s.reachedTitle}>You are at {data.goal.weight_kg} kg</Text>
+      <Text style={s.body}>
+        Your 7-day average has reached your goal weight. If your waist and photos agree, this is where losing stops and holding starts.
       </Text>
+      <Tap style={[s.button, busy && s.busy]} disabled={busy} onPress={start}>
+        <Text style={s.buttonText}>Start maintenance</Text>
+      </Tap>
     </View>
   );
 }
@@ -318,7 +373,7 @@ function ReviewCard({ data, onWrite }: { data: Data; onWrite: () => Promise<bool
       {review && (
         <>
           <Text style={s.dim}>Week of {short(review.week_start)}</Text>
-          <Text style={[s.mid, review.verdict !== "on_track" && review.verdict !== "not_enough_data" && s.warn]}>
+          <Text style={[s.mid, OFF_COURSE.includes(review.verdict) && s.warn]}>
             {VERDICT[review.verdict]}
           </Text>
           <Text style={s.body}>{review.summary}</Text>
@@ -400,6 +455,8 @@ const s = StyleSheet.create({
   buttonText: { color: c.accentInk, fontSize: 16, fontFamily: f.bold },
   off: { backgroundColor: c.line },
   busy: { opacity: 0.5 },
+  reached: { borderColor: c.accent, borderWidth: 2 },
+  reachedTitle: { color: c.accent, fontSize: 38, lineHeight: 40, fontFamily: f.display, letterSpacing: 0.3 },
   offText: { color: c.dim },
   ghost: {
     borderColor: c.line,

@@ -20,7 +20,15 @@ const shiftMonth = (key: string, by: number) => {
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /** Everything on record about their training: lifetime totals, the calendar, patterns and best lifts. */
-export function ProfileScreen({ openDay }: { openDay: (date: string) => void }) {
+type Links = {
+  openDay: (date: string) => void;
+  openWorkouts: () => void;
+  openExercises: () => void;
+  openWorkout: (id: string) => void;
+  openExercise: (name: string) => void;
+};
+
+export function ProfileScreen({ openDay, openWorkouts, openExercises, openWorkout, openExercise }: Links) {
   const { state, data, reload: load, refresh, refreshing } = useLoad(api.profile);
 
   return (
@@ -39,11 +47,11 @@ export function ProfileScreen({ openDay }: { openDay: (date: string) => void }) 
       {data && (
         <>
           <Lifetime data={data} />
-          <Calendar today={data.today} first={data.first_workout} openDay={openDay} />
+          <Calendar today={data.today} first={data.first_workout} openDay={openDay} openWorkout={openWorkout} />
           <Months data={data} />
           <Patterns data={data} />
-          <TopExercises data={data} />
-          <Recent data={data} />
+          <TopExercises data={data} openExercise={openExercise} openExercises={openExercises} />
+          <Recent data={data} openWorkout={openWorkout} openWorkouts={openWorkouts} />
         </>
       )}
     </ScrollView>
@@ -87,7 +95,7 @@ function Stat({ value, label }: { value: string; label: string }) {
   );
 }
 
-function Calendar({ today, first, openDay }: { today: string; first: string | null; openDay: (date: string) => void }) {
+function Calendar({ today, first, openDay, openWorkout }: { today: string; first: string | null } & Pick<Links, "openDay" | "openWorkout">) {
   const [month, setMonth] = useState(today.slice(0, 7));
   const [selected, setSelected] = useState<string | null>(null);
   // Keyed by month: changing month resets to loading, and a failed month says so and can be retried.
@@ -162,6 +170,7 @@ function Calendar({ today, first, openDay }: { today: string; first: string | nu
               {picked.weight_kg != null ? `. Weighed ${picked.weight_kg.toFixed(1)} kg` : ""}
             </Text>
           </View>
+          {picked.workout && <IconButton name="dumbbell" label="See this workout, set by set" onPress={() => openWorkout(picked.workout!.id)} />}
           <IconButton filled name="arrow-right" label="Open this day" onPress={() => openDay(picked.date)} />
         </View>
       ) : (
@@ -223,13 +232,19 @@ function Patterns({ data }: { data: ProfileData }) {
   );
 }
 
-function TopExercises({ data }: { data: ProfileData }) {
+function TopExercises({ data, openExercise, openExercises }: { data: ProfileData } & Pick<Links, "openExercise" | "openExercises">) {
   if (!data.top_exercises.length) return null;
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>What you have trained most</Text>
       {data.top_exercises.map((e, n) => (
-        <View key={e.exercise} style={[s.exercise, n > 0 && s.exerciseRule]}>
+        <Tap
+          key={e.exercise}
+          style={[s.exercise, n > 0 && s.exerciseRule]}
+          onPress={() => openExercise(e.exercise)}
+          accessibilityRole="button"
+          accessibilityLabel={`${e.exercise}, see progress`}
+        >
           <View style={s.flex}>
             <Text style={s.strong}>{e.exercise}</Text>
             <Text style={s.dim}>
@@ -240,19 +255,23 @@ function TopExercises({ data }: { data: ProfileData }) {
             <Text style={s.best}>{e.best}</Text>
             <Text style={s.dim}>best</Text>
           </View>
-        </View>
+          <Icon name="chevron-right" size={20} color={c.dim} />
+        </Tap>
       ))}
+      <Tap style={s.ghost} onPress={openExercises}>
+        <Text style={s.ghostText}>Every exercise and its progress</Text>
+      </Tap>
     </View>
   );
 }
 
-function Recent({ data }: { data: ProfileData }) {
+function Recent({ data, openWorkout, openWorkouts }: { data: ProfileData } & Pick<Links, "openWorkout" | "openWorkouts">) {
   if (!data.recent.length) return null;
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>Latest workouts</Text>
       {data.recent.map((w, n) => (
-        <View key={`${w.date}-${n}`} style={[s.exercise, n > 0 && s.exerciseRule]}>
+        <Tap key={w.id} style={[s.exercise, n > 0 && s.exerciseRule]} onPress={() => openWorkout(w.id)} accessibilityRole="button">
           <Icon name="dumbbell" size={20} color={c.dim} />
           <View style={s.flex}>
             <Text style={s.strong}>{w.title}</Text>
@@ -260,8 +279,12 @@ function Recent({ data }: { data: ProfileData }) {
               {shortDate(w.date)}, {w.exercises} exercise{w.exercises === 1 ? "" : "s"}, {w.sets} set{w.sets === 1 ? "" : "s"}
             </Text>
           </View>
-        </View>
+          <Icon name="chevron-right" size={20} color={c.dim} />
+        </Tap>
       ))}
+      <Tap style={s.ghost} onPress={openWorkouts}>
+        <Text style={s.ghostText}>Every workout, set by set</Text>
+      </Tap>
     </View>
   );
 }
@@ -316,6 +339,8 @@ const s = StyleSheet.create({
   exerciseRule: { borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12 },
   right: { alignItems: "flex-end" },
   best: { color: c.text, fontSize: 20, fontFamily: f.display },
+  ghost: { borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, minHeight: 44, alignItems: "center", justifyContent: "center", alignSelf: "flex-start", marginTop: 4 },
+  ghostText: { color: c.text, fontSize: 15, fontFamily: f.semi },
   error: { backgroundColor: c.warnBg, borderRadius: 12, padding: 14 },
   errorText: { color: c.warn, fontSize: 14, fontFamily: f.semi },
 });

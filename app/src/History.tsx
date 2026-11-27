@@ -1,0 +1,353 @@
+// Past training: every workout on record, one workout set by set, every exercise, and one
+// exercise over time. Imported Hevy workouts and sessions logged here are shown the same way.
+import { useMemo, useState, type ReactNode } from "react";
+import { FlatList, ScrollView, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
+import { api, type ExerciseSeries, type WorkoutSummary } from "./api";
+import { describeMeasure, describeSet, plot } from "./chart";
+import { fromKey } from "./dates";
+import { c, f } from "./theme";
+import { Icon, IconButton, LoadNotice, Tap } from "./ui";
+import { useLoad } from "./useLoad";
+
+const longDate = (key: string) => fromKey(key).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+const dayDate = (key: string) => fromKey(key).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+const shortDate = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const monthTitle = (key: string) => fromKey(`${key}-01`).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+const volume = (kg: number) => (kg >= 1000 ? `${(kg / 1000).toFixed(1)} t` : kg > 0 ? `${kg.toLocaleString()} kg` : "");
+
+type Nav = { onBack: () => void; openWorkout: (id: string) => void; openExercise: (name: string) => void };
+
+function Header({ title, onBack, children }: { title: string; onBack: () => void; children?: ReactNode }) {
+  return (
+    <View style={s.header}>
+      <View style={s.headerRow}>
+        <IconButton name="arrow-left" label="Back" onPress={onBack} />
+        <Text style={s.h1} numberOfLines={2}>
+          {title}
+        </Text>
+      </View>
+      {children}
+    </View>
+  );
+}
+
+function WorkoutRow({ workout, onPress }: { workout: WorkoutSummary; onPress: () => void }) {
+  return (
+    <Tap style={s.row} onPress={onPress} accessibilityRole="button">
+      <View style={s.flex}>
+        <Text style={s.strong} numberOfLines={1}>
+          {workout.title}
+        </Text>
+        <Text style={s.dim}>
+          {dayDate(workout.date)}, {plural(workout.exercises, "exercise")}, {plural(workout.sets, "set")}
+        </Text>
+      </View>
+      <Text style={s.rowValue}>{volume(workout.volume_kg)}</Text>
+      <Icon name="chevron-right" size={20} color={c.dim} />
+    </Tap>
+  );
+}
+
+/** Every workout on record, newest first, under a heading for each month. */
+export function WorkoutsScreen({ onBack, openWorkout }: Pick<Nav, "onBack" | "openWorkout">) {
+  const { state, data, reload } = useLoad(api.workouts);
+  const sections = useMemo(() => {
+    const byMonth = new Map<string, WorkoutSummary[]>();
+    for (const w of data?.workouts ?? []) byMonth.set(w.date.slice(0, 7), [...(byMonth.get(w.date.slice(0, 7)) ?? []), w]);
+    return [...byMonth].map(([month, rows]) => ({ month, data: rows }));
+  }, [data]);
+  return (
+    <SectionList
+      sections={sections}
+      keyExtractor={(w) => w.id}
+      contentContainerStyle={s.list}
+      stickySectionHeadersEnabled={false}
+      initialNumToRender={16}
+      ListHeaderComponent={
+        <Header title="Workouts" onBack={onBack}>
+          <LoadNotice state={state} onRetry={reload} />
+          {data && data.total > 0 && (
+            <Text style={s.dim}>
+              {plural(data.total, "workout")} on {plural(new Set(data.workouts.map((w) => w.date)).size, "day")}, newest first.
+            </Text>
+          )}
+          {data?.total === 0 && <Text style={s.body}>Nothing yet. Your first session will appear here once you tick a set.</Text>}
+        </Header>
+      }
+      renderSectionHeader={({ section }) => (
+        <Text style={s.section}>
+          {monthTitle(section.month)}
+          <Text style={s.sectionCount}>{`  ${section.data.length}`}</Text>
+        </Text>
+      )}
+      renderItem={({ item }) => <WorkoutRow workout={item} onPress={() => openWorkout(item.id)} />}
+    />
+  );
+}
+
+/** One workout as it was done: each exercise with its sets in order. */
+export function WorkoutScreen({ id, onBack, openExercise }: { id: string } & Pick<Nav, "onBack" | "openExercise">) {
+  const { state, data, reload } = useLoad(() => api.workout(id), id);
+  return (
+    <ScrollView contentContainerStyle={s.scroll}>
+      <Header title={data?.title ?? "Workout"} onBack={onBack}>
+        <LoadNotice state={state} onRetry={reload} />
+        {data && (
+          <Text style={s.dim}>
+            {longDate(data.date)}. {data.source === "hevy" ? "Imported from Hevy." : "Logged in this app."}
+          </Text>
+        )}
+      </Header>
+      {data && (
+        <>
+          <View style={s.stats}>
+            <Stat value={String(data.exercises.length)} label={data.exercises.length === 1 ? "exercise" : "exercises"} />
+            <Stat value={String(data.sets)} label={data.sets === 1 ? "set" : "sets"} />
+            {data.volume_kg > 0 && <Stat value={volume(data.volume_kg)} label="lifted" />}
+          </View>
+          {data.exercises.map((exercise, n) => (
+            <View key={`${exercise.name}-${n}`} style={s.card}>
+              <Tap style={s.cardHead} onPress={() => openExercise(exercise.name)} accessibilityRole="button" accessibilityLabel={`${exercise.name}, see progress`}>
+                <Text style={[s.strong, s.flex]}>{exercise.name}</Text>
+                <Icon name="chart-line" size={20} color={c.dim} />
+              </Tap>
+              {exercise.sets.map((set, i) => (
+                <View key={i} style={s.setRow}>
+                  <Text style={s.setIndex}>{i + 1}</Text>
+                  <Text style={s.setText}>{describeSet(set)}</Text>
+                </View>
+              ))}
+            </View>
+          ))}
+        </>
+      )}
+    </ScrollView>
+  );
+}
+
+function Stat({ value, label }: { value: string; label: string }) {
+  return (
+    <View style={s.stat}>
+      <Text style={s.statValue}>{value}</Text>
+      <Text style={s.dim}>{label}</Text>
+    </View>
+  );
+}
+
+/** Every exercise on record, most trained first, with a box to find one by name. */
+export function ExercisesScreen({ onBack, openExercise }: Pick<Nav, "onBack" | "openExercise">) {
+  const { state, data, reload } = useLoad(api.exercises);
+  const [query, setQuery] = useState("");
+  const wanted = query.trim().toLowerCase();
+  const shown = useMemo(
+    () => (data?.exercises ?? []).filter((e) => !wanted || e.name.toLowerCase().includes(wanted)),
+    [data, wanted],
+  );
+  return (
+    <FlatList
+      data={shown}
+      keyExtractor={(e) => e.name}
+      contentContainerStyle={s.list}
+      keyboardShouldPersistTaps="handled"
+      initialNumToRender={16}
+      ListHeaderComponent={
+        <Header title="Exercises" onBack={onBack}>
+          <LoadNotice state={state} onRetry={reload} />
+          {data && (
+            <TextInput
+              style={s.input}
+              value={query}
+              onChangeText={setQuery}
+              placeholder={`Find one of ${data.exercises.length}`}
+              placeholderTextColor={c.dim}
+              autoCorrect={false}
+              returnKeyType="search"
+            />
+          )}
+          {data && wanted && !shown.length ? <Text style={s.body}>No exercise on record with that name.</Text> : null}
+        </Header>
+      }
+      renderItem={({ item }) => (
+        <Tap style={s.row} onPress={() => openExercise(item.name)} accessibilityRole="button">
+          <View style={s.flex}>
+            <Text style={s.strong} numberOfLines={1}>
+              {item.name}
+            </Text>
+            <Text style={s.dim}>
+              {plural(item.sessions, "session")}, last on {shortDate(item.last_done)}
+            </Text>
+          </View>
+          <Icon name="chevron-right" size={20} color={c.dim} />
+        </Tap>
+      )}
+    />
+  );
+}
+
+const CHART_HEIGHT = 132;
+const TITLE = { weight_kg: "Heaviest set of each session", reps: "Most reps in a set, each session", seconds: "Longest effort of each session" } as const;
+
+/** The best set of each session as a line, with the best ever and the latest marked. */
+function LineChart({ series, bestAt }: { series: ExerciseSeries; bestAt: number }) {
+  const [width, setWidth] = useState(0);
+  const values = series.points.map((p) => p[series.measure] ?? 0);
+  const drawn = plot(values, width, CHART_HEIGHT);
+  const lastAt = values.length - 1;
+  const first = series.points[0];
+  const last = series.points[lastAt];
+  return (
+    <View
+      accessible
+      accessibilityLabel={`${TITLE[series.measure]}, ${shortDate(first.date)} to ${shortDate(last.date)}. Lowest ${describeMeasure(series.measure, drawn.min)}, highest ${describeMeasure(series.measure, drawn.max)}, latest ${describeMeasure(series.measure, values[lastAt])}.`}
+    >
+      <View style={s.axisRow}>
+        <Text style={s.axis}>{describeMeasure(series.measure, drawn.max)}</Text>
+      </View>
+      <View style={s.chart}>
+        <View style={[s.gridLine, { top: 0 }]} />
+        <View style={[s.gridLine, { top: CHART_HEIGHT / 2 }]} />
+        <View style={[s.gridLine, { top: CHART_HEIGHT }]} />
+        <View style={s.plot} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+          {drawn.segments.map((g, i) => (
+            <View key={i} style={[s.segment, { left: g.left, top: g.top - 1, width: g.length, transform: [{ rotate: `${g.angle}rad` }] }]} />
+          ))}
+          {drawn.points.map((p, i) =>
+            i === bestAt || i === lastAt || values.length <= 24 ? (
+              <View
+                key={i}
+                style={[s.dot, { left: p.x - 3, top: p.y - 3 }, i === lastAt && s.dotLast, i === bestAt && s.dotBest, (i === bestAt || i === lastAt) && { left: p.x - 6, top: p.y - 6 }]}
+              />
+            ) : null,
+          )}
+        </View>
+      </View>
+      <View style={s.axisRow}>
+        <Text style={s.axis}>{describeMeasure(series.measure, drawn.min)}</Text>
+      </View>
+      <View style={s.axisDates}>
+        <Text style={s.axis}>{shortDate(first.date)}</Text>
+        {values.length > 1 && <Text style={s.axis}>{shortDate(last.date)}</Text>}
+      </View>
+    </View>
+  );
+}
+
+/** One exercise over time: the best set ever, the line of every session, and each session below it. */
+export function ExerciseScreen({ exercise, onBack, openWorkout }: { exercise: string } & Pick<Nav, "onBack" | "openWorkout">) {
+  const { state, data, reload } = useLoad(() => api.exercise(exercise), exercise);
+  const [showAll, setShowAll] = useState(false);
+  const points = data?.points ?? [];
+  // The best set ever: the most of what the exercise is measured by, then the most reps at that, and the first time it was done.
+  const best = data
+    ? [...points].sort((a, b) => (b[data.measure] ?? 0) - (a[data.measure] ?? 0) || (b.reps ?? 0) - (a.reps ?? 0) || a.date.localeCompare(b.date))[0]
+    : null;
+  const last = points[points.length - 1];
+  const newestFirst = [...points].reverse();
+  const listed = showAll ? newestFirst : newestFirst.slice(0, 12);
+  return (
+    <ScrollView contentContainerStyle={s.scroll}>
+      <Header title={data?.name ?? exercise} onBack={onBack}>
+        <LoadNotice state={state} onRetry={reload} />
+      </Header>
+      {data && best && last && (
+        <>
+          <View style={s.lead}>
+            <Text style={s.huge} numberOfLines={1} adjustsFontSizeToFit>
+              {describeSet(best)}
+            </Text>
+            <Text style={s.leadLine}>Best set, {shortDate(best.date)}</Text>
+            <Text style={s.dim}>
+              {plural(points.length, "session")}. Last done {shortDate(last.date)}: {describeSet(last)}.
+            </Text>
+          </View>
+          <View style={s.card}>
+            <Text style={s.cardTitle}>{TITLE[data.measure]}</Text>
+            <LineChart series={data} bestAt={points.indexOf(best)} />
+            <View style={s.legend}>
+              <View style={[s.dot, s.dotBest, s.legendDot]} />
+              <Text style={s.dim}>Best</Text>
+              <View style={[s.dot, s.dotLast, s.legendDot]} />
+              <Text style={s.dim}>Latest</Text>
+            </View>
+          </View>
+          <View style={s.card}>
+            <Text style={s.cardTitle}>Sessions</Text>
+            {listed.map((p, n) => (
+              <Tap key={p.workout_id} style={[s.session, n > 0 && s.sessionRule]} onPress={() => openWorkout(p.workout_id)} accessibilityRole="button">
+                <View style={s.flex}>
+                  <Text style={s.strong}>{describeSet(p)}</Text>
+                  <Text style={s.dim}>
+                    {shortDate(p.date)}, {plural(p.sets, "set")}
+                    {p.volume_kg > 0 ? `, ${volume(p.volume_kg)} lifted` : ""}
+                  </Text>
+                </View>
+                <Icon name="chevron-right" size={20} color={c.dim} />
+              </Tap>
+            ))}
+            {!showAll && newestFirst.length > listed.length && (
+              <Tap style={s.ghost} onPress={() => setShowAll(true)}>
+                <Text style={s.ghostText}>Show all {newestFirst.length} sessions</Text>
+              </Tap>
+            )}
+          </View>
+        </>
+      )}
+    </ScrollView>
+  );
+}
+
+const s = StyleSheet.create({
+  scroll: { padding: 16, paddingBottom: 48, gap: 12 },
+  list: { padding: 16, paddingBottom: 48 },
+  flex: { flex: 1 },
+  header: { gap: 10, paddingBottom: 4 },
+  headerRow: { flexDirection: "row", alignItems: "center", gap: 4, marginLeft: -8 },
+  h1: { color: c.text, fontSize: 36, lineHeight: 38, fontFamily: f.display, letterSpacing: 0.3, flex: 1, paddingTop: 4 },
+  dim: { color: c.dim, fontSize: 13, lineHeight: 18, fontFamily: f.regular },
+  body: { color: c.text, fontSize: 15, lineHeight: 22, fontFamily: f.regular },
+  strong: { color: c.text, fontSize: 15, fontFamily: f.semi },
+  section: { color: c.text, fontSize: 22, lineHeight: 24, fontFamily: f.display, letterSpacing: 0.3, marginTop: 22, marginBottom: 4 },
+  sectionCount: { color: c.dim, fontSize: 14, fontFamily: f.medium },
+  row: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 12, borderBottomColor: c.line, borderBottomWidth: StyleSheet.hairlineWidth },
+  rowValue: { color: c.text, fontSize: 18, fontFamily: f.display, fontVariant: ["tabular-nums"] },
+  input: {
+    backgroundColor: c.card,
+    borderColor: c.line,
+    borderWidth: 1,
+    borderRadius: 12,
+    color: c.text,
+    fontSize: 16,
+    paddingHorizontal: 12,
+    minHeight: 48,
+    fontFamily: f.regular,
+  },
+  stats: { flexDirection: "row", gap: 24 },
+  stat: { flexShrink: 1 },
+  statValue: { color: c.text, fontSize: 34, lineHeight: 36, fontFamily: f.display, fontVariant: ["tabular-nums"] },
+  card: { backgroundColor: c.card, borderRadius: 22, padding: 18, gap: 10 },
+  cardHead: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 28 },
+  cardTitle: { color: c.dim, fontSize: 14, fontFamily: f.semi },
+  setRow: { flexDirection: "row", alignItems: "baseline", gap: 14 },
+  setIndex: { color: c.dim, fontSize: 13, fontFamily: f.medium, width: 18, textAlign: "right", fontVariant: ["tabular-nums"] },
+  setText: { color: c.text, fontSize: 20, lineHeight: 24, fontFamily: f.display, fontVariant: ["tabular-nums"], letterSpacing: 0.3 },
+  lead: { gap: 2 },
+  huge: { color: c.accent, fontSize: 76, lineHeight: 78, fontFamily: f.display, fontVariant: ["tabular-nums"], paddingTop: 6 },
+  leadLine: { color: c.text, fontSize: 18, fontFamily: f.semi },
+  chart: { height: CHART_HEIGHT + 12, justifyContent: "center" },
+  plot: { height: CHART_HEIGHT, marginHorizontal: 6 },
+  gridLine: { position: "absolute", left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: c.line, marginTop: 6 },
+  segment: { position: "absolute", height: 2, borderRadius: 1, backgroundColor: c.accent },
+  dot: { position: "absolute", width: 6, height: 6, borderRadius: 3, backgroundColor: c.accent },
+  dotLast: { width: 12, height: 12, borderRadius: 6, backgroundColor: c.text, borderWidth: 2, borderColor: c.card },
+  dotBest: { width: 12, height: 12, borderRadius: 6, backgroundColor: c.accent, borderWidth: 2, borderColor: c.text },
+  axisRow: { flexDirection: "row" },
+  axisDates: { flexDirection: "row", justifyContent: "space-between", marginTop: 6 },
+  axis: { color: c.dim, fontSize: 12, fontFamily: f.medium, fontVariant: ["tabular-nums"] },
+  legend: { flexDirection: "row", alignItems: "center", gap: 6 },
+  legendDot: { position: "relative", marginLeft: 8 },
+  session: { flexDirection: "row", alignItems: "center", gap: 10 },
+  sessionRule: { borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10 },
+  ghost: { borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, minHeight: 44, alignItems: "center", justifyContent: "center", alignSelf: "flex-start" },
+  ghostText: { color: c.text, fontSize: 15, fontFamily: f.semi },
+});

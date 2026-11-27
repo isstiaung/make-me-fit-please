@@ -344,6 +344,18 @@ export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => Prom
           </View>
         )}
       </View>
+      {day.maintenance && (
+        <Text style={[s.dim, (day.maintenance.position === "above" || day.maintenance.position === "below") && s.warnText]}>
+          Maintaining: hold {day.maintenance.low_kg.toFixed(1)} to {day.maintenance.high_kg.toFixed(1)} kg.
+          {day.maintenance.position === "above"
+            ? " Your average is above it."
+            : day.maintenance.position === "below"
+              ? " Your average is below it."
+              : day.maintenance.position === "inside"
+                ? " You are inside it."
+                : ""}
+        </Text>
+      )}
     </Tap>
   );
 }

@@ -49,6 +49,11 @@
       [
         "react-native-android-widget",
         {
+          "fonts": [
+            "./node_modules/@expo-google-fonts/big-shoulders/800ExtraBold/BigShoulders_800ExtraBold.ttf",
+            "./node_modules/@expo-google-fonts/hanken-grotesk/500Medium/HankenGrotesk_500Medium.ttf",
+            "./node_modules/@expo-google-fonts/hanken-grotesk/600SemiBold/HankenGrotesk_600SemiBold.ttf"
+          ],
           "widgets": [
             {
               "name": "Fit",
