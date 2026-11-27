@@ -8,6 +8,7 @@ import { Config, profileText, type Rules } from "./config";
 import { renderPage, type PageDay } from "./page";
 import { hevyRoutes, pastLifts } from "./hevy";
 import { historyRoutes } from "./history";
+import { guessesLeft, passValue, PIN_COOKIE, PIN_REMEMBER_DAYS, PIN_WINDOW_MINUTES, readCookie, renderPinPage, sameText } from "./pin";
 import { maintenanceState } from "./maintenance";
 import { profileRoutes } from "./profile";
 import { describeDay, loadLedger, progressRoutes } from "./progress";
@@ -35,6 +36,8 @@ type Env = {
   ANTHROPIC_AUTH_TOKEN?: string;
   /** Long random string in the link given to the accountability partner. */
   VIEW_TOKEN?: string;
+  /** When set, the partner page asks for this PIN after the link. */
+  VIEW_PIN?: string;
   HEVY_API_KEY?: string;
 };
 
@@ -79,9 +82,48 @@ app.use("*", cors());
 
 app.get("/", (c) => c.text("ok"));
 
-// Read-only progress page for the accountability partner. The token in the link is the only key.
+const PAGE_HEADERS = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
+const wrongPins = async (db: D1Database) =>
+  (await db.prepare(`SELECT COUNT(*) AS n FROM pin_attempt WHERE at > datetime('now', '-${PIN_WINDOW_MINUTES} minutes')`).first<{ n: number }>())?.n ?? 0;
+const LOCKED_PIN = `Too many wrong PINs. Try again in ${PIN_WINDOW_MINUTES} minutes.`;
+
+// The PIN box posts here. A right PIN sets a cookie and returns to the page; a wrong one is counted.
+app.post("/r/:token", async (c) => {
+  if (!c.env.VIEW_TOKEN || !sameText(c.req.param("token"), c.env.VIEW_TOKEN)) return c.text("Not found", 404);
+  if (!c.env.VIEW_PIN) return c.redirect(c.req.path, 303);
+  const db = c.env.DB;
+  if (guessesLeft(await wrongPins(db)) === 0) return c.html(renderPinPage(LOCKED_PIN, true), 429, PAGE_HEADERS);
+  const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
+  const pin = typeof form.pin === "string" ? form.pin.trim() : "";
+  if (!sameText(pin, c.env.VIEW_PIN)) {
+    await db.batch([
+      db.prepare("INSERT INTO pin_attempt DEFAULT VALUES"),
+      db.prepare("DELETE FROM pin_attempt WHERE at < datetime('now', '-1 day')"),
+    ]);
+    const left = guessesLeft(await wrongPins(db));
+    return left === 0
+      ? c.html(renderPinPage(LOCKED_PIN, true), 429, PAGE_HEADERS)
+      : c.html(renderPinPage(`That PIN is not right. ${left} ${left === 1 ? "try" : "tries"} left.`, false), 401, PAGE_HEADERS);
+  }
+  // Only this page's address gets the cookie, only over HTTPS, and scripts cannot read it.
+  c.header(
+    "Set-Cookie",
+    `${PIN_COOKIE}=${await passValue(c.env.VIEW_TOKEN, c.env.VIEW_PIN)}; Path=/r; Max-Age=${PIN_REMEMBER_DAYS * 86400}; HttpOnly; Secure; SameSite=Lax`,
+  );
+  return c.redirect(c.req.path, 303);
+});
+
+// Read-only progress page for the accountability partner. The secret in the link reaches the
+// PIN box; the PIN (remembered on that phone for a month) reaches the page.
 app.get("/r/:token", async (c) => {
-  if (!c.env.VIEW_TOKEN || c.req.param("token") !== c.env.VIEW_TOKEN) return c.text("Not found", 404);
+  if (!c.env.VIEW_TOKEN || !sameText(c.req.param("token"), c.env.VIEW_TOKEN)) return c.text("Not found", 404);
+  if (c.env.VIEW_PIN) {
+    const pass = readCookie(c.req.header("Cookie"), PIN_COOKIE);
+    if (!pass || !sameText(pass, await passValue(c.env.VIEW_TOKEN, c.env.VIEW_PIN))) {
+      const locked = guessesLeft(await wrongPins(c.env.DB)) === 0;
+      return c.html(renderPinPage(locked ? LOCKED_PIN : null, locked), locked ? 429 : 401, PAGE_HEADERS);
+    }
+  }
   const db = c.env.DB;
   const today = todayKey();
   const cfg = await Config.load(db);
@@ -143,13 +185,13 @@ app.get("/r/:token", async (c) => {
       rules: cfg.get("rules", today),
     }),
     200,
-    { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" },
+    PAGE_HEADERS,
   );
 });
 
 app.use("/v1/*", async (c, next) => {
   const header = c.req.header("Authorization") ?? "";
-  if (!c.env.APP_TOKEN || header !== `Bearer ${c.env.APP_TOKEN}`) {
+  if (!c.env.APP_TOKEN || !sameText(header, `Bearer ${c.env.APP_TOKEN}`)) {
     return c.json({ error: "unauthorized" }, 401);
   }
   await next();
