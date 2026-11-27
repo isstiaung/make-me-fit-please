@@ -22,6 +22,7 @@ import {
   openExercise,
   openExercises,
   openSettings,
+  openSettingsSection,
   openTab,
   openWorkout,
   openWorkouts,
@@ -106,7 +107,14 @@ function Tabs() {
     return (
       // Keyed by what is shown, so opening another workout or exercise starts from the top.
       <View key={JSON.stringify(screen.name === "workout" ? screen.id : screen.name === "exercise" ? screen.exercise : screen.name)} style={[s.flex, { paddingBottom: typing ? 0 : insets.bottom }]}>
-        {screen.name === "settings" && <SettingsScreen onClose={() => setScreen(closeSettings(screen))} />}
+        {screen.name === "settings" && (
+          <SettingsScreen
+            section={screen.section ?? null}
+            openSection={(section) => setScreen(openSettingsSection(screen, section))}
+            onBack={goBack}
+            onClose={() => setScreen(closeSettings(screen))}
+          />
+        )}
         {screen.name === "workouts" && <WorkoutsScreen {...history} />}
         {screen.name === "exercises" && <ExercisesScreen {...history} />}
         {screen.name === "workout" && <WorkoutScreen id={screen.id} {...history} />}
