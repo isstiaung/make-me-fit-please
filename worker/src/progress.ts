@@ -1,0 +1,226 @@
+import { Hono } from "hono";
+import type { Brief } from "./brief";
+import { clampTargets, writeReview, type Review } from "./review";
+import { stakeLedger } from "./stake";
+import { addDays, standing, weekStart, type DayType } from "./streak";
+
+export const HEIGHT_CM = 180;
+
+/** US Navy estimate for men, from waist, neck and height in centimetres. */
+export function bodyFatPct(waist_cm: number | null, neck_cm: number | null): number | null {
+  if (!waist_cm || !neck_cm || waist_cm <= neck_cm) return null;
+  const pct =
+    495 / (1.0324 - 0.19077 * Math.log10(waist_cm - neck_cm) + 0.15456 * Math.log10(HEIGHT_CM)) - 450;
+  return Math.round(pct * 10) / 10;
+}
+
+type Env = { DB: D1Database; ANTHROPIC_API_KEY?: string; ANTHROPIC_AUTH_TOKEN?: string };
+type Deps = {
+  todayKey: () => string;
+  coachFailure: (e: unknown) => { error: string; status: 422 | 429 | 502 | 503 } | null;
+};
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const num = (v: unknown, min: number, max: number) =>
+  v == null || v === "" ? null : typeof v === "number" && v >= min && v <= max ? v : undefined;
+
+export async function loadLedger(db: D1Database, today: string) {
+  const [types, settled] = await db.batch([
+    db.prepare("SELECT date, day_type FROM day WHERE day_type IS NOT NULL"),
+    db.prepare("SELECT week_start, amount_inr, settled_at FROM stake_settlement"),
+  ]);
+  const typeMap = new Map((types.results as { date: string; day_type: DayType }[]).map((r) => [r.date, r.day_type]));
+  const paid = new Map((settled.results as { week_start: string; amount_inr: number }[]).map((r) => [r.week_start, r]));
+  // Yesterday can still be closed today, so only locked days count.
+  const weeks = stakeLedger(typeMap, addDays(today, -2)).map((w) => ({ ...w, settled: paid.has(w.week_start) }));
+  return {
+    typeMap,
+    weeks,
+    owed_inr: weeks.filter((w) => !w.settled).reduce((n, w) => n + w.owed_inr, 0),
+  };
+}
+
+async function loadProgress(db: D1Database, today: string) {
+  const [weights, measurements, benchmarks, reviews, targets] = await db.batch([
+    db.prepare("SELECT date, weight_kg FROM day WHERE weight_kg IS NOT NULL AND date > date(?, '-120 days') ORDER BY date").bind(today),
+    db.prepare("SELECT date, waist_cm, neck_cm FROM measurement ORDER BY date DESC LIMIT 30"),
+    db.prepare("SELECT * FROM benchmark ORDER BY date DESC LIMIT 12"),
+    db.prepare("SELECT week_start, body, created_at FROM review ORDER BY week_start DESC LIMIT 8"),
+    db.prepare("SELECT effective_from, kcal, protein_g, steps, reason FROM target_set ORDER BY effective_from DESC LIMIT 6"),
+  ]);
+  const ledger = await loadLedger(db, today);
+  const w = weights.results as { date: string; weight_kg: number }[];
+  // 7-day average ending on each weigh-in date.
+  const trend = w.map((row) => {
+    const from = addDays(row.date, -6);
+    const win = w.filter((x) => x.date >= from && x.date <= row.date);
+    return { date: row.date, weight_kg: row.weight_kg, avg_7d: Math.round((win.reduce((s, x) => s + x.weight_kg, 0) / win.length) * 10) / 10 };
+  });
+  const monday = weekStart(today);
+  const week = [];
+  for (let d = monday; d <= addDays(monday, 6); d = addDays(d, 1)) {
+    week.push({
+      date: d,
+      day_type: ledger.typeMap.get(d) ?? null,
+      state: ledger.typeMap.has(d) ? "kept" : d >= today ? "open" : ledger.typeMap.size && d >= [...ledger.typeMap.keys()].sort()[0] ? "miss" : "open",
+    });
+  }
+  return {
+    today,
+    week_start: monday,
+    week,
+    standing: standing(ledger.typeMap, today),
+    weights: trend,
+    measurements: (measurements.results as { date: string; waist_cm: number | null; neck_cm: number | null }[]).map((m) => ({
+      ...m,
+      body_fat_pct: bodyFatPct(m.waist_cm, m.neck_cm),
+    })),
+    benchmarks: benchmarks.results,
+    reviews: (reviews.results as { week_start: string; body: string }[]).map((r) => ({
+      week_start: r.week_start,
+      ...(JSON.parse(r.body) as Review),
+    })),
+    targets: targets.results,
+    stake: { weeks: ledger.weeks.filter((x) => x.owed_inr > 0 || x.misses > 0).reverse(), owed_inr: ledger.owed_inr },
+  };
+}
+
+export function progressRoutes(deps: Deps) {
+  const app = new Hono<{ Bindings: Env }>();
+
+  app.get("/progress", async (c) => c.json(await loadProgress(c.env.DB, deps.todayKey())));
+
+  app.put("/measurement/:date", async (c) => {
+    const date = c.req.param("date");
+    const body = await c.req.json<{ waist_cm?: number | null; neck_cm?: number | null }>();
+    const waist = num(body.waist_cm, 50, 160);
+    const neck = num(body.neck_cm, 25, 60);
+    if (!DATE_RE.test(date) || waist === undefined || neck === undefined) {
+      return c.json({ error: "Enter waist and neck in centimetres." }, 400);
+    }
+    await c.env.DB.prepare(
+      "INSERT INTO measurement (date, waist_cm, neck_cm) VALUES (?, ?, ?) ON CONFLICT (date) DO UPDATE SET waist_cm = excluded.waist_cm, neck_cm = excluded.neck_cm",
+    )
+      .bind(date, waist, neck)
+      .run();
+    return c.json(await loadProgress(c.env.DB, deps.todayKey()));
+  });
+
+  app.put("/benchmark/:date", async (c) => {
+    const date = c.req.param("date");
+    const b = await c.req.json<Record<string, number | null>>();
+    const v = {
+      pushups: num(b.pushups, 0, 300),
+      pullups: num(b.pullups, 0, 100),
+      plank_sec: num(b.plank_sec, 0, 3600),
+      run_km: num(b.run_km, 0.2, 50),
+      run_min: num(b.run_min, 1, 600),
+    };
+    if (!DATE_RE.test(date) || Object.values(v).some((x) => x === undefined)) {
+      return c.json({ error: "One of the benchmark numbers is out of range." }, 400);
+    }
+    await c.env.DB.prepare(
+      `INSERT INTO benchmark (date, pushups, pullups, plank_sec, run_km, run_min) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (date) DO UPDATE SET pushups = excluded.pushups, pullups = excluded.pullups,
+         plank_sec = excluded.plank_sec, run_km = excluded.run_km, run_min = excluded.run_min`,
+    )
+      .bind(date, v.pushups, v.pullups, v.plank_sec, v.run_km, v.run_min)
+      .run();
+    return c.json(await loadProgress(c.env.DB, deps.todayKey()));
+  });
+
+  // Marks a week's stake as paid, or unpaid if it already was.
+  app.post("/stake/:week/settle", async (c) => {
+    const week = c.req.param("week");
+    const ledger = await loadLedger(c.env.DB, deps.todayKey());
+    const row = ledger.weeks.find((w) => w.week_start === week);
+    if (!row) return c.json({ error: "Nothing is owed for that week." }, 404);
+    if (row.settled) {
+      await c.env.DB.prepare("DELETE FROM stake_settlement WHERE week_start = ?").bind(week).run();
+    } else {
+      await c.env.DB.prepare("INSERT INTO stake_settlement (week_start, amount_inr) VALUES (?, ?)").bind(week, row.owed_inr).run();
+    }
+    return c.json(await loadProgress(c.env.DB, deps.todayKey()));
+  });
+
+  // Writes the Sunday review for the current week and sets next week's targets.
+  app.post("/review", async (c) => {
+    if (!c.env.ANTHROPIC_API_KEY && !c.env.ANTHROPIC_AUTH_TOKEN) return c.json({ error: "coach is not configured" }, 503);
+    const db = c.env.DB;
+    const today = deps.todayKey();
+    const monday = weekStart(today);
+    const from = addDays(today, -20);
+    const progress = await loadProgress(db, today);
+    const [days, food, briefs, sets] = await db.batch([
+      db.prepare("SELECT date, weight_kg, day_type FROM day WHERE date >= ?").bind(from),
+      db.prepare("SELECT date, SUM(kcal) AS kcal, SUM(protein_g) AS protein_g FROM food_entry WHERE date >= ? GROUP BY date").bind(from),
+      db.prepare("SELECT date, body FROM brief WHERE date >= ?").bind(from),
+      db.prepare("SELECT date, COUNT(*) AS n FROM session_set WHERE date >= ? GROUP BY date").bind(from),
+    ]);
+    const dayBy = new Map((days.results as { date: string; weight_kg: number | null; day_type: string | null }[]).map((r) => [r.date, r]));
+    const foodBy = new Map((food.results as { date: string; kcal: number; protein_g: number }[]).map((r) => [r.date, r]));
+    const briefBy = new Map((briefs.results as { date: string; body: string }[]).map((r) => [r.date, JSON.parse(r.body) as Brief]));
+    const setsBy = new Map((sets.results as { date: string; n: number }[]).map((r) => [r.date, r.n]));
+    const first = [...dayBy.keys()].sort()[0];
+    const daily = [];
+    for (let d = first && first > from ? first : from; d <= today; d = addDays(d, 1)) {
+      const brief = briefBy.get(d);
+      daily.push({
+        date: d,
+        weight_kg: dayBy.get(d)?.weight_kg ?? null,
+        closed_as: dayBy.get(d)?.day_type ?? (d < today ? "miss" : "open"),
+        kcal_logged: foodBy.get(d)?.kcal ?? 0,
+        protein_logged_g: Math.round(foodBy.get(d)?.protein_g ?? 0),
+        session: brief?.session.title ?? null,
+        sets_done: setsBy.get(d) ?? 0,
+        sets_planned: brief ? brief.session.exercises.reduce((n, e) => n + e.sets, 0) : 0,
+      });
+    }
+    // The targets in force today, not a row an earlier review wrote for next week.
+    const rows = progress.targets as { effective_from: string; kcal: number; protein_g: number; steps: number }[];
+    const current = rows.find((t) => t.effective_from <= today) ?? rows[rows.length - 1] ?? { kcal: 2000, protein_g: 120, steps: 8000 };
+    const thisWeek = progress.stake.weeks.find((w) => w.week_start === monday);
+
+    let review: Review;
+    try {
+      review = await writeReview(
+        { apiKey: c.env.ANTHROPIC_API_KEY, authToken: c.env.ANTHROPIC_AUTH_TOKEN },
+        {
+          today,
+          week_start: monday,
+          current_targets: { kcal: current.kcal, protein_g: current.protein_g, steps: current.steps },
+          weight_trend: progress.weights.slice(-21),
+          daily,
+          measurements: progress.measurements.slice(0, 6),
+          benchmarks: progress.benchmarks.slice(0, 3),
+          streak_days: progress.standing.streak,
+          owed_this_week_inr: thisWeek?.owed_inr ?? 0,
+          owed_unpaid_total_inr: progress.stake.owed_inr,
+          previous_reviews: progress.reviews.slice(0, 2).map((r) => ({ week_start: r.week_start, verdict: r.verdict, change: r.change, diet_break: r.diet_break })),
+        },
+      );
+    } catch (error) {
+      const failure = deps.coachFailure(error);
+      if (!failure) throw error;
+      return c.json({ error: failure.error }, failure.status);
+    }
+
+    review.targets = clampTargets(current, review.targets, review.diet_break);
+    // Next week's targets are always written, changed or not, so rewriting the review
+    // replaces what an earlier run set and never removes a row it did not create.
+    const nextMonday = addDays(monday, 7);
+    await db.batch([
+      db.prepare("INSERT INTO review (week_start, body) VALUES (?, ?) ON CONFLICT (week_start) DO UPDATE SET body = excluded.body, created_at = datetime('now')").bind(monday, JSON.stringify(review)),
+      db
+        .prepare(
+          `INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (effective_from) DO UPDATE SET kcal = excluded.kcal, protein_g = excluded.protein_g,
+             steps = excluded.steps, reason = excluded.reason`,
+        )
+        .bind(nextMonday, review.targets.kcal, review.targets.protein_g, review.targets.steps, review.change),
+    ]);
+    return c.json(await loadProgress(db, today));
+  });
+
+  return app;
+}

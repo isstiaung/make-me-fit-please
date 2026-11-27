@@ -86,7 +86,50 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
+export type Review = {
+  week_start: string;
+  verdict: "on_track" | "too_slow" | "too_fast" | "stalled" | "not_enough_data";
+  summary: string;
+  evidence: string;
+  targets: { kcal: number; protein_g: number; steps: number };
+  change: string;
+  diet_break: boolean;
+  next_week_focus: string;
+  message_for_partner: string;
+};
+
+export type Benchmark = {
+  date: string;
+  pushups: number | null;
+  pullups: number | null;
+  plank_sec: number | null;
+  run_km: number | null;
+  run_min: number | null;
+};
+
+export type Progress = {
+  today: string;
+  week_start: string;
+  week: { date: string; day_type: DayType | null; state: "kept" | "miss" | "open" }[];
+  standing: Day["standing"];
+  weights: { date: string; weight_kg: number; avg_7d: number }[];
+  measurements: { date: string; waist_cm: number | null; neck_cm: number | null; body_fat_pct: number | null }[];
+  benchmarks: Benchmark[];
+  reviews: Review[];
+  stake: {
+    owed_inr: number;
+    weeks: { week_start: string; misses: number; owed_inr: number; settled: boolean }[];
+  };
+};
+
 export const api = {
+  progress: () => request<Progress>("/v1/progress"),
+  setMeasurement: (date: string, body: { waist_cm: number | null; neck_cm: number | null }) =>
+    request<Progress>(`/v1/measurement/${date}`, { method: "PUT", body: JSON.stringify(body) }),
+  setBenchmark: (date: string, body: Omit<Benchmark, "date">) =>
+    request<Progress>(`/v1/benchmark/${date}`, { method: "PUT", body: JSON.stringify(body) }),
+  settleWeek: (week: string) => request<Progress>(`/v1/stake/${week}/settle`, { method: "POST" }),
+  writeReview: () => request<Progress>("/v1/review", { method: "POST", body: "{}" }),
   day: (date: string) => request<Day>(`/v1/day/${date}`),
   setWeight: (date: string, weight_kg: number) =>
     request<Day>(`/v1/day/${date}`, { method: "PUT", body: JSON.stringify({ weight_kg }) }),

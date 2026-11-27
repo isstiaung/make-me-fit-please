@@ -19,6 +19,8 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { api, isConfigured, type Day, type DayType } from "./src/api";
 import { label, longDate, shift, toKey } from "./src/dates";
 import { setupNotifications, syncNotifications } from "./src/notifications";
+import { ProgressScreen } from "./src/Progress";
+import { sendOnWhatsApp } from "./src/share";
 import { refreshWidget } from "./src/widget/task-handler";
 import { c } from "./src/theme";
 
@@ -26,8 +28,28 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
-      <SafeAreaView style={s.safe}>{isConfigured ? <Today /> : <NotConfigured />}</SafeAreaView>
+      <SafeAreaView style={s.safe}>{isConfigured ? <Tabs /> : <NotConfigured />}</SafeAreaView>
     </SafeAreaProvider>
+  );
+}
+
+function Tabs() {
+  const [tab, setTab] = useState<"today" | "progress">("today");
+  return (
+    <View style={s.flex}>
+      {/* Today stays mounted so a half-typed log or weight survives a look at Progress. */}
+      <View style={[s.flex, tab !== "today" && s.hidden]}>
+        <Today />
+      </View>
+      {tab === "progress" && <ProgressScreen />}
+      <View style={s.tabs}>
+        {(["today", "progress"] as const).map((t) => (
+          <Pressable key={t} style={s.tab} onPress={() => setTab(t)}>
+            <Text style={[s.tabText, tab === t && s.tabTextOn]}>{t === "today" ? "Today" : "Progress"}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
   );
 }
 
@@ -127,6 +149,7 @@ function Today() {
           !error && <ActivityIndicator color={c.dim} style={s.loading} />
         ) : (
           <>
+            {isToday && <Restart day={day} />}
             <Weight day={day} onSave={(kg) => run(() => api.setWeight(date, kg))} />
             <BriefCard day={day} isToday={isToday} onLoaded={setDay} />
             <Progress day={day} />
@@ -141,9 +164,24 @@ function Today() {
   );
 }
 
+/** After two or more missed days the only thing shown is the way back in. */
+function Restart({ day }: { day: Day }) {
+  if (day.day_type || day.standing.misses_before_today < 2) return null;
+  return (
+    <View style={[s.card, s.restart]}>
+      <Text style={s.restartTitle}>Start again today</Text>
+      <Text style={s.body}>
+        The gap is done. One emergency floor gets you back: weigh in, tick three protein items, do a
+        10-minute circuit, then close the day. The stake ladder resets the moment you do.
+      </Text>
+    </View>
+  );
+}
+
 function Standing({ day }: { day: Day }) {
   const { streak, misses_before_today, started } = day.standing;
   if (!started) return null;
+  if (!day.day_type && misses_before_today >= 2) return null;
   if (!day.day_type && misses_before_today > 0) {
     return (
       <Text style={[s.standing, s.warnText]}>
@@ -367,6 +405,20 @@ const DAY_OPTIONS: { type: DayType; title: string; detail: string }[] = [
   { type: "floor", title: "Emergency floor", detail: "Weigh-in, protein, 10-minute circuit" },
 ];
 
+function dayMessage(day: Day): string {
+  const type = DAY_OPTIONS.find((o) => o.type === day.day_type)?.title ?? "Open";
+  const p = day.session_progress;
+  return [
+    `${longDate(day.date)}: ${type}.`,
+    day.weight_kg != null ? `Weight ${day.weight_kg.toFixed(1)} kg${day.weight_avg_7d != null ? ` (7-day average ${day.weight_avg_7d.toFixed(1)})` : ""}.` : null,
+    `Protein ${day.totals.protein_g}/${day.targets.protein_g}g, ${day.totals.kcal} kcal.`,
+    p.planned ? `Session: ${p.done} of ${p.planned} sets.` : null,
+    day.standing.streak ? `${day.standing.streak} day${day.standing.streak === 1 ? "" : "s"} in a row.` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 function CloseDay({ day, onPick }: { day: Day; onPick: (type: DayType | null) => void }) {
   const floorsLeft = day.max_floors_per_week - day.standing.floors_this_week;
   return (
@@ -393,6 +445,11 @@ function CloseDay({ day, onPick }: { day: Day; onPick: (type: DayType | null) =>
       })}
       {!day.day_type && (
         <Text style={s.dim}>Anything less than the emergency floor is a miss.</Text>
+      )}
+      {day.day_type && (
+        <Pressable style={s.swapChip} onPress={() => sendOnWhatsApp(dayMessage(day))}>
+          <Text style={s.chipText}>Send today to the partner</Text>
+        </Pressable>
       )}
     </View>
   );
@@ -654,6 +711,13 @@ function Entries({ day, onDelete }: { day: Day; onDelete: (id: number) => void }
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: c.bg },
   flex: { flex: 1 },
+  hidden: { display: "none" },
+  tabs: { flexDirection: "row", borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth, backgroundColor: c.bg },
+  tab: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: 52 },
+  tabText: { color: c.dim, fontSize: 15, fontWeight: "600" },
+  tabTextOn: { color: c.accent },
+  restart: { borderColor: c.accent, borderWidth: 1 },
+  restartTitle: { color: c.accent, fontSize: 20, fontWeight: "700" },
   scroll: { padding: 16, paddingBottom: 48, gap: 12 },
   center: { flex: 1, justifyContent: "center", padding: 24, gap: 8 },
   loading: { marginTop: 48 },

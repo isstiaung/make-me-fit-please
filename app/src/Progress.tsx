@@ -1,0 +1,454 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { api, type Benchmark, type Progress as Data } from "./api";
+import { fromKey } from "./dates";
+import { Photos } from "./Photos";
+import { sendOnWhatsApp } from "./share";
+import { c } from "./theme";
+
+const short = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+const toNum = (v: string) => (v.trim() && !Number.isNaN(Number(v.replace(",", "."))) ? Number(v.replace(",", ".")) : null);
+
+const VERDICT = {
+  on_track: "On track",
+  too_slow: "Slower than planned",
+  too_fast: "Faster than planned",
+  stalled: "Stalled",
+  not_enough_data: "Not enough data yet",
+} as const;
+
+export function ProgressScreen() {
+  const [data, setData] = useState<Data | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await api.progress());
+      setError(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const run = useCallback(async (action: () => Promise<Data>) => {
+    try {
+      setData(await action());
+      setError(null);
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    }
+  }, []);
+
+  return (
+    <ScrollView
+      contentContainerStyle={s.scroll}
+      keyboardShouldPersistTaps="handled"
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          tintColor={c.dim}
+          onRefresh={async () => {
+            setRefreshing(true);
+            await load();
+            setRefreshing(false);
+          }}
+        />
+      }
+    >
+      <Text style={s.h1}>Progress</Text>
+      {error && (
+        <Pressable style={s.error} onPress={load}>
+          <Text style={s.errorText}>{error}</Text>
+        </Pressable>
+      )}
+      {!data ? (
+        !error && <ActivityIndicator color={c.dim} style={s.loading} />
+      ) : (
+        <>
+          <Week data={data} />
+          <Weight data={data} />
+          <Measurements data={data} onSave={(b) => run(() => api.setMeasurement(data.today, b))} />
+          <Benchmarks data={data} onSave={(b) => run(() => api.setBenchmark(data.today, b))} />
+          <Photos today={data.today} />
+          <Stake data={data} onSettle={(week) => run(() => api.settleWeek(week))} />
+          <ReviewCard data={data} onWrite={() => run(api.writeReview)} />
+        </>
+      )}
+    </ScrollView>
+  );
+}
+
+function Week({ data }: { data: Data }) {
+  const kept = data.week.filter((d) => d.state === "kept").length;
+  const missed = data.week.filter((d) => d.state === "miss").length;
+  return (
+    <View style={s.card}>
+      <Text style={s.cardTitle}>This week</Text>
+      <View style={s.weekRow}>
+        {data.week.map((d) => (
+          <View key={d.date} style={s.weekDay}>
+            <View
+              style={[
+                s.dot,
+                d.state === "kept" && s.dotKept,
+                d.state === "miss" && s.dotMiss,
+                d.date === data.today && s.dotToday,
+              ]}
+            />
+            <Text style={s.dim}>
+              {fromKey(d.date).toLocaleDateString(undefined, { weekday: "narrow" })}
+            </Text>
+          </View>
+        ))}
+      </View>
+      <Text style={s.body}>
+        {kept} kept{missed ? `, ${missed} missed` : ""}
+        {data.standing.streak ? ` · ${data.standing.streak} in a row` : ""}
+      </Text>
+    </View>
+  );
+}
+
+function Weight({ data }: { data: Data }) {
+  const w = data.weights;
+  if (!w.length) {
+    return (
+      <View style={s.card}>
+        <Text style={s.cardTitle}>Weight</Text>
+        <Text style={s.body}>No weigh-ins yet.</Text>
+      </View>
+    );
+  }
+  const recent = w.slice(-28);
+  const values = recent.map((x) => x.avg_7d);
+  const min = Math.min(...values);
+  const span = Math.max(0.5, Math.max(...values) - min);
+  const first = w[0];
+  const last = w[w.length - 1];
+  const change = last.avg_7d - first.avg_7d;
+  return (
+    <View style={s.card}>
+      <Text style={s.cardTitle}>Weight, 7-day average</Text>
+      <View style={s.rowBetween}>
+        <Text style={s.big}>
+          {last.avg_7d.toFixed(1)}
+          <Text style={s.unit}> kg</Text>
+        </Text>
+        <View style={s.right}>
+          <Text style={[s.strong, change > 0 && s.warn]}>
+            {change > 0 ? "+" : ""}
+            {change.toFixed(1)} kg
+          </Text>
+          <Text style={s.dim}>since {short(first.date)}</Text>
+        </View>
+      </View>
+      {recent.length > 1 && (
+        <View style={s.chart}>
+          {recent.map((x) => (
+            <View key={x.date} style={s.barSlot}>
+              <View style={[s.bar, { height: 8 + ((x.avg_7d - min) / span) * 48 }]} />
+            </View>
+          ))}
+        </View>
+      )}
+      <Text style={s.dim}>
+        {recent.length} weigh-in{recent.length === 1 ? "" : "s"} shown · goal
+      </Text>
+    </View>
+  );
+}
+
+function Field(props: { label: string; value: string; onChange: (v: string) => void; unit: string }) {
+  return (
+    <View style={s.field}>
+      <Text style={s.dim}>{props.label}</Text>
+      <TextInput
+        style={s.input}
+        value={props.value}
+        onChangeText={props.onChange}
+        placeholder={props.unit}
+        placeholderTextColor={c.dim}
+        keyboardType="decimal-pad"
+      />
+    </View>
+  );
+}
+
+function Measurements(props: {
+  data: Data;
+  onSave: (b: { waist_cm: number | null; neck_cm: number | null }) => Promise<boolean>;
+}) {
+  const latest = props.data.measurements[0];
+  const first = props.data.measurements[props.data.measurements.length - 1];
+  const [waist, setWaist] = useState("");
+  const [neck, setNeck] = useState(latest?.neck_cm ? String(latest.neck_cm) : "");
+  return (
+    <View style={s.card}>
+      <Text style={s.cardTitle}>Waist and body fat</Text>
+      {latest ? (
+        <View style={s.rowBetween}>
+          <View>
+            <Text style={s.mid}>
+              {latest.waist_cm ?? "–"}
+              <Text style={s.unit}> cm waist</Text>
+            </Text>
+            <Text style={s.dim}>
+              {short(latest.date)}
+              {first && first !== latest && first.waist_cm && latest.waist_cm
+                ? ` · ${(latest.waist_cm - first.waist_cm).toFixed(1)} cm since ${short(first.date)}`
+                : ""}
+            </Text>
+          </View>
+          {latest.body_fat_pct != null && (
+            <View style={s.right}>
+              <Text style={s.mid}>
+                {latest.body_fat_pct}
+                <Text style={s.unit}>%</Text>
+              </Text>
+              <Text style={s.dim}>estimated body fat · goal 15%</Text>
+            </View>
+          )}
+        </View>
+      ) : (
+        <Text style={s.body}>Measure at the navel, relaxed, once a week.</Text>
+      )}
+      <View style={s.fields}>
+        <Field label="Waist" value={waist} onChange={setWaist} unit="cm" />
+        <Field label="Neck" value={neck} onChange={setNeck} unit="cm" />
+        <Pressable
+          style={[s.button, !toNum(waist) && s.off]}
+          disabled={!toNum(waist)}
+          onPress={async () => {
+            if (await props.onSave({ waist_cm: toNum(waist), neck_cm: toNum(neck) })) setWaist("");
+          }}
+        >
+          <Text style={s.buttonText}>Save</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function Benchmarks(props: { data: Data; onSave: (b: Omit<Benchmark, "date">) => Promise<boolean> }) {
+  const latest = props.data.benchmarks[0];
+  const [open, setOpen] = useState(false);
+  const [v, setV] = useState({ pushups: "", pullups: "", plank_sec: "", run_km: "", run_min: "" });
+  const set = (k: keyof typeof v) => (value: string) => setV((old) => ({ ...old, [k]: value }));
+  return (
+    <View style={s.card}>
+      <Text style={s.cardTitle}>Strength benchmarks</Text>
+      {latest ? (
+        <>
+          <Text style={s.body}>
+            {[
+              latest.pushups != null && `${latest.pushups} push-ups`,
+              latest.pullups != null && `${latest.pullups} pull-ups`,
+              latest.plank_sec != null && `${latest.plank_sec}s plank`,
+              latest.run_km != null && latest.run_min != null && `${latest.run_km} km in ${latest.run_min} min`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </Text>
+          <Text style={s.dim}>Tested {short(latest.date)}. Retest every 4 weeks.</Text>
+        </>
+      ) : (
+        <Text style={s.body}>Max push-ups, max pull-ups, longest plank and a timed run. Test every 4 weeks.</Text>
+      )}
+      {open ? (
+        <>
+          <View style={s.fields}>
+            <Field label="Push-ups" value={v.pushups} onChange={set("pushups")} unit="max" />
+            <Field label="Pull-ups" value={v.pullups} onChange={set("pullups")} unit="max" />
+            <Field label="Plank" value={v.plank_sec} onChange={set("plank_sec")} unit="sec" />
+          </View>
+          <View style={s.fields}>
+            <Field label="Run distance" value={v.run_km} onChange={set("run_km")} unit="km" />
+            <Field label="Run time" value={v.run_min} onChange={set("run_min")} unit="min" />
+            <Pressable
+              style={s.button}
+              onPress={async () => {
+                const ok = await props.onSave({
+                  pushups: toNum(v.pushups),
+                  pullups: toNum(v.pullups),
+                  plank_sec: toNum(v.plank_sec),
+                  run_km: toNum(v.run_km),
+                  run_min: toNum(v.run_min),
+                });
+                if (ok) setOpen(false);
+              }}
+            >
+              <Text style={s.buttonText}>Save</Text>
+            </Pressable>
+          </View>
+        </>
+      ) : (
+        <Pressable style={s.ghost} onPress={() => setOpen(true)}>
+          <Text style={s.ghostText}>Log today's test</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+function Stake({ data, onSettle }: { data: Data; onSettle: (week: string) => void }) {
+  const weeks = data.stake.weeks.filter((w) => w.owed_inr > 0);
+  return (
+    <View style={s.card}>
+      <Text style={s.cardTitle}>Stake</Text>
+      <Text style={[s.mid, data.stake.owed_inr > 0 && s.warn]}>
+        {inr(data.stake.owed_inr)}
+        <Text style={s.unit}> owed to the partner</Text>
+      </Text>
+      {weeks.map((w) => (
+        <View key={w.week_start} style={s.stakeRow}>
+          <View style={s.flex}>
+            <Text style={s.strong}>
+              Week of {short(w.week_start)}: {inr(w.owed_inr)}
+            </Text>
+            <Text style={s.dim}>
+              {w.misses} missed · {w.settled ? "paid" : "not paid"}
+            </Text>
+          </View>
+          <Pressable style={s.ghost} onPress={() => onSettle(w.week_start)}>
+            <Text style={s.ghostText}>{w.settled ? "Undo" : "Mark paid"}</Text>
+          </Pressable>
+        </View>
+      ))}
+      {!weeks.length && <Text style={s.dim}>First miss is free. The second in a row costs ₹400.</Text>}
+    </View>
+  );
+}
+
+function ReviewCard({ data, onWrite }: { data: Data; onWrite: () => Promise<boolean> }) {
+  const [busy, setBusy] = useState(false);
+  const review = data.reviews[0];
+  const isThisWeek = review?.week_start === data.week_start;
+  const write = async () => {
+    setBusy(true);
+    await onWrite();
+    setBusy(false);
+  };
+  return (
+    <View style={s.card}>
+      <Text style={s.cardTitle}>Sunday review</Text>
+      {review && (
+        <>
+          <Text style={s.dim}>Week of {short(review.week_start)}</Text>
+          <Text style={[s.mid, review.verdict !== "on_track" && review.verdict !== "not_enough_data" && s.warn]}>
+            {VERDICT[review.verdict]}
+          </Text>
+          <Text style={s.body}>{review.summary}</Text>
+          {!!review.evidence && <Text style={s.body}>{review.evidence}</Text>}
+          <Text style={s.label}>Next week</Text>
+          <Text style={s.body}>
+            {review.targets.kcal} kcal · {review.targets.protein_g}g protein · {review.targets.steps.toLocaleString()} steps
+            {review.diet_break ? " · maintenance week" : ""}
+          </Text>
+          <Text style={s.body}>{review.change}</Text>
+          <Text style={s.label}>Focus</Text>
+          <Text style={s.focus}>{review.next_week_focus}</Text>
+          <Pressable style={s.ghost} onPress={() => sendOnWhatsApp(review.message_for_partner)}>
+            <Text style={s.ghostText}>Send summary to the partner</Text>
+          </Pressable>
+        </>
+      )}
+      <Pressable style={[s.button, busy && s.off]} disabled={busy} onPress={write}>
+        {busy ? (
+          <ActivityIndicator color={c.accentInk} />
+        ) : (
+          <Text style={s.buttonText}>{isThisWeek ? "Rewrite this week's review" : "Write this week's review"}</Text>
+        )}
+      </Pressable>
+      {!review && <Text style={s.dim}>The coach reads the week, sets next week's targets and says what it changed.</Text>}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  scroll: { padding: 16, paddingBottom: 48, gap: 12 },
+  flex: { flex: 1 },
+  h1: { color: c.text, fontSize: 26, fontWeight: "700", textAlign: "center", paddingVertical: 8 },
+  loading: { marginTop: 48 },
+  card: { backgroundColor: c.card, borderRadius: 16, padding: 16, gap: 10 },
+  cardTitle: { color: c.dim, fontSize: 12, fontWeight: "600", letterSpacing: 0.8, textTransform: "uppercase" },
+  dim: { color: c.dim, fontSize: 13 },
+  body: { color: c.text, fontSize: 15, lineHeight: 22 },
+  strong: { color: c.text, fontSize: 15, fontWeight: "600" },
+  label: { color: c.dim, fontSize: 12, fontWeight: "600", marginTop: 4 },
+  focus: { color: c.accent, fontSize: 15, lineHeight: 22, fontWeight: "600" },
+  warn: { color: c.warn },
+  big: { color: c.text, fontSize: 44, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  mid: { color: c.text, fontSize: 26, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  unit: { color: c.dim, fontSize: 15, fontWeight: "500" },
+  right: { alignItems: "flex-end", flexShrink: 1 },
+  rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end", gap: 12 },
+  weekRow: { flexDirection: "row", justifyContent: "space-between" },
+  weekDay: { alignItems: "center", gap: 6 },
+  dot: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: c.line },
+  dotKept: { backgroundColor: c.accent, borderColor: c.accent },
+  dotMiss: { backgroundColor: c.warn, borderColor: c.warn },
+  dotToday: { borderColor: c.text },
+  chart: { flexDirection: "row", alignItems: "flex-end", height: 60, gap: 3 },
+  barSlot: { flex: 1, justifyContent: "flex-end" },
+  bar: { backgroundColor: c.accent, borderRadius: 3 },
+  fields: { flexDirection: "row", gap: 10, alignItems: "flex-end" },
+  field: { flex: 1, gap: 4 },
+  input: {
+    backgroundColor: c.bg,
+    borderColor: c.line,
+    borderWidth: 1,
+    borderRadius: 12,
+    color: c.text,
+    fontSize: 16,
+    paddingHorizontal: 12,
+    height: 48,
+  },
+  button: {
+    backgroundColor: c.accent,
+    borderRadius: 12,
+    paddingHorizontal: 18,
+    minHeight: 48,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  buttonText: { color: c.accentInk, fontSize: 16, fontWeight: "700" },
+  off: { opacity: 0.4 },
+  ghost: {
+    borderColor: c.line,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    alignSelf: "flex-start",
+  },
+  ghostText: { color: c.text, fontSize: 15, fontWeight: "600" },
+  stakeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingTop: 10,
+    borderTopColor: c.line,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  error: { backgroundColor: "#2A1712", borderRadius: 12, padding: 14 },
+  errorText: { color: c.warn, fontSize: 14, fontWeight: "600" },
+});

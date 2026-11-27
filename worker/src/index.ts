@@ -4,7 +4,7 @@ import { cors } from "hono/cors";
 import { writeBrief, type Brief } from "./brief";
 import { estimateFood, RefusedError, type FoodImage } from "./claude";
 import { renderPage, type PageDay } from "./page";
-import { stakeLedger } from "./stake";
+import { loadLedger, progressRoutes } from "./progress";
 import {
   addDays,
   DAY_TYPES,
@@ -92,8 +92,8 @@ app.get("/r/:token", async (c) => {
     });
   }
   const snapshot = await loadDay(db, today);
-  // Yesterday can still be closed today, so the ledger only counts days that are locked.
-  const weeks = stakeLedger(typeMap, addDays(today, -2));
+  const ledger = await loadLedger(db, today);
+  const weeks = ledger.weeks.filter((w) => !w.settled);
   return c.html(
     renderPage({
       today,
@@ -102,7 +102,7 @@ app.get("/r/:token", async (c) => {
       started: snapshot.standing.started,
       weight_avg_7d: snapshot.weight_avg_7d,
       weight_first: (firstWeight.results[0] as { weight_kg: number } | undefined)?.weight_kg ?? null,
-      owed_inr: weeks.reduce((n, w) => n + w.owed_inr, 0),
+      owed_inr: ledger.owed_inr,
       weeks,
       days: list,
     }),
@@ -550,5 +550,7 @@ app.get("/v1/weights", async (c) => {
     .all();
   return c.json({ weights: rows.results.reverse() });
 });
+
+app.route("/v1", progressRoutes({ todayKey, coachFailure }));
 
 export default app;
