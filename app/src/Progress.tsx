@@ -172,7 +172,7 @@ function Weight({ data }: { data: Data }) {
         </View>
       )}
       <Text style={s.dim}>
-        {recent.length} weigh-in{recent.length === 1 ? "" : "s"} shown · goal
+        {recent.length} weigh-in{recent.length === 1 ? "" : "s"} shown · goal {data.goal.weight_kg} kg
       </Text>
     </View>
   );
@@ -225,7 +225,7 @@ function Measurements(props: {
                 {latest.body_fat_pct}
                 <Text style={s.unit}>%</Text>
               </Text>
-              <Text style={s.dim}>estimated body fat · goal 15%</Text>
+              <Text style={s.dim}>estimated body fat · goal {props.data.goal.body_fat_pct}%</Text>
             </View>
           )}
         </View>

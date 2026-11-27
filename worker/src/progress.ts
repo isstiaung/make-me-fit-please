@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { Brief } from "./brief";
+import { Config, profileText } from "./config";
 import { clampTargets, writeReview, type Review } from "./review";
 import { stakeLedger } from "./stake";
 import { dayStatus } from "./status";
@@ -18,7 +19,6 @@ export function bodyFatPct(waist_cm: number | null, neck_cm: number | null): num
 type Env = { DB: D1Database; ANTHROPIC_API_KEY?: string; ANTHROPIC_AUTH_TOKEN?: string };
 type Deps = {
   todayKey: () => string;
-  programStart: () => string;
   coachFailure: (e: unknown) => { error: string; status: 422 | 429 | 502 | 503 } | null;
 };
 
@@ -26,7 +26,8 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const num = (v: unknown, min: number, max: number) =>
   v == null || v === "" ? null : typeof v === "number" && v >= min && v <= max ? v : undefined;
 
-export async function loadLedger(db: D1Database, today: string, start: string) {
+export async function loadLedger(db: D1Database, today: string, cfg: Config) {
+  const start = cfg.get("program", today).start;
   const [types, settled] = await db.batch([
     db.prepare("SELECT date, day_type FROM day WHERE day_type IS NOT NULL AND date >= ?").bind(start),
     db.prepare("SELECT week_start, amount_inr, settled_at FROM stake_settlement"),
@@ -34,7 +35,10 @@ export async function loadLedger(db: D1Database, today: string, start: string) {
   const typeMap = new Map((types.results as { date: string; day_type: DayType }[]).map((r) => [r.date, r.day_type]));
   const paid = new Map((settled.results as { week_start: string; amount_inr: number }[]).map((r) => [r.week_start, r]));
   // Yesterday can still be closed today, so only locked days count.
-  const weeks = stakeLedger(typeMap, addDays(today, -2)).map((w) => ({ ...w, settled: paid.has(w.week_start) }));
+  const weeks = stakeLedger(typeMap, start, addDays(today, -2), (d) => cfg.get("rules", d)).map((w) => ({
+    ...w,
+    settled: paid.has(w.week_start),
+  }));
   return {
     typeMap,
     weeks,
@@ -42,7 +46,9 @@ export async function loadLedger(db: D1Database, today: string, start: string) {
   };
 }
 
-async function loadProgress(db: D1Database, today: string, start: string) {
+async function loadProgress(db: D1Database, today: string) {
+  const cfg = await Config.load(db);
+  const start = cfg.get("program", today).start;
   const [weights, measurements, benchmarks, reviews, targets] = await db.batch([
     db.prepare("SELECT date, weight_kg FROM day WHERE weight_kg IS NOT NULL AND date > date(?, '-120 days') ORDER BY date").bind(today),
     db.prepare("SELECT date, waist_cm, neck_cm FROM measurement ORDER BY date DESC LIMIT 30"),
@@ -50,7 +56,7 @@ async function loadProgress(db: D1Database, today: string, start: string) {
     db.prepare("SELECT week_start, body, created_at FROM review ORDER BY week_start DESC LIMIT 8"),
     db.prepare("SELECT effective_from, kcal, protein_g, steps, reason FROM target_set ORDER BY effective_from DESC LIMIT 6"),
   ]);
-  const ledger = await loadLedger(db, today, start);
+  const ledger = await loadLedger(db, today, cfg);
   const w = weights.results as { date: string; weight_kg: number }[];
   // 7-day average ending on each weigh-in date.
   const trend = w.map((row) => {
@@ -59,18 +65,18 @@ async function loadProgress(db: D1Database, today: string, start: string) {
     return { date: row.date, weight_kg: row.weight_kg, avg_7d: Math.round((win.reduce((s, x) => s + x.weight_kg, 0) / win.length) * 10) / 10 };
   });
   const monday = weekStart(today);
-  const firstKept = [...ledger.typeMap.keys()].sort()[0];
   const week = [];
   for (let d = monday; d <= addDays(monday, 6); d = addDays(d, 1)) {
     const type = ledger.typeMap.get(d) ?? null;
-    week.push({ date: d, day_type: type, status: dayStatus(d, type, { today, programStart: start, firstKept }) });
+    week.push({ date: d, day_type: type, status: dayStatus(d, type, { today, programStart: start }) });
   }
   return {
     today,
     program_start: start,
     week_start: monday,
     week,
-    standing: standing(ledger.typeMap, today),
+    standing: standing(ledger.typeMap, today, start),
+    goal: cfg.get("goal", today),
     weights: trend,
     measurements: (measurements.results as { date: string; waist_cm: number | null; neck_cm: number | null }[]).map((m) => ({
       ...m,
@@ -89,7 +95,7 @@ async function loadProgress(db: D1Database, today: string, start: string) {
 export function progressRoutes(deps: Deps) {
   const app = new Hono<{ Bindings: Env }>();
 
-  app.get("/progress", async (c) => c.json(await loadProgress(c.env.DB, deps.todayKey(), deps.programStart())));
+  app.get("/progress", async (c) => c.json(await loadProgress(c.env.DB, deps.todayKey())));
 
   app.put("/measurement/:date", async (c) => {
     const date = c.req.param("date");
@@ -104,7 +110,7 @@ export function progressRoutes(deps: Deps) {
     )
       .bind(date, waist, neck)
       .run();
-    return c.json(await loadProgress(c.env.DB, deps.todayKey(), deps.programStart()));
+    return c.json(await loadProgress(c.env.DB, deps.todayKey()));
   });
 
   app.put("/benchmark/:date", async (c) => {
@@ -127,13 +133,13 @@ export function progressRoutes(deps: Deps) {
     )
       .bind(date, v.pushups, v.pullups, v.plank_sec, v.run_km, v.run_min)
       .run();
-    return c.json(await loadProgress(c.env.DB, deps.todayKey(), deps.programStart()));
+    return c.json(await loadProgress(c.env.DB, deps.todayKey()));
   });
 
   // Marks a week's stake as paid, or unpaid if it already was.
   app.post("/stake/:week/settle", async (c) => {
     const week = c.req.param("week");
-    const ledger = await loadLedger(c.env.DB, deps.todayKey(), deps.programStart());
+    const ledger = await loadLedger(c.env.DB, deps.todayKey(), await Config.load(c.env.DB));
     const row = ledger.weeks.find((w) => w.week_start === week);
     if (!row) return c.json({ error: "Nothing is owed for that week." }, 404);
     if (row.settled) {
@@ -141,7 +147,7 @@ export function progressRoutes(deps: Deps) {
     } else {
       await c.env.DB.prepare("INSERT INTO stake_settlement (week_start, amount_inr) VALUES (?, ?)").bind(week, row.owed_inr).run();
     }
-    return c.json(await loadProgress(c.env.DB, deps.todayKey(), deps.programStart()));
+    return c.json(await loadProgress(c.env.DB, deps.todayKey()));
   });
 
   // Writes the Sunday review for the current week and sets next week's targets.
@@ -151,7 +157,7 @@ export function progressRoutes(deps: Deps) {
     const today = deps.todayKey();
     const monday = weekStart(today);
     const from = addDays(today, -20);
-    const progress = await loadProgress(db, today, deps.programStart());
+    const progress = await loadProgress(db, today);
     const [days, food, briefs, sets] = await db.batch([
       db.prepare("SELECT date, weight_kg, day_type, steps, sleep_hours, lights_out FROM day WHERE date >= ?").bind(from),
       db.prepare("SELECT date, SUM(kcal) AS kcal, SUM(protein_g) AS protein_g FROM food_entry WHERE date >= ? GROUP BY date").bind(from),
@@ -194,6 +200,7 @@ export function progressRoutes(deps: Deps) {
     const current = rows.find((t) => t.effective_from <= today) ?? rows[rows.length - 1] ?? { kcal: 2000, protein_g: 120, steps: 8000 };
     const thisWeek = progress.stake.weeks.find((w) => w.week_start === monday);
 
+    const reviewCfg = await Config.load(db);
     let review: Review;
     try {
       review = await writeReview(
@@ -211,6 +218,7 @@ export function progressRoutes(deps: Deps) {
           owed_unpaid_total_inr: progress.stake.owed_inr,
           previous_reviews: progress.reviews.slice(0, 2).map((r) => ({ week_start: r.week_start, verdict: r.verdict, change: r.change, diet_break: r.diet_break })),
         },
+        profileText(reviewCfg.get("profile", today), reviewCfg.get("goal", today)),
       );
     } catch (error) {
       const failure = deps.coachFailure(error);
@@ -232,7 +240,7 @@ export function progressRoutes(deps: Deps) {
         )
         .bind(nextMonday, review.targets.kcal, review.targets.protein_g, review.targets.steps, review.change),
     ]);
-    return c.json(await loadProgress(db, today, deps.programStart()));
+    return c.json(await loadProgress(db, today));
   });
 
   return app;

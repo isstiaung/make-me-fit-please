@@ -3,9 +3,11 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { writeBrief, type Brief } from "./brief";
 import { estimateFood, RefusedError, type FoodImage } from "./claude";
+import { Config, profileText, type Rules } from "./config";
 import { renderPage, type PageDay } from "./page";
 import { hevyRoutes, pastLifts } from "./hevy";
 import { loadLedger, progressRoutes } from "./progress";
+import { settingsRoutes } from "./settings";
 import {
   closeOptions,
   dayStatus,
@@ -16,7 +18,6 @@ import {
 import {
   addDays,
   DAY_TYPES,
-  MAX_FLOORS_PER_WEEK,
   standing,
   type DayType,
 } from "./streak";
@@ -28,19 +29,8 @@ type Env = {
   ANTHROPIC_AUTH_TOKEN?: string;
   /** Long random string in the link given to the accountability partner. */
   VIEW_TOKEN?: string;
-  /** First day that counts. Earlier days are practice. */
-  PROGRAM_START?: string;
   HEVY_API_KEY?: string;
 };
-
-// Read from configuration on every request; the same for all of them.
-let programStart = "2026-12-10";
-
-// The protein anchor from docs/03-training-food-supplements.md. One tap each.
-const CHECKLIST = [
-  { key: "protein_powder", label: "Protein powder", quantity: "1 scoop", protein_g: 24, kcal: 120 },
-  { key: "eggs", label: "3 eggs", quantity: "3 whole eggs", protein_g: 18, kcal: 215 },
-] as const;
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -61,11 +51,6 @@ const app = new Hono<{ Bindings: Env }>();
 
 app.use("*", cors());
 
-app.use("*", async (c, next) => {
-  if (c.env.PROGRAM_START && DATE_RE.test(c.env.PROGRAM_START)) programStart = c.env.PROGRAM_START;
-  await next();
-});
-
 app.get("/", (c) => c.text("ok"));
 
 // Read-only progress page for the accountability partner. The token in the link is the only key.
@@ -73,6 +58,8 @@ app.get("/r/:token", async (c) => {
   if (!c.env.VIEW_TOKEN || c.req.param("token") !== c.env.VIEW_TOKEN) return c.text("Not found", 404);
   const db = c.env.DB;
   const today = todayKey();
+  const cfg = await Config.load(db);
+  const programStart = cfg.get("program", today).start;
   const from = addDays(today, -13);
   const [types, days, food, briefs, sets, targets, firstWeight] = await db.batch([
     db.prepare("SELECT date, day_type FROM day WHERE day_type IS NOT NULL AND date >= ?").bind(programStart),
@@ -91,7 +78,6 @@ app.get("/r/:token", async (c) => {
   const targetRows = targets.results as { effective_from: string; protein_g: number }[];
   const targetFor = (d: string) =>
     [...targetRows].reverse().find((t) => t.effective_from <= d)?.protein_g ?? targetRows[0]?.protein_g ?? 120;
-  const first = [...typeMap.keys()].sort()[0];
 
   const list: PageDay[] = [];
   for (let d = today; d >= from; d = addDays(d, -1)) {
@@ -99,7 +85,7 @@ app.get("/r/:token", async (c) => {
     list.push({
       date: d,
       day_type: typeMap.get(d) ?? null,
-      status: dayStatus(d, typeMap.get(d) ?? null, { today, programStart, firstKept: first }),
+      status: dayStatus(d, typeMap.get(d) ?? null, { today, programStart }),
       weight_kg: dayBy.get(d)?.weight_kg ?? null,
       protein_g: Math.round(foodBy.get(d) ?? 0),
       protein_target: targetFor(d),
@@ -109,7 +95,7 @@ app.get("/r/:token", async (c) => {
     });
   }
   const snapshot = await loadDay(db, today);
-  const ledger = await loadLedger(db, today, programStart);
+  const ledger = await loadLedger(db, today, cfg);
   const weeks = ledger.weeks.filter((w) => !w.settled);
   return c.html(
     renderPage({
@@ -123,6 +109,7 @@ app.get("/r/:token", async (c) => {
       weeks,
       days: list,
       program_start: programStart,
+      rules: cfg.get("rules", today),
     }),
     200,
     { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" },
@@ -151,12 +138,12 @@ function todayKey(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }).format(new Date());
 }
 
-function sessionProgress(brief: Brief | null, rows: SetRow[]) {
+function sessionProgress(brief: Brief | null, rows: SetRow[], rules: Rules) {
   const planned = brief ? brief.session.exercises.reduce((n, e) => n + e.sets, 0) : 0;
   const done = brief
     ? rows.filter((r) => r.set_idx < (brief.session.exercises[r.exercise_idx]?.sets ?? 0)).length
     : 0;
-  return { done, planned, needed_for_full: setsNeededForFull(planned) };
+  return { done, planned, needed_for_full: setsNeededForFull(planned, rules) };
 }
 
 function coachFailure(error: unknown): { error: string; status: 422 | 429 | 502 | 503 } | null {
@@ -175,6 +162,11 @@ function coachFailure(error: unknown): { error: string; status: 422 | 429 | 502 
 }
 
 async function loadDay(db: D1Database, date: string) {
+  const cfg = await Config.load(db);
+  const programStart = cfg.get("program", todayKey()).start;
+  // The rules and checklist that were in force on this day, not today's.
+  const rules = cfg.get("rules", date);
+  const checklist = cfg.get("checklist", date);
   const [day, entries, targets, weights, types, brief, sets] = await db.batch([
     db.prepare("SELECT date, weight_kg, notes, day_type, steps, sleep_hours, lights_out FROM day WHERE date = ?").bind(date),
     db.prepare("SELECT * FROM food_entry WHERE date = ? ORDER BY id").bind(date),
@@ -226,8 +218,8 @@ async function loadDay(db: D1Database, date: string) {
     protein_g: 120,
     steps: 8000,
   };
-  const standingNow = standing(typeMap, date);
-  const progress = sessionProgress(parsedBrief, setRows);
+  const standingNow = standing(typeMap, date, programStart);
+  const progress = sessionProgress(parsedBrief, setRows, rules);
 
   return {
     date,
@@ -235,7 +227,6 @@ async function loadDay(db: D1Database, date: string) {
     status: dayStatus(date, dayRow?.day_type ?? null, {
       today,
       programStart,
-      firstKept: [...typeMap.keys()].sort()[0],
     }),
     locked: isLocked(date, today),
     close_options: closeOptions({
@@ -249,7 +240,7 @@ async function loadDay(db: D1Database, date: string) {
       has_plan: parsedBrief != null,
       sets_done: progress.done,
       sets_planned: progress.planned,
-    }),
+    }, rules),
     weight_kg: dayRow?.weight_kg ?? null,
     notes: dayRow?.notes ?? null,
     day_type: dayRow?.day_type ?? null,
@@ -258,7 +249,7 @@ async function loadDay(db: D1Database, date: string) {
     lights_out: dayRow?.lights_out ?? null,
     program_start: programStart,
     standing: standingNow,
-    max_floors_per_week: MAX_FLOORS_PER_WEEK,
+    max_floors_per_week: rules.max_floors_per_week,
     brief: parsedBrief,
     session_sets: setRows,
     session_progress: progress,
@@ -270,7 +261,7 @@ async function loadDay(db: D1Database, date: string) {
       protein_g: totalProtein,
     },
     entries: rows,
-    checklist: CHECKLIST.map((item) => ({ ...item, done: done.has(item.key) })),
+    checklist: checklist.map((item) => ({ ...item, done: done.has(item.key) })),
   };
 }
 
@@ -365,9 +356,11 @@ app.post("/v1/day/:date/log", async (c) => {
 
   let result;
   try {
+    const cfg = await Config.load(c.env.DB);
     result = await estimateFood(
       { apiKey: c.env.ANTHROPIC_API_KEY, authToken: c.env.ANTHROPIC_AUTH_TOKEN },
       body,
+      profileText(cfg.get("profile", date), cfg.get("goal", date)),
     );
   } catch (error) {
     const failure = coachFailure(error);
@@ -474,6 +467,7 @@ app.post("/v1/day/:date/brief", async (c) => {
     });
   }
 
+  const briefCfg = await Config.load(c.env.DB);
   let brief: Brief;
   try {
     brief = await writeBrief(
@@ -483,6 +477,7 @@ app.post("/v1/day/:date/brief", async (c) => {
         weekday: weekday(date),
         weight_kg: today.weight_kg,
         weight_avg_7d: today.weight_avg_7d,
+        profile: profileText(briefCfg.get("profile", date), briefCfg.get("goal", date)),
         last_night: { sleep_hours: today.sleep_hours, lights_out: today.lights_out },
         targets: today.targets,
         misses_before_today: today.standing.misses_before_today,
@@ -541,7 +536,7 @@ app.post("/v1/day/:date/session/set", async (c) => {
 
 app.post("/v1/day/:date/checklist/:key", async (c) => {
   const date = c.req.param("date");
-  const item = CHECKLIST.find((i) => i.key === c.req.param("key"));
+  const item = (await Config.load(c.env.DB)).get("checklist", date).find((i) => i.key === c.req.param("key"));
   if (!item) return c.json({ error: "unknown checklist item" }, 404);
   const removed = await c.env.DB.prepare(
     "DELETE FROM food_entry WHERE date = ? AND checklist_key = ?",
@@ -593,6 +588,7 @@ app.get("/v1/weights", async (c) => {
 });
 
 app.route("/v1", hevyRoutes);
-app.route("/v1", progressRoutes({ todayKey, coachFailure, programStart: () => programStart }));
+app.route("/v1", settingsRoutes({ todayKey }));
+app.route("/v1", progressRoutes({ todayKey, coachFailure }));
 
 export default app;

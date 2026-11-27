@@ -42,6 +42,7 @@ export function makeClient(creds: Credentials): Anthropic {
 export async function estimateFood(
   creds: Credentials,
   input: { text?: string; image?: FoodImage },
+  profile: string,
 ): Promise<FoodLog> {
   const client = makeClient(creds);
 
@@ -60,7 +61,7 @@ export async function estimateFood(
   const response = await client.messages.parse({
     model: "claude-opus-5-5",
     max_tokens: 16000,
-    system: SYSTEM,
+    system: `${SYSTEM}\n\n${profile}`,
     messages: [{ role: "user", content }],
     output_config: {
       effort: "low",

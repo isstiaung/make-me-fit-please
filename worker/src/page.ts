@@ -1,3 +1,4 @@
+import type { Rules } from "./config";
 import type { StakeWeek } from "./stake";
 import type { DayStatus } from "./status";
 
@@ -24,6 +25,7 @@ export type PageData = {
   weeks: StakeWeek[];
   days: PageDay[];
   program_start: string;
+  rules: Rules;
 };
 
 const esc = (v: unknown) =>
@@ -33,7 +35,6 @@ const TYPE = { full: "Full day", light: "Light day", floor: "Emergency floor" } 
 const STATUS_LABEL: Record<DayStatus, string> = {
   future: "",
   practice: "Practice",
-  not_started: "Not counted",
   open: "Not closed yet",
   late: "Not closed, can still be closed today",
   kept: "",
@@ -41,6 +42,7 @@ const STATUS_LABEL: Record<DayStatus, string> = {
 };
 const fmt = (date: string) =>
   new Date(`${date}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const pct = (share: number) => `${Math.round(share * 100)}%`;
 const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
 export function renderPage(d: PageData): string {
@@ -107,6 +109,6 @@ footer{margin-top:28px;color:var(--dim);font-size:13px}
 ${owedWeeks ? `<h2>What is owed</h2><ul class="owed">${owedWeeks}</ul>` : ""}
 <h2>Last 14 days</h2>
 <ul class="days">${rows}</ul>
-<footer>The label on each day is what the person picked. The line under it is what the app recorded: weigh-in, protein logged against target, and sets ticked off in that day's session. A full day needs 80% of both; a light day needs 80% of protein. A day left open by the end of the next day is a miss. First miss is free, the second in a row is ₹400, the third ₹800, then it doubles, capped at ₹2,400 a week.</footer>
+<footer>The label on each day is what the person picked. The line under it is what the app recorded: weigh-in, protein logged against target, and sets ticked off in that day's session. A full day needs ${pct(d.rules.protein_share)} of protein and ${pct(d.rules.set_share)} of the sets; a light day needs ${pct(d.rules.protein_share)} of protein. A day left open by the end of the next day is a miss. First miss is free, the second in a row is ${esc(inr(d.rules.stake_second_miss_inr))}, the third ${esc(inr(d.rules.stake_second_miss_inr * 2))}, then it doubles, capped at ${esc(inr(d.rules.stake_weekly_cap_inr))} a week.</footer>
 </main></body></html>`;
 }

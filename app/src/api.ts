@@ -38,7 +38,7 @@ export type Brief = {
 
 /** Worked out by the backend; the app never re-derives them. */
 export type ProgramPhase = "practice" | "active";
-export type DayStatus = "future" | "practice" | "not_started" | "open" | "late" | "kept" | "miss";
+export type DayStatus = "future" | "practice" | "open" | "late" | "kept" | "miss";
 export type CloseOption = { type: DayType; allowed: boolean; blocked_by: string | null };
 
 export type Day = {
@@ -130,13 +130,48 @@ export type Progress = {
   measurements: { date: string; waist_cm: number | null; neck_cm: number | null; body_fat_pct: number | null }[];
   benchmarks: Benchmark[];
   reviews: Review[];
+  goal: Goal;
   stake: {
     owed_inr: number;
     weeks: { week_start: string; misses: number; owed_inr: number; settled: boolean }[];
   };
 };
 
+export type Rules = {
+  protein_share: number;
+  set_share: number;
+  floor_ticks: number;
+  max_floors_per_week: number;
+  stake_second_miss_inr: number;
+  stake_weekly_cap_inr: number;
+};
+export type ReminderId = "wake" | "whey" | "meal" | "check" | "window" | "close";
+export type Reminders = Record<ReminderId, { enabled: boolean; hour: number; minute: number }>;
+export type Profile = { about: string; equipment: string; diet: string; schedule: string; notes: string };
+export type Goal = { weight_kg: number; body_fat_pct: number; date: string; weekly_loss_kg: number };
+export type ChecklistDef = Omit<ChecklistItem, "done">;
+
+export type Settings = {
+  today: string;
+  targets: { effective_from: string; kcal: number; protein_g: number; steps: number; reason: string | null };
+  goal: Goal;
+  profile: Profile;
+  checklist: ChecklistDef[];
+  reminders: Reminders;
+  program: { start: string };
+  program_started: boolean;
+  rules: Rules;
+  /** A rule change that has been saved but has not started yet. */
+  rules_pending: { from: string; rules: Rules } | null;
+  /** The Monday a rule change saved now would start. */
+  rules_change_from: string;
+};
+
 export const api = {
+  settings: () => request<Settings>("/v1/settings"),
+  saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "reminders" | "rules" | "program", body: unknown) =>
+    request<Settings>(`/v1/settings/${key}`, { method: "PUT", body: JSON.stringify(body) }),
+  cancelRuleChange: () => request<Settings>("/v1/settings/rules/pending", { method: "DELETE" }),
   progress: () => request<Progress>("/v1/progress"),
   setMeasurement: (date: string, body: { waist_cm: number | null; neck_cm: number | null }) =>
     request<Progress>(`/v1/measurement/${date}`, { method: "PUT", body: JSON.stringify(body) }),

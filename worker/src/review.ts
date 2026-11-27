@@ -29,11 +29,11 @@ export type Review = z.infer<typeof ReviewSchema>;
 
 const SYSTEM = `(These instructions were written about one person, and are removed.)`;
 
-export async function writeReview(creds: Credentials, data: unknown): Promise<Review> {
+export async function writeReview(creds: Credentials, data: unknown, profile: string): Promise<Review> {
   const response = await makeClient(creds).messages.parse({
     model: "claude-opus-5-5",
     max_tokens: 16000,
-    system: SYSTEM,
+    system: `${SYSTEM}\n\n${profile}`,
     messages: [
       { role: "user", content: `Write this week's review.\n\n<data>\n${JSON.stringify(data, null, 1)}\n</data>` },
     ],

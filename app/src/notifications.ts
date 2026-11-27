@@ -1,13 +1,13 @@
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
-import type { Day } from "./api";
+import type { Day, ReminderId, Reminders } from "./api";
 import { shift, toKey } from "./dates";
 
 // The six daily anchors from docs/02-daily-rules.md. Each repeats until it is cleared or
 // runs out of repeats. The wake-up is the relentless one: every 10 minutes for four hours,
 // stopped only by logging the weigh-in.
 type Anchor = {
-  id: string;
+  id: ReminderId;
   hour: number;
   minute: number;
   title: string;
@@ -90,6 +90,30 @@ const ANCHORS: Anchor[] = [
   },
 ];
 
+// Times and on/off come from Settings. Until they have loaded, the defaults above apply.
+let overrides: Reminders | null = null;
+
+function anchors(): Anchor[] {
+  if (!overrides) return ANCHORS;
+  return ANCHORS.filter((a) => overrides![a.id]?.enabled !== false).map((a) => ({
+    ...a,
+    hour: overrides![a.id]?.hour ?? a.hour,
+    minute: overrides![a.id]?.minute ?? a.minute,
+  }));
+}
+
+/**
+ * Applies reminder settings. When they differ from what was last applied, everything already
+ * scheduled is cleared so old times and switched-off reminders do not linger.
+ */
+export async function applyReminderSettings(reminders: Reminders): Promise<void> {
+  const changed = JSON.stringify(reminders) !== JSON.stringify(overrides);
+  overrides = reminders;
+  if (!enabled || !changed) return;
+  await Notifications.cancelAllScheduledNotificationsAsync();
+  futureScheduledFor = null;
+}
+
 const DAYS_AHEAD = 7;
 // Android allows an app about 500 scheduled alarms; a full week uses about 240.
 const SPARSE_DAYS = 30;
@@ -152,7 +176,7 @@ export async function syncNotifications(today: Day): Promise<void> {
   const now = Date.now();
 
   await Promise.all(
-    ANCHORS.flatMap((anchor) =>
+    anchors().flatMap((anchor) =>
       occurrences(today.date, anchor)
         .filter((o) => o.at.getTime() > now)
         .map((o) =>
@@ -167,14 +191,14 @@ export async function syncNotifications(today: Day): Promise<void> {
   for (let n = 1; n < DAYS_AHEAD; n++) {
     const dateKey = shift(today.date, n);
     await Promise.all(
-      ANCHORS.flatMap((anchor) =>
+      anchors().flatMap((anchor) =>
         occurrences(dateKey, anchor).map((o) => schedule(anchor, o.id, o.at, null)),
       ),
     );
   }
   // Beyond the first week, keep one wake-up and one close-the-day reminder a day for a month,
   // so a long gap never goes silent. Opening the app replaces these with the full set.
-  const sparse = ANCHORS.filter((a) => a.id === "wake" || a.id === "close");
+  const sparse = anchors().filter((a) => a.id === "wake" || a.id === "close");
   for (let n = DAYS_AHEAD; n < DAYS_AHEAD + SPARSE_DAYS; n++) {
     const dateKey = shift(today.date, n);
     await Promise.all(

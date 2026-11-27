@@ -1,33 +1,37 @@
+import type { Rules } from "./config";
 import { addDays, weekStart, type DayType } from "./streak";
 
-export const WEEKLY_CAP_INR = 2400;
-
-/** Cost of the nth consecutive miss: free, 400, 800, then doubling. */
-export function missCost(n: number): number {
+/** Cost of the nth consecutive miss: free, the base amount, then doubling. */
+export function missCost(n: number, rules: Pick<Rules, "stake_second_miss_inr">): number {
   if (n <= 1) return 0;
-  return 400 * 2 ** (n - 2);
+  return rules.stake_second_miss_inr * 2 ** (n - 2);
 }
 
 export type StakeWeek = { week_start: string; misses: number; owed_inr: number };
 
 /**
- * Walks every day from the first closed day to `until` (inclusive). A day with no type is a
- * miss; a kept day resets the ladder. Each week's total is capped.
+ * Walks every day from the program start to `until` (inclusive). A day with no type is a
+ * miss; a kept day resets the ladder. Each week's total is capped. `rulesOn` gives the rules
+ * in force on a date, so a rule change never re-prices earlier weeks.
  */
-export function stakeLedger(types: Map<string, DayType>, until: string): StakeWeek[] {
-  const first = [...types.keys()].sort()[0];
-  if (!first) return [];
+export function stakeLedger(
+  types: Map<string, DayType>,
+  start: string,
+  until: string,
+  rulesOn: (date: string) => Rules,
+): StakeWeek[] {
   const weeks = new Map<string, StakeWeek>();
   let run = 0;
-  for (let d = first; d <= until; d = addDays(d, 1)) {
+  for (let d = start; d <= until; d = addDays(d, 1)) {
     const key = weekStart(d);
     const week = weeks.get(key) ?? { week_start: key, misses: 0, owed_inr: 0 };
     if (types.has(d)) {
       run = 0;
     } else {
+      const rules = rulesOn(d);
       run++;
       week.misses++;
-      week.owed_inr = Math.min(WEEKLY_CAP_INR, week.owed_inr + missCost(run));
+      week.owed_inr = Math.min(rulesOn(key).stake_weekly_cap_inr, week.owed_inr + missCost(run, rules));
     }
     weeks.set(key, week);
   }

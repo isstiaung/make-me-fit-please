@@ -35,6 +35,8 @@ export type BriefContext = {
   weekday: string;
   weight_kg: number | null;
   weight_avg_7d: number | null;
+  /** Who the person is, their goal, equipment, diet and schedule, from Settings. */
+  profile: string;
   /** From the watch. Null when it has not synced yet. */
   last_night: { sleep_hours: number | null; lights_out: string | null };
   targets: { kcal: number; protein_g: number; steps: number };
@@ -80,7 +82,7 @@ export async function writeBrief(creds: Credentials, ctx: BriefContext): Promise
   const response = await client.messages.parse({
     model: "claude-opus-5-5",
     max_tokens: 16000,
-    system: SYSTEM,
+    system: `${SYSTEM}\n\n${ctx.profile}`,
     messages: [
       {
         role: "user",

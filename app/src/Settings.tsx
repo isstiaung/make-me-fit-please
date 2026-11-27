@@ -1,0 +1,411 @@
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { api, type ChecklistDef, type ReminderId, type Rules, type Settings } from "./api";
+import { useDay } from "./DayContext";
+import { fromKey } from "./dates";
+import { c } from "./theme";
+
+const day = (key: string) =>
+  fromKey(key).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+const num = (v: string) => (v.trim() && !Number.isNaN(Number(v.replace(",", "."))) ? Number(v.replace(",", ".")) : NaN);
+const pad = (n: number) => String(n).padStart(2, "0");
+
+const REMINDER_LABEL: Record<ReminderId, string> = {
+  wake: "Wake up and weigh in",
+  whey: "Session done, take whey",
+  meal: "First meal and supplements",
+  check: "Protein and steps check",
+  window: "Eating window closes",
+  close: "Close the day",
+};
+
+export function SettingsScreen({ onClose }: { onClose: () => void }) {
+  const { reload, refreshReminders } = useDay();
+  const [data, setData] = useState<Settings | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.settings().then(setData, (e) => setError((e as Error).message));
+  }, []);
+
+  /** Saves one section, then refreshes whatever else depends on it. */
+  const save = useCallback(
+    async (key: Parameters<typeof api.saveSetting>[0], body: unknown, note: string) => {
+      try {
+        setData(await api.saveSetting(key, body));
+        setError(null);
+        setSaved(note);
+        if (key === "reminders") await refreshReminders();
+        if (key === "targets" || key === "checklist") await reload();
+      } catch (e) {
+        setSaved(null);
+        setError((e as Error).message);
+      }
+    },
+    [reload, refreshReminders],
+  );
+
+  return (
+    <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
+      <View style={s.header}>
+        <Pressable hitSlop={12} onPress={onClose}>
+          <Text style={s.back}>‹</Text>
+        </Pressable>
+        <Text style={s.h1}>Settings</Text>
+        <View style={s.backSpace} />
+      </View>
+      {error && (
+        <View style={s.error}>
+          <Text style={s.errorText}>{error}</Text>
+        </View>
+      )}
+      {saved && !error && <Text style={s.saved}>{saved}</Text>}
+      {!data ? (
+        !error && <ActivityIndicator color={c.dim} style={s.loading} />
+      ) : (
+        <>
+          <Targets data={data} save={save} />
+          <GoalCard data={data} save={save} />
+          <RemindersCard data={data} save={save} />
+          <ProfileCard data={data} save={save} />
+          <ChecklistCard data={data} save={save} />
+          <RulesCard data={data} save={save} onCancel={async () => setData(await api.cancelRuleChange())} />
+          <ProgramCard data={data} save={save} />
+        </>
+      )}
+    </ScrollView>
+  );
+}
+
+type Save = (key: Parameters<typeof api.saveSetting>[0], body: unknown, note: string) => Promise<void>;
+type CardProps = { data: Settings; save: Save };
+
+function Card(props: { title: string; hint?: string; children: ReactNode; onSave?: () => void; saveLabel?: string }) {
+  return (
+    <View style={s.card}>
+      <Text style={s.cardTitle}>{props.title}</Text>
+      {props.hint && <Text style={s.dim}>{props.hint}</Text>}
+      {props.children}
+      {props.onSave && (
+        <Pressable style={s.button} onPress={props.onSave}>
+          <Text style={s.buttonText}>{props.saveLabel ?? "Save"}</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+function Num(props: { label: string; value: string; onChange: (v: string) => void; unit?: string }) {
+  return (
+    <View style={s.field}>
+      <Text style={s.dim}>{props.label}</Text>
+      <TextInput
+        style={s.input}
+        value={props.value}
+        onChangeText={props.onChange}
+        placeholder={props.unit}
+        placeholderTextColor={c.dim}
+        keyboardType="decimal-pad"
+      />
+    </View>
+  );
+}
+
+function Targets({ data, save }: CardProps) {
+  const [v, setV] = useState({
+    kcal: String(data.targets.kcal),
+    protein_g: String(data.targets.protein_g),
+    steps: String(data.targets.steps),
+  });
+  return (
+    <Card
+      title="Daily targets"
+      hint="The coach adjusts these every Sunday. What you set here becomes its new starting point."
+      onSave={() => save("targets", { kcal: num(v.kcal), protein_g: num(v.protein_g), steps: num(v.steps) }, "Targets saved. They apply from today.")}
+    >
+      <View style={s.row}>
+        <Num label="Calories" value={v.kcal} onChange={(kcal) => setV({ ...v, kcal })} unit="kcal" />
+        <Num label="Protein" value={v.protein_g} onChange={(protein_g) => setV({ ...v, protein_g })} unit="g" />
+        <Num label="Steps" value={v.steps} onChange={(steps) => setV({ ...v, steps })} />
+      </View>
+      {data.targets.reason && <Text style={s.dim}>Last change: {data.targets.reason}</Text>}
+    </Card>
+  );
+}
+
+function GoalCard({ data, save }: CardProps) {
+  const [v, setV] = useState({
+    weight_kg: String(data.goal.weight_kg),
+    body_fat_pct: String(data.goal.body_fat_pct),
+    weekly_loss_kg: String(data.goal.weekly_loss_kg),
+    date: data.goal.date,
+  });
+  return (
+    <Card
+      title="Goal"
+      onSave={() =>
+        save(
+          "goal",
+          { weight_kg: num(v.weight_kg), body_fat_pct: num(v.body_fat_pct), weekly_loss_kg: num(v.weekly_loss_kg), date: v.date.trim() },
+          "Goal saved. The coach uses it from the next brief.",
+        )
+      }
+    >
+      <View style={s.row}>
+        <Num label="Weight" value={v.weight_kg} onChange={(weight_kg) => setV({ ...v, weight_kg })} unit="kg" />
+        <Num label="Body fat" value={v.body_fat_pct} onChange={(body_fat_pct) => setV({ ...v, body_fat_pct })} unit="%" />
+        <Num label="Loss a week" value={v.weekly_loss_kg} onChange={(weekly_loss_kg) => setV({ ...v, weekly_loss_kg })} unit="kg" />
+      </View>
+      <View style={s.field}>
+        <Text style={s.dim}>By (year-month-day)</Text>
+        <TextInput style={s.input} value={v.date} onChangeText={(date) => setV({ ...v, date })} placeholder="2027-04-30" placeholderTextColor={c.dim} />
+      </View>
+    </Card>
+  );
+}
+
+function RemindersCard({ data, save }: CardProps) {
+  const [v, setV] = useState(() =>
+    Object.fromEntries(
+      (Object.keys(data.reminders) as ReminderId[]).map((id) => [
+        id,
+        { enabled: data.reminders[id].enabled, time: `${pad(data.reminders[id].hour)}:${pad(data.reminders[id].minute)}` },
+      ]),
+    ) as Record<ReminderId, { enabled: boolean; time: string }>,
+  );
+  const ids = Object.keys(REMINDER_LABEL) as ReminderId[];
+  const submit = () => {
+    const out: Record<string, { enabled: boolean; hour: number; minute: number }> = {};
+    for (const id of ids) {
+      const match = v[id].time.trim().match(/^(\d{1,2})[:.](\d{2})$/);
+      out[id] = { enabled: v[id].enabled, hour: match ? Number(match[1]) : NaN, minute: match ? Number(match[2]) : NaN };
+    }
+    save("reminders", out, "Reminders saved and rescheduled.");
+  };
+  return (
+    <Card
+      title="Reminders"
+      hint="24-hour times. The wake-up repeats every 10 minutes for four hours until you weigh in; the others repeat three times."
+      onSave={submit}
+    >
+      {ids.map((id) => (
+        <View key={id} style={s.reminder}>
+          <Switch
+            value={v[id].enabled}
+            onValueChange={(enabled) => setV({ ...v, [id]: { ...v[id], enabled } })}
+            trackColor={{ true: c.accent, false: c.line }}
+            thumbColor={c.text}
+          />
+          <Text style={[s.body, s.flex, !v[id].enabled && s.off]}>{REMINDER_LABEL[id]}</Text>
+          <TextInput
+            style={[s.input, s.time]}
+            value={v[id].time}
+            onChangeText={(time) => setV({ ...v, [id]: { ...v[id], time } })}
+            keyboardType="numbers-and-punctuation"
+            editable={v[id].enabled}
+          />
+        </View>
+      ))}
+    </Card>
+  );
+}
+
+function ProfileCard({ data, save }: CardProps) {
+  const [v, setV] = useState(data.profile);
+  const fields: { key: keyof typeof v; label: string; hint: string }[] = [
+    { key: "notes", label: "Right now", hint: "Anything temporary: a sore knee, travel on Thursday, a heavy work week. Clear it when it passes." },
+    { key: "equipment", label: "Equipment", hint: "What you can train with, and where." },
+    { key: "diet", label: "Food", hint: "What you eat and where your protein comes from." },
+    { key: "schedule", label: "Your day", hint: "Wake time, training slot, work hours, lights-out target, eating window." },
+    { key: "about", label: "About you", hint: "Age, height, training background." },
+  ];
+  return (
+    <Card
+      title="What the coach knows"
+      hint="The coach reads this before every brief, food estimate and review."
+      onSave={() => save("profile", v, "Saved. The coach uses it from the next thing it writes.")}
+    >
+      {fields.map((f) => (
+        <View key={f.key} style={s.field}>
+          <Text style={s.label}>{f.label}</Text>
+          <Text style={s.dim}>{f.hint}</Text>
+          <TextInput
+            style={[s.input, s.multiline]}
+            value={v[f.key]}
+            onChangeText={(text) => setV({ ...v, [f.key]: text })}
+            multiline
+            maxLength={600}
+          />
+        </View>
+      ))}
+    </Card>
+  );
+}
+
+function ChecklistCard({ data, save }: CardProps) {
+  type Row = { key: string; label: string; quantity: string; protein_g: string; kcal: string };
+  const toRow = (i: ChecklistDef): Row => ({ key: i.key, label: i.label, quantity: i.quantity, protein_g: String(i.protein_g), kcal: String(i.kcal) });
+  const [rows, setRows] = useState<Row[]>(data.checklist.map(toRow));
+  const update = (n: number, patch: Partial<Row>) => setRows(rows.map((r, i) => (i === n ? { ...r, ...patch } : r)));
+  return (
+    <Card
+      title="Protein checklist"
+      hint="The one-tap items on the Eat tab. Changes apply from today; earlier days keep the list they had."
+      onSave={() =>
+        save(
+          "checklist",
+          rows.map((r) => ({ key: r.key, label: r.label, quantity: r.quantity, protein_g: num(r.protein_g), kcal: num(r.kcal) })),
+          "Checklist saved.",
+        )
+      }
+    >
+      {rows.map((r, n) => (
+        <View key={n} style={s.item}>
+          <View style={s.row}>
+            <TextInput style={[s.input, s.flex]} value={r.label} onChangeText={(label) => update(n, { label })} placeholder="Name" placeholderTextColor={c.dim} />
+            <Pressable hitSlop={8} onPress={() => setRows(rows.filter((_, i) => i !== n))} accessibilityLabel={`Remove ${r.label}`}>
+              <Text style={s.remove}>×</Text>
+            </Pressable>
+          </View>
+          <View style={s.row}>
+            <View style={s.flex2}>
+              <TextInput style={s.input} value={r.quantity} onChangeText={(quantity) => update(n, { quantity })} placeholder="Amount" placeholderTextColor={c.dim} />
+            </View>
+            <Num label="" value={r.protein_g} onChange={(protein_g) => update(n, { protein_g })} unit="g protein" />
+            <Num label="" value={r.kcal} onChange={(kcal) => update(n, { kcal })} unit="kcal" />
+          </View>
+        </View>
+      ))}
+      {rows.length < 10 && (
+        <Pressable style={s.ghost} onPress={() => setRows([...rows, { key: "", label: "", quantity: "", protein_g: "", kcal: "" }])}>
+          <Text style={s.ghostText}>Add an item</Text>
+        </Pressable>
+      )}
+    </Card>
+  );
+}
+
+function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void }) {
+  const shown = data.rules_pending?.rules ?? data.rules;
+  const toForm = (r: Rules) => ({
+    protein: String(Math.round(r.protein_share * 100)),
+    sets: String(Math.round(r.set_share * 100)),
+    ticks: String(r.floor_ticks),
+    floors: String(r.max_floors_per_week),
+    stake: String(r.stake_second_miss_inr),
+    cap: String(r.stake_weekly_cap_inr),
+  });
+  const [v, setV] = useState(toForm(shown));
+  const set = (k: keyof typeof v) => (value: string) => setV({ ...v, [k]: value });
+  return (
+    <Card
+      title="Rules"
+      hint={`These are the accountability, so a change never applies straight away. Anything saved now starts on ${day(data.rules_change_from)}.`}
+      saveLabel={`Save, starting ${fromKey(data.rules_change_from).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`}
+      onSave={() =>
+        save(
+          "rules",
+          {
+            protein_share: num(v.protein) / 100,
+            set_share: num(v.sets) / 100,
+            floor_ticks: num(v.ticks),
+            max_floors_per_week: num(v.floors),
+            stake_second_miss_inr: num(v.stake),
+            stake_weekly_cap_inr: num(v.cap),
+          },
+          `Rule change saved. It starts on ${day(data.rules_change_from)}.`,
+        )
+      }
+    >
+      {data.rules_pending && (
+        <View style={s.pending}>
+          <Text style={s.body}>A change is waiting and starts on {day(data.rules_pending.from)}. The numbers below are the new ones.</Text>
+          <Pressable style={s.ghost} onPress={onCancel}>
+            <Text style={s.ghostText}>Cancel the change</Text>
+          </Pressable>
+        </View>
+      )}
+      <Text style={s.label}>To close a day</Text>
+      <View style={s.row}>
+        <Num label="Protein, full or light" value={v.protein} onChange={set("protein")} unit="%" />
+        <Num label="Sets, full day" value={v.sets} onChange={set("sets")} unit="%" />
+      </View>
+      <View style={s.row}>
+        <Num label="Checklist ticks for a floor" value={v.ticks} onChange={set("ticks")} />
+        <Num label="Floors allowed a week" value={v.floors} onChange={set("floors")} />
+      </View>
+      <Text style={s.label}>Stake</Text>
+      <View style={s.row}>
+        <Num label="Second miss in a row" value={v.stake} onChange={set("stake")} unit="₹" />
+        <Num label="Most in one week" value={v.cap} onChange={set("cap")} unit="₹" />
+      </View>
+      <Text style={s.dim}>The first miss is always free. Each further miss in a row costs double the one before.</Text>
+    </Card>
+  );
+}
+
+function ProgramCard({ data, save }: CardProps) {
+  const [start, setStart] = useState(data.program.start);
+  if (data.program_started) {
+    return (
+      <Card title="Program">
+        <Text style={s.body}>Started on {day(data.program.start)}. Every day since then counts, so the start date can no longer be moved.</Text>
+      </Card>
+    );
+  }
+  return (
+    <Card
+      title="Program start"
+      hint="Days before this are practice and never count. From this date, every day you do not close is a miss. It cannot be moved once it arrives."
+      onSave={() => save("program", { start: start.trim() }, "Start date saved.")}
+    >
+      <View style={s.field}>
+        <Text style={s.dim}>Start date (year-month-day)</Text>
+        <TextInput style={s.input} value={start} onChangeText={setStart} placeholder="2026-12-10" placeholderTextColor={c.dim} />
+      </View>
+    </Card>
+  );
+}
+
+const s = StyleSheet.create({
+  scroll: { padding: 16, paddingBottom: 48, gap: 12 },
+  flex: { flex: 1 },
+  flex2: { flex: 2 },
+  header: { flexDirection: "row", alignItems: "center", paddingVertical: 8 },
+  back: { color: c.text, fontSize: 34, paddingHorizontal: 12, lineHeight: 38 },
+  backSpace: { width: 44 },
+  h1: { color: c.text, fontSize: 26, fontWeight: "700", flex: 1, textAlign: "center" },
+  loading: { marginTop: 48 },
+  card: { backgroundColor: c.card, borderRadius: 16, padding: 16, gap: 10 },
+  cardTitle: { color: c.dim, fontSize: 12, fontWeight: "600", letterSpacing: 0.8, textTransform: "uppercase" },
+  dim: { color: c.dim, fontSize: 13, lineHeight: 18 },
+  body: { color: c.text, fontSize: 15, lineHeight: 22 },
+  label: { color: c.text, fontSize: 14, fontWeight: "600", marginTop: 4 },
+  off: { color: c.dim },
+  row: { flexDirection: "row", gap: 10, alignItems: "flex-end" },
+  field: { flex: 1, gap: 4 },
+  input: {
+    backgroundColor: c.bg,
+    borderColor: c.line,
+    borderWidth: 1,
+    borderRadius: 12,
+    color: c.text,
+    fontSize: 16,
+    paddingHorizontal: 12,
+    minHeight: 48,
+  },
+  multiline: { minHeight: 88, paddingVertical: 10, textAlignVertical: "top" },
+  time: { width: 76, textAlign: "center" },
+  reminder: { flexDirection: "row", alignItems: "center", gap: 10 },
+  item: { gap: 8, paddingBottom: 12, borderBottomColor: c.line, borderBottomWidth: StyleSheet.hairlineWidth },
+  remove: { color: c.dim, fontSize: 26, paddingHorizontal: 8 },
+  pending: { backgroundColor: c.bg, borderRadius: 12, padding: 12, gap: 8 },
+  button: { backgroundColor: c.accent, borderRadius: 12, paddingHorizontal: 18, minHeight: 48, alignItems: "center", justifyContent: "center" },
+  buttonText: { color: c.accentInk, fontSize: 16, fontWeight: "700" },
+  ghost: { borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, minHeight: 44, alignItems: "center", justifyContent: "center", alignSelf: "flex-start" },
+  ghostText: { color: c.text, fontSize: 15, fontWeight: "600" },
+  saved: { color: c.accent, fontSize: 14, fontWeight: "600", textAlign: "center" },
+  error: { backgroundColor: "#2A1712", borderRadius: 12, padding: 14 },
+  errorText: { color: c.warn, fontSize: 14, fontWeight: "600" },
+});
