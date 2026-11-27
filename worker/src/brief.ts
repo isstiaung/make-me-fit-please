@@ -41,6 +41,8 @@ export type BriefContext = {
   streak: number;
   /** Set when the person asks for a different session than the one first written. */
   swap?: { place?: "gym" | "home" | "park"; short?: boolean; rewrite: boolean };
+  /** Per-exercise history imported from their old training log, or null if none. */
+  past_training?: unknown | null;
   history: {
     date: string;
     weekday: string;
@@ -92,7 +94,11 @@ export async function writeBrief(creds: Credentials, ctx: BriefContext): Promise
           1,
         )}\n</today>\n\n<last_7_days>\n${
           ctx.history.length ? JSON.stringify(ctx.history, null, 1) : "No history yet. This is their first day."
-        }\n</last_7_days>${swapNote(ctx.swap)}`,
+        }\n</last_7_days>${
+          ctx.past_training
+            ? `\n\n<past_training_log>\n${JSON.stringify(ctx.past_training, null, 1)}\n</past_training_log>`
+            : ""
+        }${swapNote(ctx.swap)}`,
       },
     ],
     output_config: { effort: "medium", format: zodOutputFormat(BriefSchema) },

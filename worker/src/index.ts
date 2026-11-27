@@ -4,6 +4,7 @@ import { cors } from "hono/cors";
 import { writeBrief, type Brief } from "./brief";
 import { estimateFood, RefusedError, type FoodImage } from "./claude";
 import { renderPage, type PageDay } from "./page";
+import { hevyRoutes, pastLifts } from "./hevy";
 import { loadLedger, progressRoutes } from "./progress";
 import {
   addDays,
@@ -23,6 +24,7 @@ type Env = {
   VIEW_TOKEN?: string;
   /** First day that counts. Earlier days are practice. */
   PROGRAM_START?: string;
+  HEVY_API_KEY?: string;
 };
 
 // Read from configuration on every request; the same for all of them.
@@ -462,6 +464,7 @@ app.post("/v1/day/:date/brief", async (c) => {
         floors_this_week: today.standing.floors_this_week,
         streak: today.standing.streak,
         swap,
+        past_training: await pastLifts(c.env.DB),
         history,
       },
     );
@@ -564,6 +567,7 @@ app.get("/v1/weights", async (c) => {
   return c.json({ weights: rows.results.reverse() });
 });
 
+app.route("/v1", hevyRoutes);
 app.route("/v1", progressRoutes({ todayKey, coachFailure, programStart: () => programStart }));
 
 export default app;
