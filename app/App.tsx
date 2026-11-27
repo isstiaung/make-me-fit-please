@@ -9,7 +9,7 @@ import {
 import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { isConfigured } from "./src/api";
 import { DayProvider } from "./src/DayContext";
 import { useDay } from "./src/DayContext";
@@ -35,7 +35,8 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
-      <SafeAreaView style={s.safe}>
+      {/* The bottom edge is left to the tab bar, which runs down behind Android's own buttons so the two read as one. */}
+      <SafeAreaView style={s.safe} edges={["top", "left", "right"]}>
         {isConfigured ? (
           <DayProvider>
             <Tabs />
@@ -60,8 +61,15 @@ function Tabs() {
   const [tab, setTab] = useState<Tab>("home");
   const [settings, setSettings] = useState(false);
   const { setDate } = useDay();
+  const insets = useSafeAreaInsets();
 
-  if (settings) return <SettingsScreen onClose={() => setSettings(false)} />;
+  if (settings) {
+    return (
+      <View style={[s.flex, { paddingBottom: insets.bottom }]}>
+        <SettingsScreen onClose={() => setSettings(false)} />
+      </View>
+    );
+  }
 
   return (
     <View style={s.flex}>
@@ -86,7 +94,7 @@ function Tabs() {
       )}
       {/* The rest timer sits above the tab bar on every tab, so a rest is never lost by looking elsewhere. */}
       <RestBar />
-      <View style={s.tabs}>
+      <View style={[s.tabs, { paddingBottom: 6 + insets.bottom }]}>
         {TABS.map((t) => {
           const on = tab === t.id;
           return (

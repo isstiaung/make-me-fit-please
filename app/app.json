@@ -73,11 +73,14 @@
           }
         }
       ],
-      "expo-sharing"
-    ],
-    "androidNavigationBar": {
-      "backgroundColor": "#1A1F52",
-      "barStyle": "light-content"
-    }
+      "expo-sharing",
+      [
+        "expo-navigation-bar",
+        {
+          "enforceContrast": false,
+          "barStyle": "light"
+        }
+      ]
+    ]
   }
 }
