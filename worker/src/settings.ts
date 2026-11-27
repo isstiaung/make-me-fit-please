@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { addDays } from "./streak";
 import {
   Config,
   CONFIG_KEYS,
@@ -78,10 +79,20 @@ async function snapshot(db: D1Database, today: string) {
     .prepare("SELECT effective_from, kcal, protein_g, steps, reason FROM target_set WHERE effective_from <= ? ORDER BY effective_from DESC LIMIT 1")
     .bind(today)
     .first<{ effective_from: string; kcal: number; protein_g: number; steps: number; reason: string | null }>();
+  // The next change already scheduled: one made here, or the coach's targets for next week.
+  const targetsPending = await db
+    .prepare("SELECT effective_from, kcal, protein_g, steps, reason FROM target_set WHERE effective_from > ? ORDER BY effective_from LIMIT 1")
+    .bind(today)
+    .first<{ effective_from: string; kcal: number; protein_g: number; steps: number; reason: string | null }>();
   const pendingRules = cfg.pending("rules", today);
+  const pendingChecklist = cfg.pending("checklist", today);
   return {
     today,
     targets: targets ?? { effective_from: today, kcal: 2000, protein_g: 120, steps: 8000, reason: null },
+    targets_pending: targetsPending ?? null,
+    checklist_pending: pendingChecklist ? { from: pendingChecklist.from, checklist: pendingChecklist.value } : null,
+    // Targets and the checklist decide whether today can be closed, so an edit starts tomorrow.
+    next_day: addDays(today, 1),
     goal: cfg.get("goal", today),
     profile: cfg.get("profile", today),
     checklist: cfg.get("checklist", today),
@@ -106,11 +117,12 @@ export function settingsRoutes(deps: Deps) {
       return c.json({ error: "Calories must be 1,500 to 3,500, protein 100 to 220g and steps 2,000 to 30,000." }, 400);
     }
     const today = deps.todayKey();
+    // Today's day is judged against today's targets; a change cannot lower the bar it is about to be measured by.
     await c.env.DB.prepare(
       `INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason) VALUES (?, ?, ?, ?, 'Set by hand in Settings')
        ON CONFLICT (effective_from) DO UPDATE SET kcal = excluded.kcal, protein_g = excluded.protein_g, steps = excluded.steps, reason = excluded.reason`,
     )
-      .bind(today, Math.round(v.kcal), Math.round(v.protein_g), Math.round(v.steps))
+      .bind(addDays(today, 1), Math.round(v.kcal), Math.round(v.protein_g), Math.round(v.steps))
       .run();
     return c.json(await snapshot(c.env.DB, today));
   });
@@ -133,8 +145,9 @@ export function settingsRoutes(deps: Deps) {
       cfg.get(key, today),
     );
     if (typeof cleaned === "string") return c.json({ error: cleaned }, 400);
-    // Rules start next Monday; everything else applies from today.
-    const from = key === "rules" ? nextMonday(today) : today;
+    // Rules start next Monday and the checklist tomorrow, because both decide whether a day
+    // can be closed. Everything else applies from today.
+    const from = key === "rules" ? nextMonday(today) : key === "checklist" ? addDays(today, 1) : today;
     await c.env.DB.prepare(
       "INSERT INTO config (key, effective_from, body) VALUES (?, ?, ?) ON CONFLICT (key, effective_from) DO UPDATE SET body = excluded.body, updated_at = datetime('now')",
     )

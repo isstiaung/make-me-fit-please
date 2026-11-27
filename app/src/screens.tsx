@@ -29,7 +29,7 @@ import { nextStep } from "./next";
 import { c, f } from "./theme";
 import { Icon, IconButton, Meter, WeekStrip } from "./ui";
 
-export type Tab = "home" | "train" | "eat" | "progress";
+export type Tab = "home" | "train" | "eat" | "progress" | "you";
 
 /** The frame every day screen shares: date header, pull to refresh, error and loading states. */
 function DayScreen(props: { title?: string; right?: ReactNode; children: (day: Day) => ReactNode }) {

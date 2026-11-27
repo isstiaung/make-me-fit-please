@@ -6,6 +6,7 @@ import { estimateFood, RefusedError, type FoodImage } from "./claude";
 import { Config, profileText, type Rules } from "./config";
 import { renderPage, type PageDay } from "./page";
 import { hevyRoutes, pastLifts } from "./hevy";
+import { profileRoutes } from "./profile";
 import { loadLedger, progressRoutes } from "./progress";
 import { settingsRoutes } from "./settings";
 import {
@@ -595,6 +596,7 @@ app.get("/v1/weights", async (c) => {
 
 app.route("/v1", hevyRoutes);
 app.route("/v1", settingsRoutes({ todayKey }));
+app.route("/v1", profileRoutes({ todayKey }));
 app.route("/v1", progressRoutes({ todayKey, coachFailure }));
 
 export default app;

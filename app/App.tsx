@@ -12,6 +12,8 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { isConfigured } from "./src/api";
 import { DayProvider } from "./src/DayContext";
+import { useDay } from "./src/DayContext";
+import { ProfileScreen } from "./src/Profile";
 import { ProgressScreen } from "./src/Progress";
 import { EatScreen, HomeScreen, TrainScreen, type Tab } from "./src/screens";
 import { SettingsScreen } from "./src/Settings";
@@ -50,11 +52,13 @@ const TABS: { id: Tab; label: string; icon: IconName; iconOn: IconName }[] = [
   { id: "train", label: "Train", icon: "dumbbell", iconOn: "dumbbell" },
   { id: "eat", label: "Eat", icon: "silverware-fork-knife", iconOn: "silverware-fork-knife" },
   { id: "progress", label: "Progress", icon: "chart-line", iconOn: "chart-line" },
+  { id: "you", label: "You", icon: "account-circle-outline", iconOn: "account-circle" },
 ];
 
 function Tabs() {
   const [tab, setTab] = useState<Tab>("home");
   const [settings, setSettings] = useState(false);
+  const { setDate } = useDay();
 
   if (settings) return <SettingsScreen onClose={() => setSettings(false)} />;
 
@@ -71,6 +75,14 @@ function Tabs() {
         <EatScreen />
       </View>
       {tab === "progress" && <ProgressScreen />}
+      {tab === "you" && (
+        <ProfileScreen
+          openDay={(date) => {
+            setDate(date);
+            setTab("home");
+          }}
+        />
+      )}
       <View style={s.tabs}>
         {TABS.map((t) => {
           const on = tab === t.id;
@@ -118,7 +130,7 @@ const s = StyleSheet.create({
   tab: { flex: 1, alignItems: "center", justifyContent: "center", gap: 4, minHeight: 56 },
   // The background is always set (clear when off) and clipped, so the rounded shape survives a tab change.
   tabPill: {
-    width: 56,
+    width: 52,
     height: 30,
     borderRadius: 15,
     overflow: "hidden",

@@ -111,23 +111,31 @@ function Num(props: { label: string; value: string; onChange: (v: string) => voi
 }
 
 function Targets({ data, save }: CardProps) {
+  const shown = data.targets_pending ?? data.targets;
   const [v, setV] = useState({
-    kcal: String(data.targets.kcal),
-    protein_g: String(data.targets.protein_g),
-    steps: String(data.targets.steps),
+    kcal: String(shown.kcal),
+    protein_g: String(shown.protein_g),
+    steps: String(shown.steps),
   });
   return (
     <Card
       title="Daily targets"
-      hint="The coach adjusts these every Sunday. What you set here becomes its new starting point."
-      onSave={() => save("targets", { kcal: num(v.kcal), protein_g: num(v.protein_g), steps: num(v.steps) }, "Targets saved. They apply from today.")}
+      hint="The coach adjusts these every Sunday. A change you make here starts tomorrow, because today is judged against today's targets."
+      onSave={() => save("targets", { kcal: num(v.kcal), protein_g: num(v.protein_g), steps: num(v.steps) }, `Targets saved. They start on ${day(data.next_day)}.`)}
     >
       <View style={s.row}>
         <Num label="Calories" value={v.kcal} onChange={(kcal) => setV({ ...v, kcal })} unit="kcal" />
         <Num label="Protein" value={v.protein_g} onChange={(protein_g) => setV({ ...v, protein_g })} unit="g" />
         <Num label="Steps" value={v.steps} onChange={(steps) => setV({ ...v, steps })} />
       </View>
-      {data.targets.reason && <Text style={s.dim}>Last change: {data.targets.reason}</Text>}
+      {data.targets_pending ? (
+        <Text style={s.dim}>
+          Today: {data.targets.kcal} kcal, {data.targets.protein_g}g protein, {data.targets.steps.toLocaleString()} steps. The
+          numbers above start on {day(data.targets_pending.effective_from)}.
+        </Text>
+      ) : (
+        data.targets.reason && <Text style={s.dim}>Last change: {data.targets.reason}</Text>
+      )}
     </Card>
   );
 }
@@ -244,17 +252,21 @@ function ProfileCard({ data, save }: CardProps) {
 function ChecklistCard({ data, save }: CardProps) {
   type Row = { key: string; label: string; quantity: string; protein_g: string; kcal: string };
   const toRow = (i: ChecklistDef): Row => ({ key: i.key, label: i.label, quantity: i.quantity, protein_g: String(i.protein_g), kcal: String(i.kcal) });
-  const [rows, setRows] = useState<Row[]>(data.checklist.map(toRow));
+  const [rows, setRows] = useState<Row[]>((data.checklist_pending?.checklist ?? data.checklist).map(toRow));
   const update = (n: number, patch: Partial<Row>) => setRows(rows.map((r, i) => (i === n ? { ...r, ...patch } : r)));
   return (
     <Card
       title="Protein checklist"
-      hint="The one-tap items on the Eat tab. Changes apply from today; earlier days keep the list they had."
+      hint={
+        data.checklist_pending
+          ? `The one-tap items on the Eat tab. This edited list starts on ${day(data.checklist_pending.from)}; today keeps the list it had.`
+          : "The one-tap items on the Eat tab. A change starts tomorrow, because ticks count towards closing today."
+      }
       onSave={() =>
         save(
           "checklist",
           rows.map((r) => ({ key: r.key, label: r.label, quantity: r.quantity, protein_g: num(r.protein_g), kcal: num(r.kcal) })),
-          "Checklist saved.",
+          `Checklist saved. It starts on ${day(data.next_day)}.`,
         )
       }
     >

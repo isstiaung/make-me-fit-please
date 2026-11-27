@@ -156,6 +156,11 @@ export type ChecklistDef = Omit<ChecklistItem, "done">;
 export type Settings = {
   today: string;
   targets: { effective_from: string; kcal: number; protein_g: number; steps: number; reason: string | null };
+  /** The next target change already scheduled, by hand or by the coach. */
+  targets_pending: Settings["targets"] | null;
+  checklist_pending: { from: string; checklist: ChecklistDef[] } | null;
+  /** Tomorrow: when a target or checklist edit made now starts. */
+  next_day: string;
   goal: Goal;
   profile: Profile;
   checklist: ChecklistDef[];
@@ -169,7 +174,37 @@ export type Settings = {
   rules_change_from: string;
 };
 
+export type ProfileData = {
+  today: string;
+  first_workout: string | null;
+  last_workout: string | null;
+  days_since_last: number | null;
+  totals: { workouts: number; sets: number; volume_kg: number; longest_week_run: number; best_month: [string, number] | null };
+  years: { year: string; workouts: number }[];
+  months: { month: string; workouts: number }[];
+  /** Workouts by weekday, Monday first. */
+  weekdays: number[];
+  top_exercises: { exercise: string; sessions: number; last_done: string; best: string; last: string }[];
+  recent: { date: string; title: string; exercises: number; sets: number; volume_kg: number; source: "hevy" | "app" }[];
+};
+
+export type CalendarMonth = {
+  month: string;
+  workouts: number;
+  kept: number;
+  missed: number;
+  days: {
+    date: string;
+    status: DayStatus;
+    day_type: DayType | null;
+    weight_kg: number | null;
+    workout: { title: string; sets: number; exercises: number } | null;
+  }[];
+};
+
 export const api = {
+  profile: () => request<ProfileData>("/v1/profile"),
+  calendar: (month: string) => request<CalendarMonth>(`/v1/calendar/${month}`),
   settings: () => request<Settings>("/v1/settings"),
   saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "reminders" | "rules" | "program", body: unknown) =>
     request<Settings>(`/v1/settings/${key}`, { method: "PUT", body: JSON.stringify(body) }),
