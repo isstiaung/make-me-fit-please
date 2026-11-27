@@ -62,7 +62,8 @@ async function stepsOn(hc: HealthConnect, key: string): Promise<number | null> {
     recordType: "Steps",
     timeRangeFilter: { operator: "between", startTime: start.toISOString(), endTime: end.toISOString() },
   });
-  return typeof result.COUNT_TOTAL === "number" ? result.COUNT_TOTAL : null;
+  // No records at all also comes back as zero, and a missing value must never be saved as zero.
+  return typeof result.COUNT_TOTAL === "number" && result.COUNT_TOTAL > 0 ? result.COUNT_TOTAL : null;
 }
 
 /** The main sleep that ended on `key`: the longest session ending between 03:00 and 15:00 that day. */
