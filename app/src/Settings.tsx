@@ -54,13 +54,13 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
         <>
           {/* Keyed by what they show, so a form starts again from the stored values after a save or a cancelled change. */}
           <Targets key={`targets-${data.targets_pending?.effective_from ?? data.targets.effective_from}`} data={data} save={save} />
-          <GoalCard data={data} save={save} />
-          <RemindersCard data={data} save={save} />
-          <ProfileCard data={data} save={save} />
-          <ChecklistCard data={data} save={save} />
-          <HabitsCard data={data} save={save} />
+          <GoalCard key={`goal-${JSON.stringify(data.goal)}`} data={data} save={save} />
+          <RemindersCard key={`reminders-${JSON.stringify(data.reminders)}`} data={data} save={save} />
+          <ProfileCard key={`profile-${JSON.stringify(data.profile)}`} data={data} save={save} />
+          <ChecklistCard key={`checklist-${JSON.stringify(data.checklist_pending ?? data.checklist)}`} data={data} save={save} />
+          <HabitsCard key={`habits-${JSON.stringify(data.habits)}`} data={data} save={save} />
           <RulesCard key={`rules-${data.rules_pending?.from ?? "current"}`} data={data} save={save} onCancel={() => run(api.cancelRuleChange)} />
-          <ProgramCard data={data} save={save} />
+          <ProgramCard key={`program-${data.program.start}`} data={data} save={save} />
           <BackupCard />
         </>
       )}

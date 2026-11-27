@@ -364,6 +364,10 @@ async function loadDay(db: D1Database, date: string) {
       status: dayRow?.session_finished_at ? "finished" : dayRow?.session_started_at ? "active" : "planned",
       started_at: dayRow?.session_started_at ?? null,
       finished_at: dayRow?.session_finished_at ?? null,
+      // Measured here, so a phone with the wrong time still shows the right duration.
+      elapsed_seconds: dayRow?.session_started_at
+        ? Math.max(0, Math.round(((dayRow.session_finished_at ? Date.parse(dayRow.session_finished_at) : Date.now()) - Date.parse(dayRow.session_started_at)) / 1000))
+        : 0,
     },
     /** Aligned with the brief's exercises: the last time each was logged here, or null. */
     previous: (parsedBrief?.session.exercises ?? []).map((e) => previousBy.get(e.name) ?? null),
@@ -457,6 +461,25 @@ app.put("/v1/day/:date", async (c) => {
       if (option?.blocked_by) return c.json({ error: option.blocked_by, day: current }, 409);
     }
     // Closing clears any reopened note; reopening by hand leaves none.
+    if (body.day_type === "floor") {
+      // The weekly limit is checked inside the update itself, so two closes arriving together
+      // cannot both take the last emergency floor.
+      const monday = weekStart(date);
+      const floorCfg = await Config.load(c.env.DB);
+      const limit = floorCfg.get("rules", date).max_floors_per_week;
+      // Practice floors, before the program start, do not use up the allowance.
+      const countFrom = [monday, floorCfg.get("program", todayKey()).start].sort()[1];
+      const closed = await c.env.DB.prepare(
+        `UPDATE day SET day_type = 'floor', reopened_note = NULL, updated_at = datetime('now')
+         WHERE date = ?1 AND (SELECT COUNT(*) FROM day WHERE day_type = 'floor' AND date >= ?2 AND date <= ?3 AND date != ?1) < ?4`,
+      )
+        .bind(date, countFrom, addDays(monday, 6), limit)
+        .run();
+      if (!closed.meta.changes) {
+        return c.json({ error: `You have used all ${limit} emergency floors this week. Today needs a light day or more to count.` }, 409);
+      }
+      return c.json(await loadDay(c.env.DB, date));
+    }
     await c.env.DB.prepare("UPDATE day SET day_type = ?, reopened_note = NULL, updated_at = datetime('now') WHERE date = ?")
       .bind(body.day_type ?? null, date)
       .run();
@@ -805,29 +828,51 @@ app.post("/v1/import", async (c) => {
     return c.json({ error: 'Send { confirm: "replace-everything", data: <a version 1 export> }.' }, 400);
   }
   const counts: Record<string, number> = {};
-  // Check the whole file before deleting anything.
-  const plan: { table: string; columns: string[]; rows: Record<string, unknown>[] }[] = [];
+  const db = c.env.DB;
+  const stage = (table: string) => `${table}__restore`;
+  // Check the whole file before touching anything.
+  const plan: { table: string; all: string[]; columns: string[]; rows: Record<string, unknown>[] }[] = [];
   for (const table of BACKUP_TABLES) {
     const rows = body.data[table];
     // An older export may lack a table added since; leave that table as it is.
     if (rows === undefined) continue;
     if (!Array.isArray(rows)) return c.json({ error: `"${table}" in the file is not a list.` }, 400);
-    const info = await c.env.DB.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
-    const known = new Set(info.results.map((r) => r.name));
-    const columns = [...new Set((rows as object[]).flatMap((row) => (row && typeof row === "object" ? Object.keys(row) : [])))];
     if ((rows as unknown[]).some((row) => !row || typeof row !== "object")) return c.json({ error: `"${table}" has a row that is not an object.` }, 400);
-    const unknown = columns.filter((col) => !known.has(col));
+    const info = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
+    const all = info.results.map((r) => r.name);
+    const columns = [...new Set((rows as object[]).flatMap((row) => Object.keys(row)))];
+    const unknown = columns.filter((col) => !all.includes(col));
     if (unknown.length) return c.json({ error: `"${table}" has columns this version does not know: ${unknown.join(", ")}.` }, 400);
-    plan.push({ table, columns, rows: rows as Record<string, unknown>[] });
+    plan.push({ table, all, columns, rows: rows as Record<string, unknown>[] });
   }
-  for (const { table, columns, rows } of plan) {
-    const insert = `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`;
-    const statements = [c.env.DB.prepare(`DELETE FROM ${table}`)];
-    for (const row of rows) statements.push(c.env.DB.prepare(insert).bind(...columns.map((col) => row[col] ?? null)));
-    // Each table is replaced in one transaction, in pieces small enough for the database.
-    for (let n = 0; n < statements.length; n += 80) await c.env.DB.batch(statements.slice(n, n + 80));
-    counts[table] = rows.length;
+
+  // Step 1: copy the file into staging tables. The real tables are not touched, so a failure
+  // here (a bad row, a dropped connection) leaves the data exactly as it was.
+  try {
+    for (const { table, columns, rows } of plan) {
+      await db.batch([
+        db.prepare(`DROP TABLE IF EXISTS ${stage(table)}`),
+        db.prepare(`CREATE TABLE ${stage(table)} AS SELECT * FROM ${table} WHERE 0`),
+      ]);
+      const insert = `INSERT INTO ${stage(table)} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`;
+      for (let n = 0; n < rows.length; n += 80) {
+        await db.batch(rows.slice(n, n + 80).map((row) => db.prepare(insert).bind(...columns.map((col) => row[col] ?? null))));
+      }
+      counts[table] = rows.length;
+    }
+    // Step 2: one transaction replaces every table from its staging copy. Either all of them
+    // change or, if any row breaks a rule of the real table, none do.
+    await db.batch(
+      plan.flatMap(({ table, all }) => [
+        db.prepare(`DELETE FROM ${table}`),
+        db.prepare(`INSERT INTO ${table} (${all.join(", ")}) SELECT ${all.join(", ")} FROM ${stage(table)}`),
+      ]),
+    );
+  } catch (error) {
+    await db.batch(plan.map(({ table }) => db.prepare(`DROP TABLE IF EXISTS ${stage(table)}`))).catch(() => {});
+    return c.json({ error: `Nothing was changed. The restore failed: ${(error as Error).message}` }, 400);
   }
+  await db.batch(plan.map(({ table }) => db.prepare(`DROP TABLE IF EXISTS ${stage(table)}`)));
   return c.json({ restored: counts });
 });
 

@@ -80,7 +80,8 @@ export type Day = {
   brief: Brief | null;
   session_sets: { exercise_idx: number; set_idx: number; reps: number | null; weight_kg: number | null }[];
   session_progress: { done: number; planned: number; needed_for_full: number };
-  workout: { status: "planned" | "active" | "finished"; started_at: string | null; finished_at: string | null };
+  /** elapsed_seconds is measured by the backend at the moment it answered. */
+  workout: { status: "planned" | "active" | "finished"; started_at: string | null; finished_at: string | null; elapsed_seconds: number };
   /** Aligned with the brief's exercises: the last time each was logged in this app. */
   previous: ({ date: string; sets: { reps: number | null; weight_kg: number | null }[] } | null)[];
   weight_avg_7d: number | null;

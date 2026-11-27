@@ -29,18 +29,26 @@ const restFor = (e: Exercise) => e.rest_seconds ?? (counted(e) ? 90 : 0);
 const describe = (s: { reps: number | null; weight_kg: number | null }) =>
   s.weight_kg && s.reps ? `${s.weight_kg} kg x ${s.reps}` : s.reps ? `${s.reps} reps` : "done";
 
-/** Seconds since the workout started, ticking once a second while it is active. */
+/**
+ * Seconds the workout has run. The backend says how long it had run when it answered; the
+ * phone only adds the time that has passed since that answer arrived, so its own clock being
+ * wrong cannot shift the total.
+ */
 function useElapsed(day: Day): number {
-  const [now, setNow] = useState(Date.now());
   const active = day.workout.status === "active";
+  const base = day.workout.elapsed_seconds;
+  const [received, setReceived] = useState(Date.now());
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    setReceived(Date.now());
+    setNow(Date.now());
+  }, [base, day.workout.status, day.workout.started_at]);
   useEffect(() => {
     if (!active) return;
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [active]);
-  if (!day.workout.started_at) return 0;
-  const end = day.workout.finished_at ? Date.parse(day.workout.finished_at) : now;
-  return (end - Date.parse(day.workout.started_at)) / 1000;
+  return active ? base + Math.max(0, now - received) / 1000 : base;
 }
 
 /**
