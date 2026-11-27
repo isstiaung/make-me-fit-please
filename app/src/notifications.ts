@@ -6,6 +6,10 @@ import { shift, toKey } from "./dates";
 // The six daily anchors from docs/02-daily-rules.md. Each repeats until it is cleared or
 // runs out of repeats. The wake-up is the relentless one: every 10 minutes for four hours,
 // stopped only by logging the weigh-in.
+// The wake-up plays as an alarm: on the alarm volume, so it sounds when the phone is on silent
+// or vibrate. A channel's sound settings cannot be changed once created, hence the new id.
+const WAKE_CHANNEL = "wake_alarm";
+
 type Anchor = {
   id: ReminderId;
   hour: number;
@@ -14,7 +18,7 @@ type Anchor = {
   body: (day: Day | null) => string;
   everyMin: number;
   times: number;
-  channel: "wake" | "anchors";
+  channel: typeof WAKE_CHANNEL | "anchors";
   cleared: (day: Day) => boolean;
 };
 
@@ -27,7 +31,7 @@ const ANCHORS: Anchor[] = [
     body: () => "Scale first, then your brief is ready. This keeps going until you log it.",
     everyMin: 10,
     times: 25,
-    channel: "wake",
+    channel: WAKE_CHANNEL,
     cleared: (d) => d.weight_kg != null,
   },
   {
@@ -127,14 +131,24 @@ export async function setupNotifications(): Promise<boolean> {
     handleNotification: async () => ({
       shouldShowBanner: true,
       shouldShowList: true,
-      shouldPlaySound: false,
+      shouldPlaySound: true,
       shouldSetBadge: false,
     }),
   });
-  await Notifications.setNotificationChannelAsync("wake", {
-    name: "Wake-up and weigh-in",
+  await Notifications.deleteNotificationChannelAsync("wake").catch(() => {});
+  await Notifications.setNotificationChannelAsync(WAKE_CHANNEL, {
+    name: "Wake-up alarm",
+    description: "Rings on the alarm volume every 10 minutes from your wake time until you weigh in.",
     importance: Notifications.AndroidImportance.MAX,
-    vibrationPattern: [0, 400, 200, 400],
+    sound: "default",
+    audioAttributes: {
+      usage: Notifications.AndroidAudioUsage.ALARM,
+      contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+    },
+    // Takes effect only once "Override Do Not Disturb" is allowed for this channel in system settings.
+    bypassDnd: true,
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+    vibrationPattern: [0, 600, 300, 600, 300, 600],
   });
   await Notifications.setNotificationChannelAsync("anchors", {
     name: "Daily anchors",

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { api, type ChecklistDef, type ReminderId, type Rules, type Settings } from "./api";
+import { openAppSettings, setPhoneAlarm } from "./alarm";
 import { useDay } from "./DayContext";
 import { fromKey } from "./dates";
 import { c, f } from "./theme";
@@ -195,6 +196,29 @@ function RemindersCard({ data, save }: CardProps) {
       hint="24-hour times. The wake-up repeats every 10 minutes for four hours until you weigh in; the others repeat three times."
       onSave={submit}
     >
+      <View style={s.pending}>
+        <Text style={s.label}>Make the wake-up a real alarm</Text>
+        <Text style={s.dim}>
+          The wake-up reminder plays on your alarm volume, so it sounds on silent and vibrate. Only a Clock alarm is
+          certain to ring through Do Not Disturb and keep ringing until you turn it off, so set one as well.
+        </Text>
+        <Pressable
+          style={s.ghost}
+          onPress={async () => {
+            const match = v.wake.time.trim().match(/^(\d{1,2})[:.](\d{2})$/);
+            const ok = match && (await setPhoneAlarm(Number(match[1]), Number(match[2])));
+            if (!ok) Alert.alert("Could not open the Clock app", `Set an alarm for ${v.wake.time} in your Clock app by hand.`);
+          }}
+        >
+          <Text style={s.ghostText}>Set a Clock alarm for {v.wake.time}</Text>
+        </Pressable>
+        <Pressable style={s.ghost} onPress={openAppSettings}>
+          <Text style={s.ghostText}>Allow it through Do Not Disturb</Text>
+        </Pressable>
+        <Text style={s.dim}>
+          In the settings that open: Notifications, then Wake-up alarm, then turn on Override Do Not Disturb.
+        </Text>
+      </View>
       {ids.map((id) => (
         <View key={id} style={s.reminder}>
           <Switch
