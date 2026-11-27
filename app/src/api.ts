@@ -41,6 +41,9 @@ export type Day = {
   weight_kg: number | null;
   notes: string | null;
   day_type: DayType | null;
+  steps: number | null;
+  sleep_hours: number | null;
+  lights_out: string | null;
   program_start: string;
   standing: {
     streak: number;
@@ -134,6 +137,8 @@ export const api = {
   day: (date: string) => request<Day>(`/v1/day/${date}`),
   setWeight: (date: string, weight_kg: number) =>
     request<Day>(`/v1/day/${date}`, { method: "PUT", body: JSON.stringify({ weight_kg }) }),
+  setHealth: (date: string, body: { steps?: number; sleep_hours?: number; lights_out?: string }) =>
+    request<Day>(`/v1/day/${date}`, { method: "PUT", body: JSON.stringify(body) }),
   closeDay: (date: string, day_type: DayType | null) =>
     request<Day>(`/v1/day/${date}`, { method: "PUT", body: JSON.stringify({ day_type }) }),
   brief: (date: string, swap?: { place?: "gym" | "home" | "park"; short?: boolean }) =>

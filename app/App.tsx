@@ -18,6 +18,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { api, isConfigured, type Day, type DayType } from "./src/api";
 import { label, longDate, shift, toKey } from "./src/dates";
+import { connectHealth, healthState, syncHealth, type HealthState } from "./src/health";
 import { setupNotifications, syncNotifications } from "./src/notifications";
 import { ProgressScreen } from "./src/Progress";
 import { sendOnWhatsApp } from "./src/share";
@@ -90,6 +91,22 @@ function Today() {
     setupNotifications();
   }, []);
 
+  // Pull sleep and steps from the watch whenever today is loaded or the app is reopened.
+  const [health, setHealth] = useState<HealthState>("unsupported");
+  const pullHealth = useCallback(async (current: Day) => {
+    const state = await healthState();
+    setHealth(state);
+    if (state !== "connected") return;
+    const updated = await syncHealth(current).catch(() => null);
+    if (updated) setDay(updated);
+  }, []);
+  const loadedDate = day?.date;
+  useEffect(() => {
+    if (day && isToday) pullHealth(day);
+    // Runs once per loaded day; a sync that changes the day must not start another.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadedDate, isToday]);
+
   // Keep the reminders and the home-screen widget in step with what is on screen.
   useEffect(() => {
     if (!day) return;
@@ -151,6 +168,14 @@ function Today() {
           <>
             {isToday && <Restart day={day} />}
             <Weight day={day} onSave={(kg) => run(() => api.setWeight(date, kg))} />
+            <Body
+              day={day}
+              health={isToday ? health : "connected"}
+              onConnect={async () => {
+                if (await connectHealth()) await pullHealth(day);
+                else setHealth(await healthState());
+              }}
+            />
             <BriefCard day={day} isToday={isToday} onLoaded={setDay} />
             <Progress day={day} />
             <Checklist day={day} onToggle={(key) => run(() => api.toggleChecklist(date, key))} />
@@ -174,6 +199,50 @@ function Restart({ day }: { day: Day }) {
         The gap is done. One emergency floor gets you back: weigh in, tick three protein items, do a
         10-minute circuit, then close the day. The stake ladder resets the moment you do.
       </Text>
+    </View>
+  );
+}
+
+/** Sleep and steps from the watch. */
+function Body({ day, health, onConnect }: { day: Day; health: HealthState; onConnect: () => void }) {
+  if (health === "unsupported") return null;
+  if (health === "needs_permission") {
+    return (
+      <View style={s.card}>
+        <Text style={s.cardTitle}>Sleep and steps</Text>
+        <Text style={s.body}>
+          Connect Health Connect to bring in sleep and steps from your watch, so you never type them.
+        </Text>
+        <Pressable style={s.button} onPress={onConnect}>
+          <Text style={s.buttonText}>Connect</Text>
+        </Pressable>
+      </View>
+    );
+  }
+  const stepsLeft = day.steps != null ? day.targets.steps - day.steps : null;
+  const short = day.sleep_hours != null && day.sleep_hours < 7;
+  return (
+    <View style={s.card}>
+      <View style={s.rowBetween}>
+        <View>
+          <Text style={s.cardTitle}>Sleep</Text>
+          <Text style={[s.mid, short && s.warnText]}>
+            {day.sleep_hours != null ? day.sleep_hours.toFixed(1) : "–"}
+            <Text style={s.unit}> h</Text>
+          </Text>
+          <Text style={s.dim}>{day.lights_out ? `Lights out ${day.lights_out}` : "Not synced yet"}</Text>
+        </View>
+        <View style={s.right}>
+          <Text style={s.cardTitle}>Steps</Text>
+          <Text style={s.mid}>
+            {day.steps != null ? day.steps.toLocaleString() : "–"}
+            <Text style={s.unit}> / {day.targets.steps.toLocaleString()}</Text>
+          </Text>
+          <Text style={s.dim}>
+            {stepsLeft == null ? "Not synced yet" : stepsLeft > 0 ? `${stepsLeft.toLocaleString()} to go` : "Target hit"}
+          </Text>
+        </View>
+      </View>
     </View>
   );
 }

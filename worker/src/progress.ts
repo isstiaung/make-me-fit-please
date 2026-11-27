@@ -154,12 +154,21 @@ export function progressRoutes(deps: Deps) {
     const from = addDays(today, -20);
     const progress = await loadProgress(db, today, deps.programStart());
     const [days, food, briefs, sets] = await db.batch([
-      db.prepare("SELECT date, weight_kg, day_type FROM day WHERE date >= ?").bind(from),
+      db.prepare("SELECT date, weight_kg, day_type, steps, sleep_hours, lights_out FROM day WHERE date >= ?").bind(from),
       db.prepare("SELECT date, SUM(kcal) AS kcal, SUM(protein_g) AS protein_g FROM food_entry WHERE date >= ? GROUP BY date").bind(from),
       db.prepare("SELECT date, body FROM brief WHERE date >= ?").bind(from),
       db.prepare("SELECT date, COUNT(*) AS n FROM session_set WHERE date >= ? GROUP BY date").bind(from),
     ]);
-    const dayBy = new Map((days.results as { date: string; weight_kg: number | null; day_type: string | null }[]).map((r) => [r.date, r]));
+    const dayBy = new Map(
+      (days.results as {
+        date: string;
+        weight_kg: number | null;
+        day_type: string | null;
+        steps: number | null;
+        sleep_hours: number | null;
+        lights_out: string | null;
+      }[]).map((r) => [r.date, r]),
+    );
     const foodBy = new Map((food.results as { date: string; kcal: number; protein_g: number }[]).map((r) => [r.date, r]));
     const briefBy = new Map((briefs.results as { date: string; body: string }[]).map((r) => [r.date, JSON.parse(r.body) as Brief]));
     const setsBy = new Map((sets.results as { date: string; n: number }[]).map((r) => [r.date, r.n]));
@@ -171,6 +180,9 @@ export function progressRoutes(deps: Deps) {
         date: d,
         weight_kg: dayBy.get(d)?.weight_kg ?? null,
         closed_as: dayBy.get(d)?.day_type ?? (d < today ? "miss" : "open"),
+        steps: dayBy.get(d)?.steps ?? null,
+        sleep_hours: dayBy.get(d)?.sleep_hours ?? null,
+        lights_out: dayBy.get(d)?.lights_out ?? null,
         kcal_logged: foodBy.get(d)?.kcal ?? 0,
         protein_logged_g: Math.round(foodBy.get(d)?.protein_g ?? 0),
         session: brief?.session.title ?? null,

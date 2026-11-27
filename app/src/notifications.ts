@@ -91,6 +91,9 @@ const ANCHORS: Anchor[] = [
 ];
 
 const DAYS_AHEAD = 7;
+// Android allows an app about 500 scheduled alarms; a full week uses about 240.
+const SPARSE_DAYS = 30;
+const RETURN_BODY = "It has been a while. One emergency floor gets you back: weigh in, protein, 10 minutes.";
 const enabled = Platform.OS === "android";
 let futureScheduledFor: string | null = null;
 
@@ -167,6 +170,18 @@ export async function syncNotifications(today: Day): Promise<void> {
       ANCHORS.flatMap((anchor) =>
         occurrences(dateKey, anchor).map((o) => schedule(anchor, o.id, o.at, null)),
       ),
+    );
+  }
+  // Beyond the first week, keep one wake-up and one close-the-day reminder a day for a month,
+  // so a long gap never goes silent. Opening the app replaces these with the full set.
+  const sparse = ANCHORS.filter((a) => a.id === "wake" || a.id === "close");
+  for (let n = DAYS_AHEAD; n < DAYS_AHEAD + SPARSE_DAYS; n++) {
+    const dateKey = shift(today.date, n);
+    await Promise.all(
+      sparse.map((anchor) => {
+        const first = occurrences(dateKey, anchor)[0];
+        return schedule({ ...anchor, body: () => RETURN_BODY }, first.id, first.at, null);
+      }),
     );
   }
   futureScheduledFor = today.date;

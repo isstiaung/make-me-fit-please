@@ -35,6 +35,8 @@ export type BriefContext = {
   weekday: string;
   weight_kg: number | null;
   weight_avg_7d: number | null;
+  /** From the watch. Null when it has not synced yet. */
+  last_night: { sleep_hours: number | null; lights_out: string | null };
   targets: { kcal: number; protein_g: number; steps: number };
   misses_before_today: number;
   floors_this_week: number;
@@ -51,6 +53,9 @@ export type BriefContext = {
     kcal: number;
     protein_g: number;
     planned_session: string | null;
+    steps: number | null;
+    sleep_hours: number | null;
+    lights_out: string | null;
     sets_done: number;
     sets_planned: number;
     logged: string[];
@@ -85,6 +90,8 @@ export async function writeBrief(creds: Credentials, ctx: BriefContext): Promise
             weekday: ctx.weekday,
             weight_kg: ctx.weight_kg,
             weight_avg_7d: ctx.weight_avg_7d,
+            last_night_sleep_hours: ctx.last_night.sleep_hours,
+            last_night_lights_out: ctx.last_night.lights_out,
             targets: ctx.targets,
             streak_days: ctx.streak,
             consecutive_misses_before_today: ctx.misses_before_today,

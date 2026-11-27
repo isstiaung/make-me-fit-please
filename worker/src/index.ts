@@ -177,7 +177,7 @@ function coachFailure(error: unknown): { error: string; status: 422 | 429 | 502 
 
 async function loadDay(db: D1Database, date: string) {
   const [day, entries, targets, weights, types, brief, sets] = await db.batch([
-    db.prepare("SELECT date, weight_kg, notes, day_type FROM day WHERE date = ?").bind(date),
+    db.prepare("SELECT date, weight_kg, notes, day_type, steps, sleep_hours, lights_out FROM day WHERE date = ?").bind(date),
     db.prepare("SELECT * FROM food_entry WHERE date = ? ORDER BY id").bind(date),
     db
       .prepare(
@@ -204,7 +204,14 @@ async function loadDay(db: D1Database, date: string) {
     : null;
 
   const dayRow = day.results[0] as
-    | { weight_kg: number | null; notes: string | null; day_type: DayType | null }
+    | {
+        weight_kg: number | null;
+        notes: string | null;
+        day_type: DayType | null;
+        steps: number | null;
+        sleep_hours: number | null;
+        lights_out: string | null;
+      }
     | undefined;
   const typeMap = new Map(
     (types.results as { date: string; day_type: DayType }[]).map((r) => [r.date, r.day_type]),
@@ -218,6 +225,9 @@ async function loadDay(db: D1Database, date: string) {
     weight_kg: dayRow?.weight_kg ?? null,
     notes: dayRow?.notes ?? null,
     day_type: dayRow?.day_type ?? null,
+    steps: dayRow?.steps ?? null,
+    sleep_hours: dayRow?.sleep_hours ?? null,
+    lights_out: dayRow?.lights_out ?? null,
     program_start: programStart,
     standing: standing(typeMap, date),
     max_floors_per_week: MAX_FLOORS_PER_WEEK,
@@ -253,9 +263,19 @@ app.put("/v1/day/:date", async (c) => {
     weight_kg?: number | null;
     notes?: string | null;
     day_type?: DayType | null;
+    steps?: number | null;
+    sleep_hours?: number | null;
+    lights_out?: string | null;
   }>();
   if (body.weight_kg != null && !(body.weight_kg > 30 && body.weight_kg < 250)) {
     return c.json({ error: "weight_kg out of range" }, 400);
+  }
+  if (
+    (body.steps != null && !(body.steps >= 0 && body.steps < 200000)) ||
+    (body.sleep_hours != null && !(body.sleep_hours >= 0 && body.sleep_hours <= 24)) ||
+    (body.lights_out != null && !/^\d{2}:\d{2}$/.test(body.lights_out))
+  ) {
+    return c.json({ error: "steps, sleep_hours or lights_out out of range" }, 400);
   }
   if (body.day_type != null && !DAY_TYPES.includes(body.day_type)) {
     return c.json({ error: "day_type must be full, light or floor" }, 400);
@@ -320,11 +340,15 @@ app.put("/v1/day/:date", async (c) => {
     }
   }
   await c.env.DB.prepare(
-    `INSERT INTO day (date, weight_kg, notes, day_type) VALUES (?1, ?2, ?3, ?6)
+    `INSERT INTO day (date, weight_kg, notes, day_type, steps, sleep_hours, lights_out)
+     VALUES (?1, ?2, ?3, ?6, ?8, ?10, ?12)
      ON CONFLICT (date) DO UPDATE SET
        weight_kg = CASE WHEN ?4 THEN ?2 ELSE weight_kg END,
        notes = CASE WHEN ?5 THEN ?3 ELSE notes END,
        day_type = CASE WHEN ?7 THEN ?6 ELSE day_type END,
+       steps = CASE WHEN ?9 THEN ?8 ELSE steps END,
+       sleep_hours = CASE WHEN ?11 THEN ?10 ELSE sleep_hours END,
+       lights_out = CASE WHEN ?13 THEN ?12 ELSE lights_out END,
        updated_at = datetime('now')`,
   )
     .bind(
@@ -335,6 +359,12 @@ app.put("/v1/day/:date", async (c) => {
       "notes" in body ? 1 : 0,
       body.day_type ?? null,
       "day_type" in body ? 1 : 0,
+      body.steps != null ? Math.round(body.steps) : null,
+      "steps" in body ? 1 : 0,
+      body.sleep_hours ?? null,
+      "sleep_hours" in body ? 1 : 0,
+      body.lights_out ?? null,
+      "lights_out" in body ? 1 : 0,
     )
     .run();
   return c.json(await loadDay(c.env.DB, date));
@@ -403,7 +433,7 @@ app.post("/v1/day/:date/brief", async (c) => {
 
   const from = addDays(date, -7);
   const [days, food, briefs, pastSets] = await c.env.DB.batch([
-    c.env.DB.prepare("SELECT date, weight_kg, day_type FROM day WHERE date >= ? AND date < ?").bind(from, date),
+    c.env.DB.prepare("SELECT date, weight_kg, day_type, steps, sleep_hours, lights_out FROM day WHERE date >= ? AND date < ?").bind(from, date),
     c.env.DB.prepare(
       "SELECT date, SUM(kcal) AS kcal, SUM(protein_g) AS protein_g FROM food_entry WHERE date >= ? AND date < ? GROUP BY date",
     ).bind(from, date),
@@ -428,7 +458,16 @@ app.post("/v1/day/:date/brief", async (c) => {
     }
     return [...byExercise].map(([name, done]) => `${name}: ${done.join(", ")}`);
   };
-  const dayBy = new Map((days.results as { date: string; weight_kg: number | null; day_type: string | null }[]).map((r) => [r.date, r]));
+  const dayBy = new Map(
+    (days.results as {
+      date: string;
+      weight_kg: number | null;
+      day_type: string | null;
+      steps: number | null;
+      sleep_hours: number | null;
+      lights_out: string | null;
+    }[]).map((r) => [r.date, r]),
+  );
   const foodBy = new Map((food.results as { date: string; kcal: number; protein_g: number }[]).map((r) => [r.date, r]));
   const briefBy = new Map((briefs.results as { date: string; body: string }[]).map((r) => [r.date, JSON.parse(r.body) as Brief]));
 
@@ -444,6 +483,9 @@ app.post("/v1/day/:date/brief", async (c) => {
       kcal: foodBy.get(d)?.kcal ?? 0,
       protein_g: Math.round(foodBy.get(d)?.protein_g ?? 0),
       planned_session: briefBy.get(d)?.session.title ?? null,
+      steps: dayBy.get(d)?.steps ?? null,
+      sleep_hours: dayBy.get(d)?.sleep_hours ?? null,
+      lights_out: dayBy.get(d)?.lights_out ?? null,
       sets_done: setsBy.get(d)?.length ?? 0,
       sets_planned: briefBy.get(d)?.session.exercises.reduce((n, e) => n + e.sets, 0) ?? 0,
       logged: describe(setsBy.get(d) ?? []),
@@ -459,6 +501,7 @@ app.post("/v1/day/:date/brief", async (c) => {
         weekday: weekday(date),
         weight_kg: today.weight_kg,
         weight_avg_7d: today.weight_avg_7d,
+        last_night: { sleep_hours: today.sleep_hours, lights_out: today.lights_out },
         targets: today.targets,
         misses_before_today: today.standing.misses_before_today,
         floors_this_week: today.standing.floors_this_week,
