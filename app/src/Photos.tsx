@@ -29,7 +29,32 @@ function listPhotos(): Photo[] {
 
 const short = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
+/**
+ * Copies every progress photo into a folder the person picks with Android's own folder chooser: the
+ * phone's storage, an SD card or a cloud drive. Photos already there by name are left alone,
+ * so it is safe to run again after each new photo. Returns how many were copied.
+ */
+async function copyPhotosOut(photos: Photo[]): Promise<{ copied: number; skipped: number } | null> {
+  let target: Directory;
+  try {
+    target = await Directory.pickDirectoryAsync();
+  } catch {
+    // The person closed the chooser without picking a folder.
+    return null;
+  }
+  const already = new Set(target.list().map((entry) => entry.name));
+  let copied = 0;
+  for (const photo of photos) {
+    const name = `fit_${photo.date}_${photo.angle}.jpg`;
+    if (already.has(name)) continue;
+    target.createFile(name, "image/jpeg").write(await new File(photo.uri).bytes());
+    copied++;
+  }
+  return { copied, skipped: photos.length - copied };
+}
+
 export function Photos({ today }: { today: string }) {
+  const [copying, setCopying] = useState(false);
   const [photos, setPhotos] = useState<Photo[]>([]);
   // Bumped on every save so a photo retaken on the same day is redrawn, not served from cache.
   const [version, setVersion] = useState(0);
@@ -65,6 +90,23 @@ export function Photos({ today }: { today: string }) {
     }
   };
 
+  const copyOut = async () => {
+    setCopying(true);
+    try {
+      const result = await copyPhotosOut(photos);
+      if (result) {
+        Alert.alert(
+          result.copied ? `${result.copied} photo${result.copied === 1 ? "" : "s"} copied` : "Nothing new to copy",
+          result.skipped ? `${result.skipped} already in that folder ${result.skipped === 1 ? "was" : "were"} left as ${result.skipped === 1 ? "it is" : "they are"}.` : undefined,
+        );
+      }
+    } catch (e) {
+      Alert.alert("Could not copy the photos", (e as Error).message);
+    } finally {
+      setCopying(false);
+    }
+  };
+
   return (
     <View style={s.card}>
       <Text style={s.title}>Progress photos</Text>
@@ -91,9 +133,15 @@ export function Photos({ today }: { today: string }) {
         );
       })}
       <Text style={s.dim}>
-        Weekly, same pose, light and time of day. Stored on this phone only; they are lost if the app
-        is uninstalled.
+        Weekly, same pose, light and time of day. Stored inside this app only, so they are lost if the app is
+        uninstalled. Copying them out puts a copy in a folder you choose; nothing is sent anywhere unless you pick a
+        cloud folder.
       </Text>
+      {photos.length > 0 && (
+        <Tap style={[s.button, copying && s.busy]} disabled={copying} onPress={copyOut}>
+          <Text style={s.buttonText}>Copy all {photos.length} to a folder</Text>
+        </Tap>
+      )}
     </View>
   );
 }
@@ -137,4 +185,5 @@ const s = StyleSheet.create({
     alignSelf: "flex-start",
   },
   buttonText: { color: c.text, fontSize: 15, fontFamily: f.semi },
+  busy: { opacity: 0.5 },
 });

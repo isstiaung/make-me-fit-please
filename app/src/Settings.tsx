@@ -1,6 +1,6 @@
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { api, type ChecklistDef, type ReminderId, type Rules, type Settings } from "./api";
 import { openAppSettings, setPhoneAlarm } from "./alarm";
@@ -8,10 +8,12 @@ import { useDay } from "./DayContext";
 import { fromKey, toKey } from "./dates";
 import { c, f } from "./theme";
 import { useLoad } from "./useLoad";
-import { IconButton, LoadNotice, Tap } from "./ui";
+import type { SettingsSection } from "./nav";
+import { Icon, IconButton, LoadNotice, Tap, type IconName } from "./ui";
 
 const day = (key: string) =>
   fromKey(key).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+const shortDay = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const num = (v: string) => (v.trim() && !Number.isNaN(Number(v.replace(",", "."))) ? Number(v.replace(",", ".")) : NaN);
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -25,10 +27,66 @@ const REMINDER_LABEL: Record<ReminderId, string> = {
   sunday: "Sunday review (Sundays only)",
 };
 
-export function SettingsScreen({ onClose }: { onClose: () => void }) {
+const SECTIONS: { id: SettingsSection; title: string; icon: IconName; group: string; summary: (d: Settings) => string }[] = [
+  {
+    id: "targets",
+    title: "Daily targets",
+    icon: "target",
+    group: "Your plan",
+    summary: (d) => `${d.targets.kcal.toLocaleString()} kcal, ${d.targets.protein_g}g protein, ${d.targets.steps.toLocaleString()} steps`,
+  },
+  { id: "goal", title: "Goal", icon: "flag-checkered", group: "Your plan", summary: (d) => `${d.goal.weight_kg} kg and ${d.goal.body_fat_pct}% body fat by ${shortDay(d.goal.date)}` },
+  {
+    id: "program",
+    title: "Program and maintenance",
+    icon: "calendar-start",
+    group: "Your plan",
+    summary: (d) =>
+      d.maintenance
+        ? `Maintaining ${d.maintenance.low_kg.toFixed(1)} to ${d.maintenance.high_kg.toFixed(1)} kg`
+        : d.program_started
+          ? `Started ${shortDay(d.program.start)}, losing weight`
+          : `Starts ${shortDay(d.program.start)}`,
+  },
+  { id: "checklist", title: "Protein checklist", icon: "food-drumstick-outline", group: "Your day", summary: (d) => `${d.checklist.length} items you tick on the Eat tab` },
+  { id: "habits", title: "Daily habits", icon: "checkbox-marked-circle-outline", group: "Your day", summary: (d) => `${d.habits.length} habits you tick on Home` },
+  {
+    id: "reminders",
+    title: "Reminders and alarm",
+    icon: "bell-outline",
+    group: "Your day",
+    summary: (d) => {
+      const on = Object.values(d.reminders).filter((r) => r.enabled).length;
+      return `${on} on. Wake-up at ${pad(d.reminders.wake.hour)}:${pad(d.reminders.wake.minute)}`;
+    },
+  },
+  { id: "coach", title: "What the coach knows", icon: "account-voice", group: "Coach and rules", summary: () => "You, your equipment, food, schedule and anything temporary" },
+  {
+    id: "rules",
+    title: "Rules and stake",
+    icon: "scale-balance",
+    group: "Coach and rules",
+    summary: (d) => `Second miss ₹${d.rules.stake_second_miss_inr.toLocaleString("en-IN")}, at most ₹${d.rules.stake_weekly_cap_inr.toLocaleString("en-IN")} a week`,
+  },
+  { id: "backup", title: "Backup", icon: "cloud-download-outline", group: "Your data", summary: () => "Export everything as one file" },
+];
+
+/**
+ * Settings is a short list of sections; each opens as its own page. Everything is loaded once
+ * here, so moving between the list and a page never reloads or loses what was saved.
+ */
+export function SettingsScreen(props: {
+  section: SettingsSection | null;
+  openSection: (section: SettingsSection) => void;
+  onBack: () => void;
+  onClose: () => void;
+}) {
+  const { section, openSection, onBack, onClose } = props;
   const { reload, refreshReminders } = useDay();
   const { state, data, error, reload: loadSettings, run } = useLoad(api.settings);
   const [saved, setSaved] = useState<string | null>(null);
+  // A "saved" note belongs to the page it was made on.
+  useEffect(() => setSaved(null), [section]);
 
   /** Saves one section, then refreshes whatever else depends on it. */
   const save = useCallback(
@@ -41,30 +99,76 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
     },
     [reload, refreshReminders, run],
   );
+  const current = SECTIONS.find((x) => x.id === section);
 
   return (
-    <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
+    // Keyed by page, so each one opens at its top.
+    <ScrollView key={section ?? "list"} contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
       <View style={s.header}>
-        <Text style={s.h1}>Settings</Text>
-        <IconButton name="close" label="Close settings" onPress={onClose} />
+        {current && <IconButton name="arrow-left" label="Back to Settings" onPress={onBack} />}
+        <Text style={[s.h1, current && s.h1Page]} numberOfLines={2}>
+          {current?.title ?? "Settings"}
+        </Text>
+        {!current && <IconButton name="close" label="Close settings" onPress={onClose} />}
       </View>
       <LoadNotice state={state} onRetry={loadSettings} />
       {saved && !error && <Text style={s.saved}>{saved}</Text>}
-      {data && (
+      {data && !current && <SectionList data={data} open={openSection} />}
+      {/* Each form is keyed by what it shows, so it starts again from the stored values after a save or a cancelled change. */}
+      {data && section === "targets" && <Targets key={`targets-${data.targets_pending?.effective_from ?? data.targets.effective_from}`} data={data} save={save} />}
+      {data && section === "goal" && <GoalCard key={`goal-${JSON.stringify(data.goal)}`} data={data} save={save} />}
+      {data && section === "reminders" && <RemindersCard key={`reminders-${JSON.stringify(data.reminders)}`} data={data} save={save} />}
+      {data && section === "coach" && <ProfileCard key={`profile-${JSON.stringify(data.profile)}`} data={data} save={save} />}
+      {data && section === "checklist" && <ChecklistCard key={`checklist-${JSON.stringify(data.checklist_pending ?? data.checklist)}`} data={data} save={save} />}
+      {data && section === "habits" && <HabitsCard key={`habits-${JSON.stringify(data.habits)}`} data={data} save={save} />}
+      {data && section === "rules" && (
+        <RulesCard key={`rules-${data.rules_pending?.from ?? "current"}`} data={data} save={save} onCancel={() => run(api.cancelRuleChange)} />
+      )}
+      {data && section === "program" && (
         <>
-          {/* Keyed by what they show, so a form starts again from the stored values after a save or a cancelled change. */}
-          <Targets key={`targets-${data.targets_pending?.effective_from ?? data.targets.effective_from}`} data={data} save={save} />
-          <GoalCard key={`goal-${JSON.stringify(data.goal)}`} data={data} save={save} />
-          <RemindersCard key={`reminders-${JSON.stringify(data.reminders)}`} data={data} save={save} />
-          <ProfileCard key={`profile-${JSON.stringify(data.profile)}`} data={data} save={save} />
-          <ChecklistCard key={`checklist-${JSON.stringify(data.checklist_pending ?? data.checklist)}`} data={data} save={save} />
-          <HabitsCard key={`habits-${JSON.stringify(data.habits)}`} data={data} save={save} />
-          <RulesCard key={`rules-${data.rules_pending?.from ?? "current"}`} data={data} save={save} onCancel={() => run(api.cancelRuleChange)} />
           <ProgramCard key={`program-${data.program.start}`} data={data} save={save} />
-          <BackupCard />
+          {data.program_started && (
+            <MaintenanceCard
+              data={data}
+              onChange={async (on) => {
+                const ok = await run(() => api.setMaintenance(on));
+                setSaved(ok ? (on ? "Maintenance started. Calories change tomorrow." : "Back to losing weight. Calories change tomorrow.") : null);
+                if (ok) await reload();
+              }}
+            />
+          )}
         </>
       )}
+      {section === "backup" && <BackupCard />}
     </ScrollView>
+  );
+}
+
+/** The front page of Settings: every section as a row that says what it is set to now. */
+function SectionList({ data, open }: { data: Settings; open: (section: SettingsSection) => void }) {
+  const groups = [...new Set(SECTIONS.map((x) => x.group))];
+  return (
+    <>
+      {groups.map((group) => (
+        <View key={group} style={s.group}>
+          <Text style={s.groupTitle}>{group}</Text>
+          <View style={s.groupCard}>
+            {SECTIONS.filter((x) => x.group === group).map((x, n) => (
+              <Tap key={x.id} style={[s.sectionRow, n > 0 && s.sectionRule]} onPress={() => open(x.id)} accessibilityRole="button">
+                <Icon name={x.icon} size={22} color={c.accent} />
+                <View style={s.flex}>
+                  <Text style={s.sectionTitle}>{x.title}</Text>
+                  <Text style={s.dim} numberOfLines={2}>
+                    {x.summary(data)}
+                  </Text>
+                </View>
+                <Icon name="chevron-right" size={20} color={c.dim} />
+              </Tap>
+            ))}
+          </View>
+        </View>
+      ))}
+    </>
   );
 }
 
@@ -359,7 +463,7 @@ function BackupCard() {
   return (
     <Card
       title="Backup"
-      hint="Everything on record as one file: days, food, sessions, measurements, reviews, settings and your imported workout history. Save it to Drive or email it to yourself. Progress photos are not included; they live only on this phone."
+      hint="Everything on record as one file: days, food, sessions, measurements, reviews, settings and your imported workout history. Save it to Drive or email it to yourself. Progress photos are not included; copy those out from the Progress tab."
     >
       <Tap style={s.ghost} onPress={run} disabled={state === "busy"}>
         <Text style={s.ghostText}>{state === "busy" ? "Preparing the file" : "Export my data"}</Text>
@@ -451,6 +555,55 @@ function ProgramCard({ data, save }: CardProps) {
   );
 }
 
+/** Starts or ends the maintenance phase. Both ask first, because calories change with it. */
+function MaintenanceCard({ data, onChange }: { data: Settings; onChange: (on: boolean) => Promise<void> }) {
+  const m = data.maintenance;
+  const estimate = data.maintenance_kcal_estimate;
+  const ask = (on: boolean) =>
+    Alert.alert(
+      on ? "Start maintenance?" : "Go back to losing weight?",
+      on
+        ? `From tomorrow calories go to about ${estimate?.toLocaleString()} kcal, and the aim becomes holding your weight within a kilogram either side of today's 7-day average. The day rules, streak and stake do not change.`
+        : "From tomorrow calories return to what they were before maintenance began, and the coach goes back to judging your rate of loss.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: on ? "Start maintenance" : "Go back", onPress: () => onChange(on) },
+      ],
+    );
+  if (m) {
+    return (
+      <Card title="Maintenance">
+        <Text style={s.body}>
+          Maintaining since {day(m.since)}. The aim is to keep your 7-day average between {m.low_kg.toFixed(1)} and {m.high_kg.toFixed(1)} kg. The coach
+          adjusts calories on Sundays to keep it there.
+        </Text>
+        <Text style={s.dim}>Days still have to be closed, and misses still cost what they did.</Text>
+        <Tap style={s.ghost} onPress={() => ask(false)}>
+          <Text style={s.ghostText}>Go back to losing weight</Text>
+        </Tap>
+      </Card>
+    );
+  }
+  return (
+    <Card
+      title="Maintenance"
+      hint={
+        data.goal_reached
+          ? `Your 7-day average has reached ${data.goal.weight_kg} kg. When your waist and photos agree, start holding here.`
+          : `For when you reach ${data.goal.weight_kg} kg. Calories rise to maintenance and the aim becomes holding your weight, with the same daily rules.`
+      }
+    >
+      {estimate == null ? (
+        <Text style={s.dim}>Weigh in first: maintenance holds the weight you are at.</Text>
+      ) : (
+        <Tap style={data.goal_reached ? s.button : s.ghost} onPress={() => ask(true)}>
+          <Text style={data.goal_reached ? s.buttonText : s.ghostText}>Start maintenance</Text>
+        </Tap>
+      )}
+    </Card>
+  );
+}
+
 const s = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 48, gap: 12 },
   flex: { flex: 1 },
@@ -490,6 +643,13 @@ const s = StyleSheet.create({
   ghost: { borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, minHeight: 44, alignItems: "center", justifyContent: "center", alignSelf: "flex-start" },
   ghostText: { color: c.text, fontSize: 15, fontFamily: f.semi },
   saved: { color: c.accent, fontSize: 14, textAlign: "center", fontFamily: f.semi },
+  h1Page: { fontSize: 34, lineHeight: 36 },
+  group: { gap: 6, marginTop: 4 },
+  groupTitle: { color: c.dim, fontSize: 14, fontFamily: f.semi, paddingHorizontal: 4 },
+  groupCard: { backgroundColor: c.card, borderRadius: 22, paddingHorizontal: 18 },
+  sectionRow: { flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 16 },
+  sectionRule: { borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth },
+  sectionTitle: { color: c.text, fontSize: 17, fontFamily: f.semi },
   error: { backgroundColor: c.warnBg, borderRadius: 12, padding: 14 },
   errorText: { color: c.warn, fontSize: 14, fontFamily: f.semi },
 });

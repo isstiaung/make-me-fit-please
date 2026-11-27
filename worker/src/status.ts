@@ -6,11 +6,16 @@ import { addDays, DAY_TYPES, type DayType } from "./streak";
 
 // --- Program phase -------------------------------------------------------------------------
 
-/** practice: before the start date. active: the start date onwards. */
-export type ProgramPhase = "practice" | "active";
+/**
+ * practice     before the start date
+ * active       from the start date: losing weight towards the goal
+ * maintenance  from the day maintenance begins: holding weight. Day rules, streak and stake are unchanged.
+ */
+export type ProgramPhase = "practice" | "active" | "maintenance";
 
-export function programPhase(today: string, programStart: string): ProgramPhase {
-  return today < programStart ? "practice" : "active";
+export function programPhase(today: string, programStart: string, maintenanceFrom: string | null = null): ProgramPhase {
+  if (today < programStart) return "practice";
+  return maintenanceFrom && today >= maintenanceFrom ? "maintenance" : "active";
 }
 
 // --- Day status ----------------------------------------------------------------------------

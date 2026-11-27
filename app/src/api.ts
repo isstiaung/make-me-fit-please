@@ -38,7 +38,9 @@ export type Brief = {
 };
 
 /** Worked out by the backend; the app never re-derives them. */
-export type ProgramPhase = "practice" | "active";
+export type ProgramPhase = "practice" | "active" | "maintenance";
+/** Once the person is maintaining: the band their 7-day average should stay inside, and where it sits. */
+export type Maintenance = { since: string; hold_kg: number; low_kg: number; high_kg: number; position: "inside" | "above" | "below" | "unknown" };
 export type DayStatus = "future" | "practice" | "open" | "late" | "kept" | "miss";
 export type CloseOption = { type: DayType; allowed: boolean; blocked_by: string | null };
 
@@ -55,6 +57,7 @@ export type Day = {
   /** What the Sunday routine still needs this week. */
   due: { is_sunday: boolean; measurements: boolean; benchmarks: boolean; review: boolean; days_since_benchmarks: number | null };
   phase: ProgramPhase;
+  maintenance: Maintenance | null;
   status: DayStatus;
   /** True once the day can no longer be closed, changed or reopened. */
   locked: boolean;
@@ -123,7 +126,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export type Review = {
   week_start: string;
-  verdict: "on_track" | "too_slow" | "too_fast" | "stalled" | "not_enough_data";
+  verdict: "on_track" | "too_slow" | "too_fast" | "stalled" | "not_enough_data" | "holding" | "drifting_up" | "drifting_down";
   summary: string;
   evidence: string;
   targets: { kcal: number; protein_g: number; steps: number };
@@ -152,6 +155,10 @@ export type Progress = {
   benchmarks: Benchmark[];
   reviews: Review[];
   goal: Goal;
+  phase: ProgramPhase;
+  maintenance: Maintenance | null;
+  /** The 7-day average is at the goal weight, so maintenance can sensibly begin. */
+  goal_reached: boolean;
   stake: {
     owed_inr: number;
     /** owed_inr is the week's total; remaining_inr is what is still unpaid. */
@@ -188,8 +195,13 @@ export type Settings = {
   profile: Profile;
   checklist: ChecklistDef[];
   reminders: Reminders;
-  program: { start: string };
+  program: { start: string; maintenance_from: string | null; maintenance_hold_kg: number | null };
   program_started: boolean;
+  phase: ProgramPhase;
+  maintenance: Maintenance | null;
+  goal_reached: boolean;
+  /** What calories would be set to if maintenance began today. Null without a weigh-in this week. */
+  maintenance_kcal_estimate: number | null;
   rules: Rules;
   /** A rule change that has been saved but has not started yet. */
   rules_pending: { from: string; rules: Rules } | null;
@@ -208,7 +220,19 @@ export type ProfileData = {
   /** Workouts by weekday, Monday first. */
   weekdays: number[];
   top_exercises: { exercise: string; sessions: number; last_done: string; best: string; last: string }[];
-  recent: { date: string; title: string; exercises: number; sets: number; volume_kg: number; source: "hevy" | "app" }[];
+  recent: WorkoutSummary[];
+};
+
+export type WorkoutSummary = { id: string; date: string; title: string; exercises: number; sets: number; volume_kg: number; source: "hevy" | "app" };
+export type WorkoutSet = { weight_kg: number | null; reps: number | null; seconds: number | null; distance_m?: number | null };
+export type Workout = Omit<WorkoutSummary, "exercises"> & { exercises: { name: string; sets: WorkoutSet[] }[] };
+export type ExerciseSummary = { name: string; sessions: number; last_done: string };
+export type ExerciseSeries = {
+  name: string;
+  /** What the exercise is charted by: load when it is ever loaded, otherwise reps, otherwise time. */
+  measure: "weight_kg" | "reps" | "seconds";
+  /** One per session, oldest first: the best set of that session. */
+  points: { date: string; workout_id: string; weight_kg: number | null; reps: number | null; seconds: number | null; sets: number; volume_kg: number }[];
 };
 
 export type CalendarMonth = {
@@ -221,14 +245,19 @@ export type CalendarMonth = {
     status: DayStatus;
     day_type: DayType | null;
     weight_kg: number | null;
-    workout: { title: string; sets: number; exercises: number } | null;
+    workout: { id: string; title: string; sets: number; exercises: number } | null;
   }[];
 };
 
 export const api = {
   profile: () => request<ProfileData>("/v1/profile"),
   calendar: (month: string) => request<CalendarMonth>(`/v1/calendar/${month}`),
+  workouts: () => request<{ total: number; workouts: WorkoutSummary[] }>("/v1/workouts"),
+  workout: (id: string) => request<Workout>(`/v1/workouts/${encodeURIComponent(id)}`),
+  exercises: () => request<{ exercises: ExerciseSummary[] }>("/v1/exercises"),
+  exercise: (name: string) => request<ExerciseSeries>(`/v1/exercise?name=${encodeURIComponent(name)}`),
   settings: () => request<Settings>("/v1/settings"),
+  setMaintenance: (on: boolean) => request<Settings>("/v1/settings/maintenance", { method: "POST", body: JSON.stringify({ on }) }),
   editEntry: (id: number, body: { description?: string; kcal?: number; protein_g?: number }) =>
     request<Day>(`/v1/food/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   exportAll: () => request<Record<string, unknown>>("/v1/export"),

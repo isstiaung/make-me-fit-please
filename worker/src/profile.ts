@@ -1,54 +1,17 @@
 // The "You" tab: lifetime training history and the month calendar, built from the imported
 // Hevy workouts and the sessions logged in this app.
 import { Hono } from "hono";
-import type { Brief } from "./brief";
 import { Config } from "./config";
 import { pastLifts, type LiftSummary } from "./hevy";
+import { loadWorkouts, summarise, type WorkoutSummary } from "./history";
 import { dayStatus } from "./status";
 import { addDays, weekStart, type DayType } from "./streak";
 
 type Env = { DB: D1Database };
 type Deps = { todayKey: () => string };
 
-type StoredSet = { weight_kg: number | null; reps: number | null; seconds: number | null };
-type Workout = { date: string; title: string; exercises: number; sets: number; volume_kg: number; source: "hevy" | "app" };
-
 /** Every workout on record, oldest first: imported ones plus days with sets ticked in this app. */
-async function allWorkouts(db: D1Database): Promise<Workout[]> {
-  const [hevy, sets, briefs] = await db.batch([
-    db.prepare("SELECT date, title, exercises FROM hevy_workout ORDER BY date"),
-    db.prepare("SELECT date, exercise_name, reps, weight_kg FROM session_set ORDER BY date"),
-    db.prepare("SELECT date, body FROM brief"),
-  ]);
-  const out: Workout[] = [];
-  for (const row of hevy.results as { date: string; title: string | null; exercises: string }[]) {
-    const exercises = JSON.parse(row.exercises) as { name: string; sets: StoredSet[] }[];
-    const all = exercises.flatMap((e) => e.sets);
-    out.push({
-      date: row.date,
-      title: row.title ?? "Workout",
-      exercises: exercises.filter((e) => e.sets.length).length,
-      sets: all.length,
-      volume_kg: Math.round(all.reduce((kg, s) => kg + (s.weight_kg ?? 0) * (s.reps ?? 0), 0)),
-      source: "hevy",
-    });
-  }
-  const titleBy = new Map(
-    (briefs.results as { date: string; body: string }[]).map((r) => [r.date, (JSON.parse(r.body) as Brief).session.title]),
-  );
-  const byDate = new Map<string, { names: Set<string>; sets: number; volume: number }>();
-  for (const r of sets.results as { date: string; exercise_name: string; reps: number | null; weight_kg: number | null }[]) {
-    const d = byDate.get(r.date) ?? { names: new Set<string>(), sets: 0, volume: 0 };
-    d.names.add(r.exercise_name);
-    d.sets++;
-    d.volume += (r.weight_kg ?? 0) * (r.reps ?? 0);
-    byDate.set(r.date, d);
-  }
-  for (const [date, d] of byDate) {
-    out.push({ date, title: titleBy.get(date) ?? "Session", exercises: d.names.size, sets: d.sets, volume_kg: Math.round(d.volume), source: "app" });
-  }
-  return out.sort((a, b) => a.date.localeCompare(b.date));
-}
+const allWorkouts = async (db: D1Database): Promise<WorkoutSummary[]> => (await loadWorkouts(db)).map(summarise);
 
 /** Longest run of consecutive weeks (Monday to Sunday) with at least one workout. */
 function longestWeekRun(dates: string[]): number {
@@ -145,7 +108,7 @@ export function profileRoutes(deps: Deps) {
         status: dayStatus(d, type, { today, programStart }),
         day_type: type,
         weight_kg: dayBy.get(d)?.weight_kg ?? null,
-        workout: w ? { title: w.title, sets: w.sets, exercises: w.exercises } : null,
+        workout: w ? { id: w.id, title: w.title, sets: w.sets, exercises: w.exercises } : null,
       });
     }
     return c.json({

@@ -1,8 +1,6 @@
 import { useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -39,7 +37,7 @@ function DayScreen(props: { title?: string; right?: ReactNode; children: (day: D
   const { date, setDate, isToday, day, error, reload, saveError, dismissSaveError } = useDay();
   const [refreshing, setRefreshing] = useState(false);
   return (
-    <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <>
       <ScrollView
         contentContainerStyle={s.scroll}
         keyboardShouldPersistTaps="handled"
@@ -78,7 +76,7 @@ function DayScreen(props: { title?: string; right?: ReactNode; children: (day: D
         )}
         {day ? props.children(day) : !error && <ActivityIndicator color={c.dim} style={s.loading} />}
       </ScrollView>
-    </KeyboardAvoidingView>
+    </>
   );
 }
 

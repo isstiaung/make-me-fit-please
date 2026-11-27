@@ -8,7 +8,9 @@ export { KCAL_FLOOR };
 export const KCAL_MAX_STEP = 200;
 
 export const ReviewSchema = z.object({
-  verdict: z.enum(["on_track", "too_slow", "too_fast", "stalled", "not_enough_data"]),
+  verdict: z
+    .enum(["on_track", "too_slow", "too_fast", "stalled", "not_enough_data", "holding", "drifting_up", "drifting_down"])
+    .describe("While the person is losing weight use the first five. Once the person is maintaining use holding, drifting_up, drifting_down or not_enough_data"),
   summary: z.string().describe("Three to five sentences on how the week went, with the numbers that matter"),
   evidence: z
     .string()
@@ -21,7 +23,7 @@ export const ReviewSchema = z.object({
   change: z
     .string()
     .describe("The one change for next week and the reason, in one or two sentences. If nothing changes, say so and why"),
-  diet_break: z.boolean().describe("True if next week should be at maintenance calories"),
+  diet_break: z.boolean().describe("True if next week should be at maintenance calories. Always false once the person is maintaining"),
   next_week_focus: z.string().describe("The single thing that matters most next week, one sentence"),
   message_for_partner: z
     .string()
