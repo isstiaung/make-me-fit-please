@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { writeBrief, type Brief } from "./brief";
 import { estimateFood, RefusedError, type FoodImage } from "./claude";
+import { carriedKcal, suggestedToday } from "./budget";
 import { Config, profileText, type Rules } from "./config";
 import { renderPage, type PageDay } from "./page";
 import { hevyRoutes, pastLifts } from "./hevy";
@@ -251,15 +252,13 @@ async function loadDay(db: D1Database, date: string) {
     else targetFromToday += kcalTargetOn(d);
   }
   const daysLeft = Math.round((Date.parse(sunday) - Date.parse(date)) / 86_400_000) + 1;
-  // What the days before this one left over or used up, spread over the days that remain.
-  // Days with nothing logged are assumed on target, so an unlogged day never frees up calories.
-  let carried = 0;
+  // See budget.ts: going over always counts, coming in under only on a fully logged day.
+  const earlier = [];
   for (let d = monday; d < date; d = addDays(d, 1)) {
-    const eaten = eatenBy.get(d);
-    if (eaten != null && eaten > 0) carried += kcalTargetOn(d) - eaten;
+    earlier.push({ target_kcal: kcalTargetOn(d), eaten_kcal: eatenBy.get(d) ?? null });
   }
-  // Never suggest less than 1,300 or more than 500 above the daily target.
-  const suggested = Math.round(Math.max(1300, Math.min(targetRow.kcal + 500, targetRow.kcal + carried / daysLeft)) / 10) * 10;
+  const carried = carriedKcal(earlier);
+  const suggested = suggestedToday(targetRow.kcal, earlier, daysLeft);
 
   // Sunday routine: what is due this week.
   const daysSince = (d: string | undefined) => (d ? Math.round((Date.parse(date) - Date.parse(d)) / 86_400_000) : null);
@@ -271,7 +270,7 @@ async function loadDay(db: D1Database, date: string) {
     week_budget: {
       target_kcal: weekTarget,
       eaten_before_today_kcal: eatenBefore,
-      carried_kcal: Math.round(carried),
+      carried_kcal: carried,
       days_left: daysLeft,
       /** Today's calories once the week so far is taken into account. */
       suggested_today_kcal: suggested,
