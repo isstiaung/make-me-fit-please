@@ -35,6 +35,8 @@ export type BriefContext = {
   weekday: string;
   weight_kg: number | null;
   weight_avg_7d: number | null;
+  /** Calories across this week: what has carried over and what today's number should be. */
+  week_budget: { target_kcal: number; carried_kcal: number; days_left: number; suggested_today_kcal: number };
   /** Who the person is, their goal, equipment, diet and schedule, from Settings. */
   profile: string;
   /** From the watch. Null when it has not synced yet. */
@@ -97,6 +99,7 @@ export async function writeBrief(creds: Credentials, ctx: BriefContext): Promise
             last_night_sleep_hours: ctx.last_night.sleep_hours,
             last_night_lights_out: ctx.last_night.lights_out,
             targets: ctx.targets,
+            calories_this_week: ctx.week_budget,
             streak_days: ctx.streak,
             consecutive_misses_before_today: ctx.misses_before_today,
             emergency_floors_used_this_week: ctx.floors_this_week,

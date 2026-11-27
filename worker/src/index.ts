@@ -174,7 +174,9 @@ async function loadDay(db: D1Database, date: string) {
   const rules = cfg.get("rules", date);
   const checklist = cfg.get("checklist", date);
   const habits = cfg.get("habits", date);
-  const [day, entries, targets, weights, types, brief, sets, ticks] = await db.batch([
+  const monday = weekStart(date);
+  const sunday = addDays(monday, 6);
+  const [day, entries, targets, weights, types, brief, sets, ticks, weekFood, weekTargets, lastMeasure, lastBench, weekReview] = await db.batch([
     db.prepare("SELECT date, weight_kg, notes, day_type, steps, sleep_hours, lights_out FROM day WHERE date = ?").bind(date),
     db.prepare("SELECT * FROM food_entry WHERE date = ? ORDER BY id").bind(date),
     db
@@ -193,6 +195,11 @@ async function loadDay(db: D1Database, date: string) {
       .prepare("SELECT exercise_idx, set_idx, reps, weight_kg FROM session_set WHERE date = ? ORDER BY exercise_idx, set_idx")
       .bind(date),
     db.prepare("SELECT key FROM habit_tick WHERE date = ?").bind(date),
+    db.prepare("SELECT date, SUM(kcal) AS kcal FROM food_entry WHERE date >= ? AND date <= ? GROUP BY date").bind(monday, sunday),
+    db.prepare("SELECT effective_from, kcal FROM target_set WHERE effective_from <= ? ORDER BY effective_from").bind(sunday),
+    db.prepare("SELECT date FROM measurement WHERE waist_cm IS NOT NULL ORDER BY date DESC LIMIT 1"),
+    db.prepare("SELECT date FROM benchmark ORDER BY date DESC LIMIT 1"),
+    db.prepare("SELECT week_start FROM review WHERE week_start = ?").bind(monday),
   ]);
   const ticked = new Set((ticks.results as { key: string }[]).map((r) => r.key));
 
@@ -230,8 +237,52 @@ async function loadDay(db: D1Database, date: string) {
   const standingNow = standing(typeMap, date, programStart);
   const progress = sessionProgress(parsedBrief, setRows, rules);
 
+  // Calories are budgeted across the week (Monday to Sunday): a big day is absorbed by the
+  // days that remain, so one meal out is never a failure on its own.
+  const kcalRows = weekTargets.results as { effective_from: string; kcal: number }[];
+  const kcalTargetOn = (d: string) => [...kcalRows].reverse().find((t) => t.effective_from <= d)?.kcal ?? targetRow.kcal;
+  const eatenBy = new Map((weekFood.results as { date: string; kcal: number }[]).map((r) => [r.date, r.kcal]));
+  let weekTarget = 0;
+  let eatenBefore = 0;
+  let targetFromToday = 0;
+  for (let d = monday; d <= sunday; d = addDays(d, 1)) {
+    weekTarget += kcalTargetOn(d);
+    if (d < date) eatenBefore += eatenBy.get(d) ?? 0;
+    else targetFromToday += kcalTargetOn(d);
+  }
+  const daysLeft = Math.round((Date.parse(sunday) - Date.parse(date)) / 86_400_000) + 1;
+  // What the days before this one left over or used up, spread over the days that remain.
+  // Days with nothing logged are assumed on target, so an unlogged day never frees up calories.
+  let carried = 0;
+  for (let d = monday; d < date; d = addDays(d, 1)) {
+    const eaten = eatenBy.get(d);
+    if (eaten != null && eaten > 0) carried += kcalTargetOn(d) - eaten;
+  }
+  // Never suggest less than 1,300 or more than 500 above the daily target.
+  const suggested = Math.round(Math.max(1300, Math.min(targetRow.kcal + 500, targetRow.kcal + carried / daysLeft)) / 10) * 10;
+
+  // Sunday routine: what is due this week.
+  const daysSince = (d: string | undefined) => (d ? Math.round((Date.parse(date) - Date.parse(d)) / 86_400_000) : null);
+  const sinceMeasure = daysSince((lastMeasure.results[0] as { date: string } | undefined)?.date);
+  const sinceBench = daysSince((lastBench.results[0] as { date: string } | undefined)?.date);
+
   return {
     date,
+    week_budget: {
+      target_kcal: weekTarget,
+      eaten_before_today_kcal: eatenBefore,
+      carried_kcal: Math.round(carried),
+      days_left: daysLeft,
+      /** Today's calories once the week so far is taken into account. */
+      suggested_today_kcal: suggested,
+    },
+    due: {
+      is_sunday: new Date(`${date}T00:00:00Z`).getUTCDay() === 0,
+      measurements: sinceMeasure == null || sinceMeasure >= 6,
+      benchmarks: sinceBench == null || sinceBench >= 27,
+      review: weekReview.results.length === 0,
+      days_since_benchmarks: sinceBench,
+    },
     phase: programPhase(today, programStart),
     status: dayStatus(date, dayRow?.day_type ?? null, {
       today,
@@ -504,6 +555,7 @@ app.post("/v1/day/:date/brief", async (c) => {
         weekday: weekday(date),
         weight_kg: today.weight_kg,
         weight_avg_7d: today.weight_avg_7d,
+        week_budget: today.week_budget,
         profile: profileText(briefCfg.get("profile", date), briefCfg.get("goal", date)),
         last_night: { sleep_hours: today.sleep_hours, lights_out: today.lights_out },
         targets: today.targets,
@@ -628,6 +680,16 @@ app.get("/v1/weights", async (c) => {
 });
 
 app.route("/v1", hevyRoutes);
+// Everything on record, as one JSON file, for backup. Photos are not included: they never leave the phone.
+app.get("/v1/export", async (c) => {
+  const tables = ["day", "food_entry", "habit_tick", "brief", "session_set", "measurement", "benchmark", "review", "target_set", "stake_settlement", "config", "hevy_workout"];
+  const results = await c.env.DB.batch(tables.map((t) => c.env.DB.prepare(`SELECT * FROM ${t}`)));
+  const data = Object.fromEntries(tables.map((t, n) => [t, results[n].results]));
+  return c.json({ exported_at: new Date().toISOString(), version: 1, ...data }, 200, {
+    "Content-Disposition": `attachment; filename="fit-export-${todayKey()}.json"`,
+  });
+});
+
 app.route("/v1", settingsRoutes({ todayKey }));
 app.route("/v1", profileRoutes({ todayKey }));
 app.route("/v1", progressRoutes({ todayKey, coachFailure }));

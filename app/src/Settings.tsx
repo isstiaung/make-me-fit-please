@@ -1,3 +1,5 @@
+import { File, Paths } from "expo-file-system";
+import * as Sharing from "expo-sharing";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { api, type ChecklistDef, type ReminderId, type Rules, type Settings } from "./api";
@@ -19,6 +21,7 @@ const REMINDER_LABEL: Record<ReminderId, string> = {
   check: "Protein and steps check",
   window: "Eating window closes",
   close: "Close the day",
+  sunday: "Sunday review (Sundays only)",
 };
 
 export function SettingsScreen({ onClose }: { onClose: () => void }) {
@@ -69,8 +72,10 @@ export function SettingsScreen({ onClose }: { onClose: () => void }) {
           <RemindersCard data={data} save={save} />
           <ProfileCard data={data} save={save} />
           <ChecklistCard data={data} save={save} />
+          <HabitsCard data={data} save={save} />
           <RulesCard data={data} save={save} onCancel={async () => setData(await api.cancelRuleChange())} />
           <ProgramCard data={data} save={save} />
+          <BackupCard />
         </>
       )}
     </ScrollView>
@@ -316,6 +321,64 @@ function ChecklistCard({ data, save }: CardProps) {
           <Text style={s.ghostText}>Add an item</Text>
         </Pressable>
       )}
+    </Card>
+  );
+}
+
+function HabitsCard({ data, save }: CardProps) {
+  const [rows, setRows] = useState(data.habits);
+  const update = (n: number, patch: Partial<(typeof rows)[number]>) => setRows(rows.map((r, i) => (i === n ? { ...r, ...patch } : r)));
+  return (
+    <Card
+      title="Daily habits"
+      hint="The one-tap list on Home: supplements, stretching and anything else you want to tick each day. The coach and the partner see how many you ticked; they do not decide whether a day counts."
+      onSave={() => save("habits", rows, "Habits saved.")}
+    >
+      {rows.map((r, n) => (
+        <View key={n} style={s.item}>
+          <View style={s.row}>
+            <TextInput style={[s.input, s.flex]} value={r.label} onChangeText={(label) => update(n, { label })} placeholder="Name" placeholderTextColor={c.dim} />
+            <Pressable hitSlop={8} onPress={() => setRows(rows.filter((_, i) => i !== n))} accessibilityLabel={`Remove ${r.label}`}>
+              <Text style={s.remove}>×</Text>
+            </Pressable>
+          </View>
+          <TextInput style={s.input} value={r.detail} onChangeText={(detail) => update(n, { detail })} placeholder="Detail, for example what to take" placeholderTextColor={c.dim} />
+        </View>
+      ))}
+      {rows.length < 12 && (
+        <Pressable style={s.ghost} onPress={() => setRows([...rows, { key: "", label: "", detail: "" }])}>
+          <Text style={s.ghostText}>Add a habit</Text>
+        </Pressable>
+      )}
+    </Card>
+  );
+}
+
+function BackupCard() {
+  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
+  const run = async () => {
+    setState("busy");
+    try {
+      const data = await api.exportAll();
+      const file = new File(Paths.cache, `fit-export-${new Date().toISOString().slice(0, 10)}.json`);
+      if (file.exists) file.delete();
+      file.create();
+      file.write(JSON.stringify(data));
+      await Sharing.shareAsync(file.uri, { mimeType: "application/json", dialogTitle: "Save your Fit backup" });
+      setState("idle");
+    } catch {
+      setState("failed");
+    }
+  };
+  return (
+    <Card
+      title="Backup"
+      hint="Everything on record as one file: days, food, sessions, measurements, reviews, settings and your imported workout history. Save it to Drive or email it to yourself. Progress photos are not included; they live only on this phone."
+    >
+      <Pressable style={s.ghost} onPress={run} disabled={state === "busy"}>
+        <Text style={s.ghostText}>{state === "busy" ? "Preparing the file" : "Export my data"}</Text>
+      </Pressable>
+      {state === "failed" && <Text style={s.errorText}>The export did not finish. Check your connection and try again.</Text>}
     </Card>
   );
 }

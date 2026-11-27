@@ -20,6 +20,8 @@ type Anchor = {
   times: number;
   channel: typeof WAKE_CHANNEL | "anchors";
   cleared: (day: Day) => boolean;
+  /** Weekdays this fires on, 0 for Sunday. Every day when left out. */
+  onlyOn?: number[];
 };
 
 const ANCHORS: Anchor[] = [
@@ -92,6 +94,18 @@ const ANCHORS: Anchor[] = [
     channel: "anchors",
     cleared: (d) => d.day_type != null,
   },
+  {
+    id: "sunday",
+    hour: 10,
+    minute: 0,
+    title: "Sunday review",
+    body: () => "Waist, neck and photos, then let the coach review the week and set the next one.",
+    everyMin: 120,
+    times: 3,
+    channel: "anchors",
+    cleared: (d) => !d.due.measurements && !d.due.review,
+    onlyOn: [0],
+  },
 ];
 
 // Times and on/off come from Settings. Until they have loaded, the defaults above apply.
@@ -161,6 +175,7 @@ export async function setupNotifications(): Promise<boolean> {
 
 function occurrences(dateKey: string, anchor: Anchor): { id: string; at: Date }[] {
   const [y, m, d] = dateKey.split("-").map(Number);
+  if (anchor.onlyOn && !anchor.onlyOn.includes(new Date(y, m - 1, d).getDay())) return [];
   return Array.from({ length: anchor.times }, (_, n) => ({
     id: `${dateKey}:${anchor.id}:${n}`,
     at: new Date(y, m - 1, d, anchor.hour, anchor.minute + n * anchor.everyMin),

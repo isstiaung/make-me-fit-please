@@ -82,7 +82,16 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
         const next = nextStep(day, new Date());
         const p = day.session_progress;
         const proteinLeft = day.targets.protein_g - day.totals.protein_g;
-        const kcalLeft = day.targets.kcal - day.totals.kcal;
+        // Today's calories take the week so far into account; a past day is shown against its plain target.
+        const kcalTarget = isToday ? day.week_budget.suggested_today_kcal : day.targets.kcal;
+        const kcalLeft = kcalTarget - day.totals.kcal;
+        const carried = day.week_budget.carried_kcal;
+        const weekNote =
+          !isToday || Math.abs(carried) < 50
+            ? ""
+            : carried < 0
+              ? ` ${(-carried).toLocaleString()} over earlier this week, spread across ${day.week_budget.days_left} days.`
+              : ` ${carried.toLocaleString()} spare from earlier this week.`;
         return (
           <>
             <View style={h.strip}>
@@ -91,6 +100,27 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
             </View>
 
             {isToday && <Restart day={day} />}
+
+            {isToday && day.due.is_sunday && (day.due.measurements || day.due.review || day.due.benchmarks) && (
+              <Pressable style={[s.card, h.sunday]} onPress={() => go("progress")}>
+                <View style={s.flex}>
+                  <Text style={h.connectTitle}>Sunday review</Text>
+                  <Text style={s.dim}>
+                    {[
+                      day.due.measurements && "waist and neck",
+                      "front and side photos",
+                      day.due.benchmarks && "strength benchmarks",
+                      day.due.review && "the coach's review",
+                    ]
+                      .filter(Boolean)
+                      .join(", ")
+                      .replace(/^./, (ch) => ch.toUpperCase())}
+                    . It all lives in Progress.
+                  </Text>
+                </View>
+                <Icon name="chevron-right" size={22} color={c.accent} />
+              </Pressable>
+            )}
 
             {isToday && (
               <Pressable style={h.hero} onPress={() => next.go !== "home" && go(next.go)} disabled={next.go === "home"}>
@@ -121,9 +151,9 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
                 icon="fire"
                 label="Calories"
                 value={day.totals.kcal}
-                target={day.targets.kcal}
-                display={`${day.totals.kcal.toLocaleString()} / ${day.targets.kcal.toLocaleString()}`}
-                caption={kcalLeft >= 0 ? `${kcalLeft.toLocaleString()} left` : `${(-kcalLeft).toLocaleString()} over`}
+                target={kcalTarget}
+                display={`${day.totals.kcal.toLocaleString()} / ${kcalTarget.toLocaleString()}`}
+                caption={`${kcalLeft >= 0 ? `${kcalLeft.toLocaleString()} left today.` : `${(-kcalLeft).toLocaleString()} over today; the rest of the week absorbs it.`}${weekNote}`}
                 capIsLimit
                 onPress={() => go("eat")}
               />
@@ -198,15 +228,19 @@ export function TrainScreen() {
 }
 
 export function EatScreen() {
-  const { date, run, setDay, setError } = useDay();
+  const { date, isToday, run, setDay, setError } = useDay();
   return (
     <DayScreen title="Eat">
       {(day) => (
         <>
-          <Progress day={day} />
+          <Progress day={day} kcalTarget={isToday ? day.week_budget.suggested_today_kcal : day.targets.kcal} />
           <Checklist day={day} onToggle={(key) => run(() => api.toggleChecklist(date, key))} />
           <LogBox date={date} onLogged={setDay} onError={setError} />
-          <Entries day={day} onDelete={(id) => run(() => api.deleteEntry(id))} />
+          <Entries
+            day={day}
+            onDelete={(id) => run(() => api.deleteEntry(id))}
+            onEdit={(id, body) => run(() => api.editEntry(id, body))}
+          />
         </>
       )}
     </DayScreen>
@@ -222,6 +256,7 @@ const h = StyleSheet.create({
   heroLabel: { color: c.accent, fontSize: 15, fontFamily: f.bold },
   heroText: { color: c.text, fontSize: 56, lineHeight: 56, fontFamily: f.display, letterSpacing: 0.2, paddingTop: 4 },
   sheet: { gap: 0, paddingVertical: 6 },
+  sunday: { flexDirection: "row", alignItems: "center", gap: 12, borderColor: c.accent, borderWidth: 1 },
   rule: { height: StyleSheet.hairlineWidth, backgroundColor: c.line },
   connect: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 14 },
   connectTitle: { color: c.text, fontSize: 16, fontFamily: f.semi },

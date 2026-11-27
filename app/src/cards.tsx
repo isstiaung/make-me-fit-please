@@ -437,9 +437,9 @@ export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => Prom
   );
 }
 
-export function Progress({ day }: { day: Day }) {
+export function Progress({ day, kcalTarget }: { day: Day; kcalTarget: number }) {
   const proteinLeft = day.targets.protein_g - day.totals.protein_g;
-  const kcalLeft = day.targets.kcal - day.totals.kcal;
+  const kcalLeft = kcalTarget - day.totals.kcal;
   return (
     <View style={s.card}>
       <Bar
@@ -454,7 +454,7 @@ export function Progress({ day }: { day: Day }) {
       <Bar
         title="Calories"
         value={day.totals.kcal}
-        target={day.targets.kcal}
+        target={kcalTarget}
         unit=""
         caption={kcalLeft >= 0 ? `${kcalLeft} left` : `${-kcalLeft} over`}
         over={kcalLeft < 0}
@@ -626,22 +626,72 @@ export function LogBox(props: {
   );
 }
 
-export function Entries({ day, onDelete }: { day: Day; onDelete: (id: number) => void }) {
+export function Entries(props: {
+  day: Day;
+  onDelete: (id: number) => void;
+  onEdit: (id: number, body: { kcal: number; protein_g: number }) => void;
+}) {
+  const { day, onDelete } = props;
+  const [editing, setEditing] = useState<{ id: number; kcal: string; protein: string } | null>(null);
   const entries = day.entries.filter((e) => e.source !== "checklist");
   if (!entries.length) return null;
+  const save = () => {
+    if (!editing) return;
+    const kcal = Number(editing.kcal);
+    const protein = Number(editing.protein.replace(",", "."));
+    if (!(kcal >= 0 && kcal < 5000) || !(protein >= 0 && protein < 300)) {
+      Alert.alert("Check the numbers", "Calories and protein need to be plain numbers.");
+      return;
+    }
+    props.onEdit(editing.id, { kcal: Math.round(kcal), protein_g: protein });
+    setEditing(null);
+  };
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>Logged</Text>
+      <Text style={s.dim}>Tap the numbers on an entry to correct the estimate.</Text>
       {entries.map((e) => (
         <View key={e.id} style={s.entry}>
           <View style={s.flex}>
             <Text style={s.entryName}>{e.description}</Text>
             {e.quantity && <Text style={s.dim}>{e.quantity}</Text>}
           </View>
-          <View style={s.right}>
-            <Text style={s.entryName}>{Math.round(e.protein_g)}g</Text>
-            <Text style={s.dim}>{e.kcal} kcal</Text>
-          </View>
+          {editing?.id === e.id ? (
+            <View style={s.row}>
+              <TextInput
+                style={s.setInput}
+                value={editing.protein}
+                onChangeText={(protein) => setEditing({ ...editing, protein })}
+                keyboardType="decimal-pad"
+                placeholder="g"
+                placeholderTextColor={c.dim}
+                accessibilityLabel="Protein in grams"
+              />
+              <TextInput
+                style={s.setInput}
+                value={editing.kcal}
+                onChangeText={(kcal) => setEditing({ ...editing, kcal })}
+                keyboardType="number-pad"
+                placeholder="kcal"
+                placeholderTextColor={c.dim}
+                accessibilityLabel="Calories"
+              />
+              <Pressable style={s.swapChip} onPress={save}>
+                <Text style={s.chipText}>Save</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Pressable
+              style={s.right}
+              hitSlop={8}
+              disabled={day.locked}
+              onPress={() => setEditing({ id: e.id, kcal: String(e.kcal), protein: String(Math.round(e.protein_g)) })}
+              accessibilityLabel={`Correct ${e.description}`}
+            >
+              <Text style={s.entryName}>{Math.round(e.protein_g)}g</Text>
+              <Text style={s.dim}>{e.kcal} kcal</Text>
+            </Pressable>
+          )}
           <Pressable
             hitSlop={10}
             onPress={() =>

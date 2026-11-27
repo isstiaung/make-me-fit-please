@@ -43,6 +43,16 @@ export type CloseOption = { type: DayType; allowed: boolean; blocked_by: string 
 
 export type Day = {
   date: string;
+  /** Calories across the week, Monday to Sunday. */
+  week_budget: {
+    target_kcal: number;
+    eaten_before_today_kcal: number;
+    carried_kcal: number;
+    days_left: number;
+    suggested_today_kcal: number;
+  };
+  /** What the Sunday routine still needs this week. */
+  due: { is_sunday: boolean; measurements: boolean; benchmarks: boolean; review: boolean; days_since_benchmarks: number | null };
   phase: ProgramPhase;
   status: DayStatus;
   /** True once the day can no longer be closed, changed or reopened. */
@@ -149,14 +159,17 @@ export type Rules = {
   stake_second_miss_inr: number;
   stake_weekly_cap_inr: number;
 };
-export type ReminderId = "wake" | "whey" | "meal" | "check" | "window" | "close";
+export type ReminderId = "wake" | "whey" | "meal" | "check" | "window" | "close" | "sunday";
 export type Reminders = Record<ReminderId, { enabled: boolean; hour: number; minute: number }>;
 export type Profile = { about: string; equipment: string; diet: string; schedule: string; notes: string };
 export type Goal = { weight_kg: number; body_fat_pct: number; date: string; weekly_loss_kg: number };
 export type ChecklistDef = Omit<ChecklistItem, "done">;
 
+export type Habit = { key: string; label: string; detail: string };
+
 export type Settings = {
   today: string;
+  habits: Habit[];
   targets: { effective_from: string; kcal: number; protein_g: number; steps: number; reason: string | null };
   /** The next target change already scheduled, by hand or by the coach. */
   targets_pending: Settings["targets"] | null;
@@ -208,7 +221,10 @@ export const api = {
   profile: () => request<ProfileData>("/v1/profile"),
   calendar: (month: string) => request<CalendarMonth>(`/v1/calendar/${month}`),
   settings: () => request<Settings>("/v1/settings"),
-  saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "reminders" | "rules" | "program", body: unknown) =>
+  editEntry: (id: number, body: { description?: string; kcal?: number; protein_g?: number }) =>
+    request<Day>(`/v1/food/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  exportAll: () => request<Record<string, unknown>>("/v1/export"),
+  saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "habits" | "reminders" | "rules" | "program", body: unknown) =>
     request<Settings>(`/v1/settings/${key}`, { method: "PUT", body: JSON.stringify(body) }),
   cancelRuleChange: () => request<Settings>("/v1/settings/rules/pending", { method: "DELETE" }),
   progress: () => request<Progress>("/v1/progress"),

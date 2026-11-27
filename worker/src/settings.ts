@@ -104,6 +104,7 @@ async function snapshot(db: D1Database, today: string) {
     goal: cfg.get("goal", today),
     profile: cfg.get("profile", today),
     checklist: cfg.get("checklist", today),
+    habits: cfg.get("habits", today),
     reminders: cfg.get("reminders", today),
     program: cfg.get("program", today),
     program_started: today >= cfg.get("program", today).start,
