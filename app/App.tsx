@@ -8,7 +8,7 @@ import {
 } from "@expo-google-fonts/hanken-grotesk";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { BackHandler, StyleSheet, Text, View } from "react-native";
+import { BackHandler, Keyboard, KeyboardAvoidingView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { isConfigured } from "./src/api";
 import { DayProvider } from "./src/DayContext";
@@ -54,7 +54,11 @@ export default function App() {
       <SafeAreaView style={s.safe} edges={["top", "left", "right"]}>
         {isConfigured ? (
           <DayProvider>
-            <Tabs />
+            {/* The app draws edge to edge, so Android no longer shrinks the window for the keyboard.
+                This does it once, for every screen: whatever is on screen ends where the keyboard begins. */}
+            <KeyboardAvoidingView style={s.flex} behavior="padding">
+              <Tabs />
+            </KeyboardAvoidingView>
           </DayProvider>
         ) : (
           <NotConfigured />
@@ -76,6 +80,7 @@ function Tabs() {
   const [screen, setScreen] = useState<Screen>(START);
   const { setDate } = useDay();
   const insets = useSafeAreaInsets();
+  const typing = useKeyboardOpen();
   const tab = tabOf(screen);
   const setTab = (next: Tab) => setScreen(openTab(next));
   /** The on-screen back arrow does exactly what Android's back button does. */
@@ -100,7 +105,7 @@ function Tabs() {
   if (screen.name !== "tabs") {
     return (
       // Keyed by what is shown, so opening another workout or exercise starts from the top.
-      <View key={JSON.stringify(screen.name === "workout" ? screen.id : screen.name === "exercise" ? screen.exercise : screen.name)} style={[s.flex, { paddingBottom: insets.bottom }]}>
+      <View key={JSON.stringify(screen.name === "workout" ? screen.id : screen.name === "exercise" ? screen.exercise : screen.name)} style={[s.flex, { paddingBottom: typing ? 0 : insets.bottom }]}>
         {screen.name === "settings" && <SettingsScreen onClose={() => setScreen(closeSettings(screen))} />}
         {screen.name === "workouts" && <WorkoutsScreen {...history} />}
         {screen.name === "exercises" && <ExercisesScreen {...history} />}
@@ -137,7 +142,8 @@ function Tabs() {
       )}
       {/* The rest timer sits above the tab bar on every tab, so a rest is never lost by looking elsewhere. */}
       <RestBar />
-      <View style={[s.tabs, { paddingBottom: 6 + insets.bottom }]}>
+      {/* Hidden while typing, so the space above the keyboard goes to what is being typed into. */}
+      <View style={[s.tabs, { paddingBottom: 6 + insets.bottom }, typing && s.hidden]}>
         {TABS.map((t) => {
           const on = tab === t.id;
           return (
@@ -159,6 +165,20 @@ function Tabs() {
       </View>
     </View>
   );
+}
+
+/** True while the on-screen keyboard is showing. */
+function useKeyboardOpen(): boolean {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const shown = Keyboard.addListener("keyboardDidShow", () => setOpen(true));
+    const hidden = Keyboard.addListener("keyboardDidHide", () => setOpen(false));
+    return () => {
+      shown.remove();
+      hidden.remove();
+    };
+  }, []);
+  return open;
 }
 
 function NotConfigured() {
