@@ -30,7 +30,8 @@ export type Brief = {
     title: string;
     place: "gym" | "home" | "park" | "anywhere";
     minutes: number;
-    exercises: { name: string; sets: number; target: string; note: string }[];
+    /** rest_seconds is missing on briefs written before the workout mode existed. */
+    exercises: { name: string; sets: number; target: string; note: string; rest_seconds?: number }[];
   };
   protein_plan: string;
   focus: string;
@@ -77,6 +78,9 @@ export type Day = {
   brief: Brief | null;
   session_sets: { exercise_idx: number; set_idx: number; reps: number | null; weight_kg: number | null }[];
   session_progress: { done: number; planned: number; needed_for_full: number };
+  workout: { status: "planned" | "active" | "finished"; started_at: string | null; finished_at: string | null };
+  /** Aligned with the brief's exercises: the last time each was logged in this app. */
+  previous: ({ date: string; sets: { reps: number | null; weight_kg: number | null }[] } | null)[];
   weight_avg_7d: number | null;
   weight_days_in_avg: number;
   targets: { kcal: number; protein_g: number; steps: number };
@@ -243,6 +247,8 @@ export const api = {
     request<Day>(`/v1/day/${date}`, { method: "PUT", body: JSON.stringify({ day_type }) }),
   brief: (date: string, swap?: { place?: "gym" | "home" | "park"; short?: boolean }) =>
     request<Day>(`/v1/day/${date}/brief`, { method: "POST", body: JSON.stringify(swap ?? {}) }),
+  startWorkout: (date: string) => request<Day>(`/v1/day/${date}/session/start`, { method: "POST" }),
+  finishWorkout: (date: string) => request<Day>(`/v1/day/${date}/session/finish`, { method: "POST" }),
   setDone: (
     date: string,
     input: { exercise: number; set: number; done: boolean; reps?: number | null; weight_kg?: number | null },

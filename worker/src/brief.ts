@@ -12,6 +12,10 @@ export const BriefSchema = z.object({
         name: z.string().describe("Exercise name only, e.g. 'Back squat' or 'Warm-up: easy bike'"),
         sets: z.number().int().describe("Number of sets the person ticks off. Use 1 for a warm-up, run or walk"),
         target: z.string().describe("Per-set target, e.g. '6 reps', '30 sec', '20 min easy'"),
+        rest_seconds: z
+          .number()
+          .int()
+          .describe("Rest after each set, in seconds. About 120 to 180 for heavy lifts, 60 to 90 for accessories and abs, 0 for a warm-up, run or walk"),
         note: z
           .string()
           .describe("Load or form cue in a few words, e.g. 'a weight you could lift 9 times'. Empty if none"),

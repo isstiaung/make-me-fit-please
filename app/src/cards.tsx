@@ -22,6 +22,7 @@ import { sendOnWhatsApp } from "./share";
 import { briefPhase } from "./briefPhase";
 import { c, f } from "./theme";
 import { Icon } from "./ui";
+import { Workout } from "./Workout";
 
 export function Restart({ day }: { day: Day }) {
   if (day.day_type || day.standing.misses_before_today < 2) return null;
@@ -172,28 +173,7 @@ export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: D
       <Text style={s.cardTitle}>Today's brief</Text>
       <Text style={s.body}>{b.opening}</Text>
       <View style={s.session}>
-        <Text style={s.sessionTitle}>{b.session.title}</Text>
-        <Text style={s.dim}>
-          {PLACE[b.session.place]} · {b.session.minutes} min
-        </Text>
-        <Text style={s.sessionProgress}>
-          {day.session_progress.done} of {day.session_progress.planned} sets done
-          {day.session_progress.done >= day.session_progress.needed_for_full
-            ? " · counts as a full day"
-            : ` · ${day.session_progress.needed_for_full} needed for a full day`}
-        </Text>
-        <View style={s.exercises}>
-          {b.session.exercises.map((exercise, i) => (
-            <ExerciseRow
-              key={`${day.date}-${i}`}
-              day={day}
-              index={i}
-              exercise={exercise}
-              onChange={onLoaded}
-              onError={setFailed}
-            />
-          ))}
-        </View>
+        <Workout day={day} onChange={onLoaded} onError={setFailed} />
       </View>
       {(phase === "ready" || phase === "swapping") && (
         <View>
@@ -224,86 +204,6 @@ export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: D
       <Text style={s.label}>Focus</Text>
       <Text style={s.focus}>{b.focus}</Text>
       {failed && <Text style={s.warnText}>{failed}</Text>}
-    </View>
-  );
-}
-
-type Exercise = NonNullable<Day["brief"]>["session"]["exercises"][number];
-
-/** One exercise of today's session: enter the weight and reps once, then tap each set as it is done. */
-export function ExerciseRow(props: {
-  day: Day;
-  index: number;
-  exercise: Exercise;
-  onChange: (day: Day) => void;
-  onError: (message: string) => void;
-}) {
-  const { day, index, exercise } = props;
-  const logged = day.session_sets.filter((r) => r.exercise_idx === index);
-  const last = logged[logged.length - 1];
-  // Reps default to the number in the target ("6 reps"); timed work ("30 sec") has no reps to enter.
-  const counted = /rep/i.test(exercise.target);
-  const [reps, setReps] = useState(
-    last?.reps != null ? String(last.reps) : counted ? (exercise.target.match(/\d+/)?.[0] ?? "") : "",
-  );
-  const [kg, setKg] = useState(last?.weight_kg != null ? String(last.weight_kg) : "");
-  const num = (v: string) => (v.trim() && !Number.isNaN(Number(v.replace(",", "."))) ? Number(v.replace(",", ".")) : null);
-
-  const toggle = async (set: number, done: boolean) => {
-    try {
-      props.onChange(
-        await api.setDone(day.date, { exercise: index, set, done, reps: num(reps), weight_kg: num(kg) }),
-      );
-    } catch (e) {
-      props.onError((e as Error).message);
-    }
-  };
-
-  return (
-    <View style={s.exerciseRow}>
-      <Text style={s.exerciseName}>{exercise.name}</Text>
-      <Text style={s.dim}>
-        {exercise.sets > 1 ? `${exercise.sets} x ` : ""}
-        {exercise.target}
-        {exercise.note ? ` · ${exercise.note}` : ""}
-      </Text>
-      <View style={s.setRow}>
-        {counted && (
-          <>
-            <TextInput
-              style={s.setInput}
-              value={kg}
-              onChangeText={setKg}
-              placeholder="kg"
-              placeholderTextColor={c.dim}
-              keyboardType="decimal-pad"
-            />
-            <TextInput
-              style={s.setInput}
-              value={reps}
-              onChangeText={setReps}
-              placeholder="reps"
-              placeholderTextColor={c.dim}
-              keyboardType="number-pad"
-            />
-          </>
-        )}
-        {Array.from({ length: exercise.sets }, (_, n) => {
-          const done = logged.some((r) => r.set_idx === n);
-          return (
-            <Pressable
-              key={n}
-              style={[s.setChip, done && s.chipOn]}
-              hitSlop={4}
-              onPress={() => toggle(n, !done)}
-            >
-              <Text style={[s.setChipText, done && s.chipTextOn]}>
-                {exercise.sets > 1 ? n + 1 : "Done"}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
     </View>
   );
 }
@@ -732,7 +632,7 @@ export const s = StyleSheet.create({
   body: { color: c.text, fontSize: 15, lineHeight: 22, fontFamily: f.regular },
   label: { color: c.dim, fontSize: 12, marginTop: 4, fontFamily: f.semi },
   focus: { color: c.accent, fontSize: 15, lineHeight: 22, fontFamily: f.semi },
-  session: { backgroundColor: c.bg, borderRadius: 12, padding: 14, gap: 2 },
+  session: { paddingTop: 4 },
   sessionTitle: { color: c.text, fontSize: 26, lineHeight: 28, fontFamily: f.display, letterSpacing: 0.3 },
   swapRow: { marginTop: 8 },
   swapChip: {

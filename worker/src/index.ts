@@ -178,7 +178,7 @@ async function loadDay(db: D1Database, date: string) {
   const monday = weekStart(date);
   const sunday = addDays(monday, 6);
   const [day, entries, targets, weights, types, brief, sets, ticks, weekFood, weekTargets, lastMeasure, lastBench, weekReview] = await db.batch([
-    db.prepare("SELECT date, weight_kg, notes, day_type, steps, sleep_hours, lights_out FROM day WHERE date = ?").bind(date),
+    db.prepare("SELECT date, weight_kg, notes, day_type, steps, sleep_hours, lights_out, session_started_at, session_finished_at FROM day WHERE date = ?").bind(date),
     db.prepare("SELECT * FROM food_entry WHERE date = ? ORDER BY id").bind(date),
     db
       .prepare(
@@ -219,6 +219,8 @@ async function loadDay(db: D1Database, date: string) {
         steps: number | null;
         sleep_hours: number | null;
         lights_out: string | null;
+        session_started_at: string | null;
+        session_finished_at: string | null;
       }
     | undefined;
   const typeMap = new Map(
@@ -227,6 +229,23 @@ async function loadDay(db: D1Database, date: string) {
   const briefRow = brief.results[0] as { body: string } | undefined;
   const parsedBrief = briefRow ? (JSON.parse(briefRow.body) as Brief) : null;
   const setRows = sets.results as SetRow[];
+  // What the person did the last time the person logged each of today's exercises in this app.
+  const names = [...new Set((parsedBrief?.session.exercises ?? []).map((e) => e.name))];
+  const previousBy = new Map<string, { date: string; sets: { reps: number | null; weight_kg: number | null }[] }>();
+  if (names.length) {
+    const past = await db
+      .prepare(
+        `SELECT date, exercise_name, set_idx, reps, weight_kg FROM session_set
+         WHERE date < ? AND exercise_name IN (${names.map(() => "?").join(",")}) ORDER BY date DESC, set_idx`,
+      )
+      .bind(date, ...names)
+      .all<{ date: string; exercise_name: string; set_idx: number; reps: number | null; weight_kg: number | null }>();
+    for (const r of past.results) {
+      const entry = previousBy.get(r.exercise_name);
+      if (!entry) previousBy.set(r.exercise_name, { date: r.date, sets: [{ reps: r.reps, weight_kg: r.weight_kg }] });
+      else if (entry.date === r.date) entry.sets.push({ reps: r.reps, weight_kg: r.weight_kg });
+    }
+  }
 
   const today = todayKey();
   const totalProtein = Math.round(rows.reduce((sum, r) => sum + r.protein_g, 0));
@@ -316,6 +335,14 @@ async function loadDay(db: D1Database, date: string) {
     max_floors_per_week: rules.max_floors_per_week,
     brief: parsedBrief,
     session_sets: setRows,
+    /** The workout's life: not started, in progress, or finished. */
+    workout: {
+      status: dayRow?.session_finished_at ? "finished" : dayRow?.session_started_at ? "active" : "planned",
+      started_at: dayRow?.session_started_at ?? null,
+      finished_at: dayRow?.session_finished_at ?? null,
+    },
+    /** Aligned with the brief's exercises: the last time each was logged here, or null. */
+    previous: (parsedBrief?.session.exercises ?? []).map((e) => previousBy.get(e.name) ?? null),
     session_progress: progress,
     weight_avg_7d: avg,
     weight_days_in_avg: recent.length,
@@ -578,7 +605,31 @@ app.post("/v1/day/:date/brief", async (c) => {
       "INSERT INTO brief (date, body) VALUES (?, ?) ON CONFLICT (date) DO UPDATE SET body = excluded.body, created_at = datetime('now')",
     ).bind(date, JSON.stringify(brief)),
     c.env.DB.prepare("DELETE FROM session_set WHERE date = ?").bind(date),
+    c.env.DB.prepare("UPDATE day SET session_started_at = NULL, session_finished_at = NULL WHERE date = ?").bind(date),
   ]);
+  return c.json(await loadDay(c.env.DB, date));
+});
+
+// Starts the workout (or resumes a finished one), and finishes it.
+app.post("/v1/day/:date/session/:action{start|finish}", async (c) => {
+  const date = c.req.param("date");
+  const action = c.req.param("action");
+  if (isLocked(date, todayKey())) return c.json({ error: "That day is locked." }, 409);
+  const day = await loadDay(c.env.DB, date);
+  if (!day.brief) return c.json({ error: "There is no plan to start." }, 409);
+  const now = new Date().toISOString();
+  if (action === "start") {
+    // Resuming keeps the original start time so the clock carries on.
+    await c.env.DB.prepare(
+      `INSERT INTO day (date, session_started_at) VALUES (?1, ?2)
+       ON CONFLICT (date) DO UPDATE SET session_started_at = COALESCE(session_started_at, ?2), session_finished_at = NULL, updated_at = datetime('now')`,
+    )
+      .bind(date, now)
+      .run();
+  } else {
+    if (!day.workout.started_at) return c.json({ error: "The workout has not been started." }, 409);
+    await c.env.DB.prepare("UPDATE day SET session_finished_at = ?, updated_at = datetime('now') WHERE date = ?").bind(now, date).run();
+  }
   return c.json(await loadDay(c.env.DB, date));
 });
 

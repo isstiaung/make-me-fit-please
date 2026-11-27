@@ -18,6 +18,7 @@ import { ProgressScreen } from "./src/Progress";
 import { EatScreen, HomeScreen, TrainScreen, type Tab } from "./src/screens";
 import { SettingsScreen } from "./src/Settings";
 import { c, f } from "./src/theme";
+import { RestBar } from "./src/Workout";
 import { Icon, type IconName } from "./src/ui";
 
 export default function App() {
@@ -83,6 +84,8 @@ function Tabs() {
           }}
         />
       )}
+      {/* The rest timer sits above the tab bar on every tab, so a rest is never lost by looking elsewhere. */}
+      <RestBar />
       <View style={s.tabs}>
         {TABS.map((t) => {
           const on = tab === t.id;

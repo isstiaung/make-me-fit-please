@@ -154,7 +154,7 @@ export async function setupNotifications(): Promise<boolean> {
     name: "Wake-up alarm",
     description: "Rings on the alarm volume every 10 minutes from your wake time until you weigh in.",
     importance: Notifications.AndroidImportance.MAX,
-    sound: "default",
+    // No sound is named, so the phone's default is used; naming "default" is read as a missing custom file.
     audioAttributes: {
       usage: Notifications.AndroidAudioUsage.ALARM,
       contentType: Notifications.AndroidAudioContentType.SONIFICATION,
