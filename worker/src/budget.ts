@@ -4,8 +4,8 @@
 
 /** A day counts as fully logged when at least this share of its target was logged. */
 export const FULLY_LOGGED_SHARE = 0.7;
-/** Today's number never goes below this. */
-export const BUDGET_FLOOR_KCAL = 1300;
+/** The one calorie floor: neither the coach's weekly targets nor today's budgeted number goes below it. */
+export const KCAL_FLOOR = 1500;
 /** Spare calories can raise today's number by at most this much above the daily target. */
 export const BUDGET_MAX_RAISE_KCAL = 200;
 
@@ -26,6 +26,6 @@ export function carriedKcal(earlier: LoggedDay[]): number {
 export function suggestedToday(targetToday: number, earlier: LoggedDay[], daysLeft: number): number {
   const spread = carriedKcal(earlier) / Math.max(1, daysLeft);
   const raw = targetToday + spread;
-  const bounded = Math.max(Math.min(BUDGET_FLOOR_KCAL, targetToday), Math.min(targetToday + BUDGET_MAX_RAISE_KCAL, raw));
+  const bounded = Math.max(Math.min(KCAL_FLOOR, targetToday), Math.min(targetToday + BUDGET_MAX_RAISE_KCAL, raw));
   return Math.round(bounded / 10) * 10;
 }

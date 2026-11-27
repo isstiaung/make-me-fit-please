@@ -2,7 +2,9 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { makeClient, RefusedError, type Credentials } from "./claude";
 
-export const KCAL_FLOOR = 1500;
+import { KCAL_FLOOR } from "./budget";
+
+export { KCAL_FLOOR };
 export const KCAL_MAX_STEP = 200;
 
 export const ReviewSchema = z.object({
