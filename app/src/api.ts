@@ -1,0 +1,106 @@
+const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? "").replace(/\/$/, "");
+const APP_TOKEN = process.env.EXPO_PUBLIC_APP_TOKEN ?? "";
+
+export const isConfigured = Boolean(API_URL && APP_TOKEN);
+
+export type FoodEntry = {
+  id: number;
+  description: string;
+  quantity: string | null;
+  kcal: number;
+  protein_g: number;
+  source: "ai_text" | "ai_photo" | "checklist" | "manual";
+  checklist_key: string | null;
+};
+
+export type ChecklistItem = {
+  key: string;
+  label: string;
+  quantity: string;
+  protein_g: number;
+  kcal: number;
+  done: boolean;
+};
+
+export type DayType = "full" | "light" | "floor";
+
+export type Brief = {
+  opening: string;
+  session: {
+    title: string;
+    place: "gym" | "home" | "park" | "anywhere";
+    minutes: number;
+    exercises: { name: string; sets: number; target: string; note: string }[];
+  };
+  protein_plan: string;
+  focus: string;
+};
+
+export type Day = {
+  date: string;
+  weight_kg: number | null;
+  notes: string | null;
+  day_type: DayType | null;
+  standing: {
+    streak: number;
+    misses_before_today: number;
+    floors_this_week: number;
+    started: boolean;
+  };
+  max_floors_per_week: number;
+  brief: Brief | null;
+  session_sets: { exercise_idx: number; set_idx: number; reps: number | null; weight_kg: number | null }[];
+  session_progress: { done: number; planned: number; needed_for_full: number };
+  weight_avg_7d: number | null;
+  weight_days_in_avg: number;
+  targets: { kcal: number; protein_g: number; steps: number };
+  totals: { kcal: number; protein_g: number };
+  entries: FoodEntry[];
+  checklist: ChecklistItem[];
+};
+
+export type LogResult = {
+  added: { description: string; quantity: string; kcal: number; protein_g: number }[];
+  note: string;
+  day: Day;
+};
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${APP_TOKEN}`,
+        "Content-Type": "application/json",
+        ...init?.headers,
+      },
+    });
+  } catch {
+    throw new Error("No connection. Check your signal and try again.");
+  }
+  const body = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
+  if (!response.ok || !body) {
+    throw new Error(body?.error ?? `Request failed (${response.status})`);
+  }
+  return body;
+}
+
+export const api = {
+  day: (date: string) => request<Day>(`/v1/day/${date}`),
+  setWeight: (date: string, weight_kg: number) =>
+    request<Day>(`/v1/day/${date}`, { method: "PUT", body: JSON.stringify({ weight_kg }) }),
+  closeDay: (date: string, day_type: DayType | null) =>
+    request<Day>(`/v1/day/${date}`, { method: "PUT", body: JSON.stringify({ day_type }) }),
+  brief: (date: string, swap?: { place?: "gym" | "home" | "park"; short?: boolean }) =>
+    request<Day>(`/v1/day/${date}/brief`, { method: "POST", body: JSON.stringify(swap ?? {}) }),
+  setDone: (
+    date: string,
+    input: { exercise: number; set: number; done: boolean; reps?: number | null; weight_kg?: number | null },
+  ) => request<Day>(`/v1/day/${date}/session/set`, { method: "POST", body: JSON.stringify(input) }),
+  toggleChecklist: (date: string, key: string) =>
+    request<Day>(`/v1/day/${date}/checklist/${key}`, { method: "POST" }),
+  log: (date: string, input: { text?: string; image?: { media_type: "image/jpeg"; data: string } }) =>
+    request<LogResult>(`/v1/day/${date}/log`, { method: "POST", body: JSON.stringify(input) }),
+  deleteEntry: (id: number) => request<Day>(`/v1/food/${id}`, { method: "DELETE" }),
+};

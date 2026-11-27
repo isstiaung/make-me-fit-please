@@ -1,0 +1,99 @@
+import type { StakeWeek } from "./stake";
+
+export type PageDay = {
+  date: string;
+  day_type: string | null;
+  counted: boolean;
+  weight_kg: number | null;
+  protein_g: number;
+  protein_target: number;
+  sets_done: number;
+  sets_planned: number;
+  session: string | null;
+};
+
+export type PageData = {
+  today: string;
+  streak: number;
+  misses_in_a_row: number;
+  started: boolean;
+  weight_avg_7d: number | null;
+  weight_first: number | null;
+  owed_inr: number;
+  weeks: StakeWeek[];
+  days: PageDay[];
+};
+
+const esc = (v: unknown) =>
+  String(v).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
+
+const TYPE = { full: "Full day", light: "Light day", floor: "Emergency floor" } as Record<string, string>;
+const fmt = (date: string) =>
+  new Date(`${date}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+
+export function renderPage(d: PageData): string {
+  const headline = !d.started
+    ? "Not started yet"
+    : d.misses_in_a_row > 0
+      ? `${d.misses_in_a_row} missed day${d.misses_in_a_row === 1 ? "" : "s"} in a row`
+      : `${d.streak} day${d.streak === 1 ? "" : "s"} in a row`;
+  const change =
+    d.weight_avg_7d != null && d.weight_first != null
+      ? `${(d.weight_avg_7d - d.weight_first >= 0 ? "+" : "")}${(d.weight_avg_7d - d.weight_first).toFixed(1)} kg since the start`
+      : "";
+
+  const rows = d.days
+    .map((day) => {
+      const label = day.day_type ? TYPE[day.day_type] : day.counted ? "Miss" : day.date === d.today ? "Not closed yet" : "Not counted";
+      const cls = day.day_type ? "kept" : day.counted ? "miss" : "open";
+      const evidence = [
+        day.weight_kg != null ? `${day.weight_kg.toFixed(1)} kg` : "No weigh-in",
+        `Protein ${day.protein_g}/${day.protein_target}g`,
+        day.sets_planned ? `${day.sets_done}/${day.sets_planned} sets` : "No session planned",
+      ];
+      return `<li class="${cls}"><div><strong>${esc(fmt(day.date))}</strong><span class="tag">${esc(label)}</span></div>
+<p>${day.session ? `${esc(day.session)} · ` : ""}${evidence.map(esc).join(" · ")}</p></li>`;
+    })
+    .join("\n");
+
+  const owedWeeks = d.weeks
+    .filter((w) => w.owed_inr > 0)
+    .map((w) => `<li>Week of ${esc(fmt(w.week_start))}: ${w.misses} missed, ${esc(inr(w.owed_inr))}</li>`)
+    .join("");
+
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>Progress</title>
+<style>
+:root{--bg:#f6f7f5;--card:#fff;--text:#131614;--dim:#5f6963;--line:#e2e6e3;--good:#3f6b12;--bad:#b3421a}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0d0c;--card:#151917;--text:#f2f5f3;--dim:#8c9690;--line:#252b28;--good:#c6f24e;--bad:#ff8a5b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:15px;font-weight:600;color:var(--dim);margin:0 0 4px}
+.big{font-size:32px;font-weight:700;line-height:1.15;margin:0 0 16px}.big.bad{color:var(--bad)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:20px}
+.stat{background:var(--card);border-radius:14px;padding:14px}.stat b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+.stat span{color:var(--dim);font-size:13px}
+h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:24px 0 8px}
+ul{list-style:none;margin:0;padding:0}
+.days li{background:var(--card);border-radius:14px;padding:12px 14px;margin-bottom:8px;border-left:4px solid var(--line)}
+.days li.kept{border-left-color:var(--good)}.days li.miss{border-left-color:var(--bad)}
+.days div{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.tag{font-size:13px;font-weight:600}.miss .tag{color:var(--bad)}.kept .tag{color:var(--good)}.open .tag{color:var(--dim)}
+.days p{margin:4px 0 0;color:var(--dim);font-size:14px}
+.owed li{padding:6px 0;border-bottom:1px solid var(--line);font-size:15px}
+footer{margin-top:28px;color:var(--dim);font-size:13px}
+</style></head><body><main>
+<h1>Progress</h1>
+<p class="big${d.misses_in_a_row > 0 ? " bad" : ""}">${esc(headline)}</p>
+<div class="stats">
+<div class="stat"><b>${d.weight_avg_7d != null ? `${d.weight_avg_7d.toFixed(1)} kg` : "No data"}</b><span>7-day average weight${change ? `<br>${esc(change)}` : ""}</span></div>
+<div class="stat"><b>${esc(inr(d.owed_inr))}</b><span>Owed to you so far</span></div>
+</div>
+${owedWeeks ? `<h2>What is owed</h2><ul class="owed">${owedWeeks}</ul>` : ""}
+<h2>Last 14 days</h2>
+<ul class="days">${rows}</ul>
+<footer>The label on each day is what the person picked. The line under it is what the app recorded: weigh-in, protein logged against target, and sets ticked off in that day's session. A full day needs 80% of both; a light day needs 80% of protein. A day left open by the end of the next day is a miss. First miss is free, the second in a row is ₹400, the third ₹800, then it doubles, capped at ₹2,400 a week.</footer>
+</main></body></html>`;
+}

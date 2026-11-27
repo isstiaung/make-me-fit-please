@@ -1,0 +1,173 @@
+import * as Notifications from "expo-notifications";
+import { Platform } from "react-native";
+import type { Day } from "./api";
+import { shift, toKey } from "./dates";
+
+// The six daily anchors from docs/02-daily-rules.md. Each repeats until it is cleared or
+// runs out of repeats. The wake-up is the relentless one: every 10 minutes for four hours,
+// stopped only by logging the weigh-in.
+type Anchor = {
+  id: string;
+  hour: number;
+  minute: number;
+  title: string;
+  body: (day: Day | null) => string;
+  everyMin: number;
+  times: number;
+  channel: "wake" | "anchors";
+  cleared: (day: Day) => boolean;
+};
+
+const ANCHORS: Anchor[] = [
+  {
+    id: "wake",
+    hour: 7,
+    minute: 0,
+    title: "Up. Weigh in.",
+    body: () => "Scale first, then your brief is ready. This keeps going until you log it.",
+    everyMin: 10,
+    times: 25,
+    channel: "wake",
+    cleared: (d) => d.weight_kg != null,
+  },
+  {
+    id: "whey",
+    hour: 8,
+    minute: 0,
+    title: "Session done? Take your whey.",
+    body: () => "Tick scoop 1 so today's protein starts counting.",
+    everyMin: 20,
+    times: 3,
+    channel: "anchors",
+    cleared: (d) => d.checklist.some((i) => i.key === "whey_1" && i.done),
+  },
+  {
+    id: "meal",
+    hour: 12,
+    minute: 0,
+    title: "First meal and supplements",
+    body: () => "Eating window is open. Log the meal with a sentence or a photo.",
+    everyMin: 20,
+    times: 3,
+    channel: "anchors",
+    cleared: (d) => d.entries.some((e) => e.source !== "checklist"),
+  },
+  {
+    id: "check",
+    hour: 16,
+    minute: 0,
+    title: "Protein check",
+    body: (d) => {
+      const left = d ? d.targets.protein_g - d.totals.protein_g : 0;
+      return left > 0 ? `${left}g to go before 18:00. Steps too.` : "Where is protein at? Check steps too.";
+    },
+    everyMin: 20,
+    times: 3,
+    channel: "anchors",
+    cleared: (d) => d.totals.protein_g >= d.targets.protein_g,
+  },
+  {
+    id: "window",
+    hour: 20,
+    minute: 0,
+    title: "Eating window closed",
+    body: () => "Nothing more today. ",
+    everyMin: 20,
+    times: 1,
+    channel: "anchors",
+    cleared: () => false,
+  },
+  {
+    id: "close",
+    hour: 21,
+    minute: 30,
+    title: "Close the day.",
+    body: () => "Pick full, light or floor, then night supplements.",
+    everyMin: 20,
+    times: 3,
+    channel: "anchors",
+    cleared: (d) => d.day_type != null,
+  },
+];
+
+const DAYS_AHEAD = 7;
+const enabled = Platform.OS === "android";
+let futureScheduledFor: string | null = null;
+
+export async function setupNotifications(): Promise<boolean> {
+  if (!enabled) return false;
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: false,
+      shouldSetBadge: false,
+    }),
+  });
+  await Notifications.setNotificationChannelAsync("wake", {
+    name: "Wake-up and weigh-in",
+    importance: Notifications.AndroidImportance.MAX,
+    vibrationPattern: [0, 400, 200, 400],
+  });
+  await Notifications.setNotificationChannelAsync("anchors", {
+    name: "Daily anchors",
+    importance: Notifications.AndroidImportance.HIGH,
+  });
+  const current = await Notifications.getPermissionsAsync();
+  if (current.granted) return true;
+  return (await Notifications.requestPermissionsAsync()).granted;
+}
+
+function occurrences(dateKey: string, anchor: Anchor): { id: string; at: Date }[] {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  return Array.from({ length: anchor.times }, (_, n) => ({
+    id: `${dateKey}:${anchor.id}:${n}`,
+    at: new Date(y, m - 1, d, anchor.hour, anchor.minute + n * anchor.everyMin),
+  }));
+}
+
+async function schedule(anchor: Anchor, id: string, at: Date, day: Day | null) {
+  // Scheduling again with the same identifier replaces the earlier one.
+  await Notifications.scheduleNotificationAsync({
+    identifier: id,
+    content: { title: anchor.title, body: anchor.body(day) },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.DATE,
+      date: at,
+      channelId: anchor.channel,
+    },
+  });
+}
+
+/**
+ * Call with today's data whenever it changes. Cancels the reminders that today's logging has
+ * already answered, keeps the rest, and makes sure the next week is scheduled so the
+ * reminders keep coming even if the app is not opened for days.
+ */
+export async function syncNotifications(today: Day): Promise<void> {
+  if (!enabled || today.date !== toKey(new Date())) return;
+  const now = Date.now();
+
+  await Promise.all(
+    ANCHORS.flatMap((anchor) =>
+      occurrences(today.date, anchor)
+        .filter((o) => o.at.getTime() > now)
+        .map((o) =>
+          anchor.cleared(today)
+            ? Notifications.cancelScheduledNotificationAsync(o.id)
+            : schedule(anchor, o.id, o.at, today),
+        ),
+    ),
+  );
+
+  if (futureScheduledFor === today.date) return;
+  for (let n = 1; n < DAYS_AHEAD; n++) {
+    const dateKey = shift(today.date, n);
+    await Promise.all(
+      ANCHORS.flatMap((anchor) =>
+        occurrences(dateKey, anchor).map((o) => schedule(anchor, o.id, o.at, null)),
+      ),
+    );
+  }
+  futureScheduledFor = today.date;
+}
