@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api, type CalendarMonth, type ProfileData } from "./api";
 import { useDay } from "./DayContext";
 import { fromKey } from "./dates";
 import { c, f } from "./theme";
-import { Icon, IconButton } from "./ui";
+import { Icon, IconButton, Tap } from "./ui";
 
 const monthName = (key: string, style: "long" | "short" = "long") =>
   new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1).toLocaleDateString(undefined, {
@@ -53,9 +53,9 @@ export function ProfileScreen({ openDay }: { openDay: (date: string) => void }) 
     >
       <Text style={s.h1}>You</Text>
       {error && (
-        <Pressable style={s.error} onPress={load}>
+        <Tap style={s.error} onPress={load}>
           <Text style={s.errorText}>{error}</Text>
-        </Pressable>
+        </Tap>
       )}
       {!data ? (
         !error && <ActivityIndicator color={c.dim} style={s.loading} />
@@ -152,7 +152,7 @@ function Calendar({ today, first, openDay }: { today: string; first: string | nu
         {(data?.days ?? []).map((d) => {
           const on = d.date === selected;
           return (
-            <Pressable
+            <Tap
               key={d.date}
               style={s.cell}
               disabled={d.status === "future"}
@@ -180,7 +180,7 @@ function Calendar({ today, first, openDay }: { today: string; first: string | nu
                 </Text>
               </View>
               <View style={[s.dot, d.workout && s.dotOn]} />
-            </Pressable>
+            </Tap>
           );
         })}
       </View>

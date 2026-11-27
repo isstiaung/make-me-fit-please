@@ -8,7 +8,7 @@ import {
 } from "@expo-google-fonts/hanken-grotesk";
 import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { isConfigured } from "./src/api";
 import { DayProvider } from "./src/DayContext";
@@ -19,7 +19,7 @@ import { EatScreen, HomeScreen, TrainScreen, type Tab } from "./src/screens";
 import { SettingsScreen } from "./src/Settings";
 import { c, f } from "./src/theme";
 import { RestBar } from "./src/Workout";
-import { Icon, type IconName } from "./src/ui";
+import { Icon, type IconName, Tap } from "./src/ui";
 
 export default function App() {
   const [fontsReady] = useFonts({
@@ -90,7 +90,7 @@ function Tabs() {
         {TABS.map((t) => {
           const on = tab === t.id;
           return (
-            <Pressable
+            <Tap
               key={t.id}
               style={s.tab}
               onPress={() => setTab(t.id)}
@@ -102,7 +102,7 @@ function Tabs() {
                 <Icon name={on ? t.iconOn : t.icon} size={22} color={on ? c.accentInk : c.dim} />
               </View>
               <Text style={[s.tabText, on && s.tabTextOn]}>{t.label}</Text>
-            </Pressable>
+            </Tap>
           );
         })}
       </View>

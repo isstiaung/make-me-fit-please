@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -14,7 +13,7 @@ import { fromKey } from "./dates";
 import { Photos } from "./Photos";
 import { sendOnWhatsApp } from "./share";
 import { c, f } from "./theme";
-import { WeekStrip } from "./ui";
+import { WeekStrip, Tap } from "./ui";
 
 const short = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
@@ -75,9 +74,9 @@ export function ProgressScreen() {
     >
       <Text style={s.h1}>Progress</Text>
       {error && (
-        <Pressable style={s.error} onPress={load}>
+        <Tap style={s.error} onPress={load}>
           <Text style={s.errorText}>{error}</Text>
-        </Pressable>
+        </Tap>
       )}
       {!data ? (
         !error && <ActivityIndicator color={c.dim} style={s.loading} />
@@ -219,15 +218,15 @@ function Measurements(props: {
       <View style={s.fields}>
         <Field label="Waist" value={waist} onChange={setWaist} unit="cm" />
         <Field label="Neck" value={neck} onChange={setNeck} unit="cm" />
-        <Pressable
+        <Tap
           style={[s.button, !toNum(waist) && s.off]}
           disabled={!toNum(waist)}
           onPress={async () => {
             if (await props.onSave({ waist_cm: toNum(waist), neck_cm: toNum(neck) })) setWaist("");
           }}
         >
-          <Text style={s.buttonText}>Save</Text>
-        </Pressable>
+          <Text style={[s.buttonText, !toNum(waist) && s.offText]}>Save</Text>
+        </Tap>
       </View>
     </View>
   );
@@ -268,7 +267,7 @@ function Benchmarks(props: { data: Data; onSave: (b: Omit<Benchmark, "date">) =>
           <View style={s.fields}>
             <Field label="Run distance" value={v.run_km} onChange={set("run_km")} unit="km" />
             <Field label="Run time" value={v.run_min} onChange={set("run_min")} unit="min" />
-            <Pressable
+            <Tap
               style={s.button}
               onPress={async () => {
                 const ok = await props.onSave({
@@ -282,13 +281,13 @@ function Benchmarks(props: { data: Data; onSave: (b: Omit<Benchmark, "date">) =>
               }}
             >
               <Text style={s.buttonText}>Save</Text>
-            </Pressable>
+            </Tap>
           </View>
         </>
       ) : (
-        <Pressable style={s.ghost} onPress={() => setOpen(true)}>
+        <Tap style={s.ghost} onPress={() => setOpen(true)}>
           <Text style={s.ghostText}>Log today's test</Text>
-        </Pressable>
+        </Tap>
       )}
     </View>
   );
@@ -313,9 +312,9 @@ function Stake({ data, onSettle }: { data: Data; onSettle: (week: string) => voi
               {w.misses} missed · {w.settled ? "paid" : "not paid"}
             </Text>
           </View>
-          <Pressable style={s.ghost} onPress={() => onSettle(w.week_start)}>
+          <Tap style={s.ghost} onPress={() => onSettle(w.week_start)}>
             <Text style={s.ghostText}>{w.settled ? "Undo" : "Mark paid"}</Text>
-          </Pressable>
+          </Tap>
         </View>
       ))}
       {!weeks.length && <Text style={s.dim}>First miss is free. The second in a row costs ₹400.</Text>}
@@ -351,18 +350,18 @@ function ReviewCard({ data, onWrite }: { data: Data; onWrite: () => Promise<bool
           <Text style={s.body}>{review.change}</Text>
           <Text style={s.label}>Focus</Text>
           <Text style={s.focus}>{review.next_week_focus}</Text>
-          <Pressable style={s.ghost} onPress={() => sendOnWhatsApp(review.message_for_partner)}>
+          <Tap style={s.ghost} onPress={() => sendOnWhatsApp(review.message_for_partner)}>
             <Text style={s.ghostText}>Send summary to the partner</Text>
-          </Pressable>
+          </Tap>
         </>
       )}
-      <Pressable style={[s.button, busy && s.off]} disabled={busy} onPress={write}>
+      <Tap style={[s.button, busy && s.off]} disabled={busy} onPress={write}>
         {busy ? (
           <ActivityIndicator color={c.accentInk} />
         ) : (
           <Text style={s.buttonText}>{isThisWeek ? "Rewrite this week's review" : "Write this week's review"}</Text>
         )}
-      </Pressable>
+      </Tap>
       {!review && <Text style={s.dim}>The coach reads the week, sets next week's targets and says what it changed.</Text>}
     </View>
   );
@@ -418,7 +417,8 @@ const s = StyleSheet.create({
     justifyContent: "center",
   },
   buttonText: { color: c.accentInk, fontSize: 16, fontFamily: f.bold },
-  off: { opacity: 0.4 },
+  off: { backgroundColor: c.line },
+  offText: { color: c.dim },
   ghost: {
     borderColor: c.line,
     borderWidth: 1,

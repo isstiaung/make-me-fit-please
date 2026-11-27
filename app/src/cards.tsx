@@ -7,7 +7,6 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -21,7 +20,7 @@ import type { HealthState } from "./health";
 import { sendOnWhatsApp } from "./share";
 import { briefPhase } from "./briefPhase";
 import { c, f } from "./theme";
-import { Icon } from "./ui";
+import { Icon, Meter, Tap } from "./ui";
 import { Workout } from "./Workout";
 
 export function Restart({ day }: { day: Day }) {
@@ -50,9 +49,9 @@ export function Body(props: { day: Day; health: HealthState; onConnect: () => vo
         <Text style={s.body}>
           Connect Health Connect to bring in sleep and steps from your watch, so you never type them.
         </Text>
-        <Pressable style={s.button} onPress={onConnect}>
+        <Tap style={s.button} onPress={onConnect}>
           <Text style={s.buttonText}>Connect</Text>
-        </Pressable>
+        </Tap>
       </View>
     );
   }
@@ -146,9 +145,9 @@ export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: D
             <Text style={s.body}>Where are you training today?</Text>
             <View style={s.chips}>
               {(["gym", "home", "park"] as const).map((place) => (
-                <Pressable key={place} style={s.swapChip} onPress={() => fetchBrief({ place })}>
+                <Tap key={place} style={s.swapChip} onPress={() => fetchBrief({ place })}>
                   <Text style={s.chipText}>{PLACE[place]}</Text>
-                </Pressable>
+                </Tap>
               ))}
             </View>
           </>
@@ -188,13 +187,13 @@ export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: D
               {(["home", "gym", "park"] as const)
                 .filter((place) => place !== b.session.place)
                 .map((place) => (
-                  <Pressable key={place} style={s.swapChip} onPress={() => confirmSwap({ place })}>
+                  <Tap key={place} style={s.swapChip} onPress={() => confirmSwap({ place })}>
                     <Text style={s.chipText}>{PLACE[place]}</Text>
-                  </Pressable>
+                  </Tap>
                 ))}
-              <Pressable style={s.swapChip} onPress={() => confirmSwap({ short: true })}>
+              <Tap style={s.swapChip} onPress={() => confirmSwap({ short: true })}>
                 <Text style={s.chipText}>30 minutes</Text>
-              </Pressable>
+              </Tap>
             </View>
           )}
         </View>
@@ -239,7 +238,7 @@ export function CloseDay({ day, onPick }: { day: Day; onPick: (type: DayType | n
         const rule = day.close_options.find((c) => c.type === o.type);
         const blocked = !on && rule != null && !rule.allowed;
         return (
-          <Pressable
+          <Tap
             key={o.type}
             style={[s.option, on && s.optionOn, blocked && s.optionBlocked]}
             disabled={blocked || day.locked}
@@ -253,7 +252,7 @@ export function CloseDay({ day, onPick }: { day: Day; onPick: (type: DayType | n
                   ? `${o.detail} · ${Math.max(floorsLeft, 0)} left this week`
                   : o.detail}
             </Text>
-          </Pressable>
+          </Tap>
         );
       })}
       {day.status === "open" && <Text style={s.dim}>Anything less than the emergency floor is a miss.</Text>}
@@ -262,9 +261,9 @@ export function CloseDay({ day, onPick }: { day: Day; onPick: (type: DayType | n
       )}
       {day.status === "miss" && <Text style={[s.dim, s.warnText]}>Counted as a miss.</Text>}
       {day.day_type && (
-        <Pressable style={s.swapChip} onPress={() => sendOnWhatsApp(dayMessage(day))}>
+        <Tap style={s.swapChip} onPress={() => sendOnWhatsApp(dayMessage(day))}>
           <Text style={s.chipText}>Send today to the partner</Text>
-        </Pressable>
+        </Tap>
       )}
     </View>
   );
@@ -302,16 +301,16 @@ export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => Prom
             onSubmitEditing={save}
             autoFocus={editing}
           />
-          <Pressable style={s.button} onPress={save}>
+          <Tap style={s.button} onPress={save}>
             <Text style={s.buttonText}>Save</Text>
-          </Pressable>
+          </Tap>
         </View>
       </View>
     );
   }
 
   return (
-    <Pressable
+    <Tap
       style={s.card}
       onPress={() => {
         setValue(String(day.weight_kg));
@@ -333,7 +332,7 @@ export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => Prom
           </View>
         )}
       </View>
-    </Pressable>
+    </Tap>
   );
 }
 
@@ -341,54 +340,25 @@ export function Progress({ day, kcalTarget }: { day: Day; kcalTarget: number }) 
   const proteinLeft = day.targets.protein_g - day.totals.protein_g;
   const kcalLeft = kcalTarget - day.totals.kcal;
   return (
-    <View style={s.card}>
-      <Bar
-        title="Protein"
+    <View style={[s.card, s.sheet]}>
+      <Meter
+        icon="food-drumstick-outline"
+        label="Protein"
         value={day.totals.protein_g}
         target={day.targets.protein_g}
-        unit="g"
+        display={`${day.totals.protein_g} / ${day.targets.protein_g}g`}
         caption={proteinLeft > 0 ? `${proteinLeft}g to go` : "Target hit"}
-        over={false}
       />
-      <View style={s.gap} />
-      <Bar
-        title="Calories"
+      <View style={s.sheetRule} />
+      <Meter
+        icon="fire"
+        label="Calories"
         value={day.totals.kcal}
         target={kcalTarget}
-        unit=""
-        caption={kcalLeft >= 0 ? `${kcalLeft} left` : `${-kcalLeft} over`}
-        over={kcalLeft < 0}
+        display={`${day.totals.kcal.toLocaleString()} / ${kcalTarget.toLocaleString()}`}
+        caption={kcalLeft >= 0 ? `${kcalLeft.toLocaleString()} left today` : `${(-kcalLeft).toLocaleString()} over today`}
+        capIsLimit
       />
-    </View>
-  );
-}
-
-export function Bar(props: {
-  title: string;
-  value: number;
-  target: number;
-  unit: string;
-  caption: string;
-  over: boolean;
-}) {
-  const pct = Math.min(100, Math.round((props.value / props.target) * 100));
-  return (
-    <View>
-      <View style={s.rowBetween}>
-        <Text style={s.cardTitle}>{props.title}</Text>
-        <Text style={[s.dim, props.over && s.warnText]}>{props.caption}</Text>
-      </View>
-      <Text style={s.mid}>
-        {props.value}
-        <Text style={s.unit}>
-          {" "}
-          / {props.target}
-          {props.unit}
-        </Text>
-      </Text>
-      <View style={s.track}>
-        <View style={[s.fill, { width: `${pct}%` }, props.over && s.fillOver]} />
-      </View>
     </View>
   );
 }
@@ -397,16 +367,27 @@ export function Checklist({ day, onToggle }: { day: Day; onToggle: (key: string)
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>Protein checklist</Text>
-      <View style={s.chips}>
+      <View style={s.grid}>
         {day.checklist.map((item) => (
-          <Pressable
+          <Tap
             key={item.key}
-            style={[s.chip, item.done && s.chipOn]}
+            style={[s.gridItem, item.done && s.chipOn]}
             onPress={() => onToggle(item.key)}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: item.done }}
           >
-            <Text style={[s.chipText, item.done && s.chipTextOn]}>{item.label}</Text>
-            <Text style={[s.chipSub, item.done && s.chipTextOn]}>{item.protein_g}g</Text>
-          </Pressable>
+            <View style={s.flex}>
+              <Text style={[s.chipText, item.done && s.chipTextOn]} numberOfLines={1}>
+                {item.label}
+              </Text>
+              <Text style={[s.chipSub, item.done && s.chipTextOn]}>{item.protein_g}g protein</Text>
+            </View>
+            <Icon
+              name={item.done ? "check-circle" : "plus-circle-outline"}
+              size={22}
+              color={item.done ? c.accentInk : c.dim}
+            />
+          </Tap>
         ))}
       </View>
     </View>
@@ -426,7 +407,7 @@ export function Habits({ day, onToggle }: { day: Day; onToggle: (key: string) =>
         </Text>
       </View>
       {day.habits.map((h, n) => (
-        <Pressable
+        <Tap
           key={h.key}
           style={[s.habit, n > 0 && s.habitRule]}
           onPress={() => onToggle(h.key)}
@@ -443,7 +424,7 @@ export function Habits({ day, onToggle }: { day: Day; onToggle: (key: string) =>
             <Text style={s.entryName}>{h.label}</Text>
             {!!h.detail && <Text style={s.dim}>{h.detail}</Text>}
           </View>
-        </Pressable>
+        </Tap>
       ))}
     </View>
   );
@@ -510,16 +491,20 @@ export function LogBox(props: {
         editable={!busy}
       />
       <View style={s.row}>
-        <Pressable style={[s.button, s.buttonGhost]} onPress={photo} disabled={busy}>
+        <Tap style={[s.button, s.buttonGhost]} onPress={photo} disabled={busy}>
           <Text style={s.buttonGhostText}>Photo</Text>
-        </Pressable>
-        <Pressable
+        </Tap>
+        <Tap
           style={[s.button, s.flex, (!text.trim() || busy) && s.buttonOff]}
           onPress={() => send({ text: text.trim() })}
           disabled={!text.trim() || busy}
         >
-          {busy ? <ActivityIndicator color={c.accentInk} /> : <Text style={s.buttonText}>Log</Text>}
-        </Pressable>
+          {busy ? (
+            <ActivityIndicator color={c.dim} />
+          ) : (
+            <Text style={[s.buttonText, !text.trim() && s.buttonTextOff]}>Log</Text>
+          )}
+        </Tap>
       </View>
       {note && <Text style={s.note}>{note}</Text>}
     </View>
@@ -576,12 +561,12 @@ export function Entries(props: {
                 placeholderTextColor={c.dim}
                 accessibilityLabel="Calories"
               />
-              <Pressable style={s.swapChip} onPress={save}>
+              <Tap style={s.swapChip} onPress={save}>
                 <Text style={s.chipText}>Save</Text>
-              </Pressable>
+              </Tap>
             </View>
           ) : (
-            <Pressable
+            <Tap
               style={s.right}
               hitSlop={8}
               disabled={day.locked}
@@ -590,9 +575,9 @@ export function Entries(props: {
             >
               <Text style={s.entryName}>{Math.round(e.protein_g)}g</Text>
               <Text style={s.dim}>{e.kcal} kcal</Text>
-            </Pressable>
+            </Tap>
           )}
-          <Pressable
+          <Tap
             hitSlop={10}
             onPress={() =>
               Alert.alert("Remove entry?", e.description, [
@@ -602,7 +587,7 @@ export function Entries(props: {
             }
           >
             <Text style={s.remove}>×</Text>
-          </Pressable>
+          </Tap>
         </View>
       ))}
     </View>
@@ -728,7 +713,24 @@ export const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  buttonOff: { opacity: 0.4 },
+  // A disabled button is a quiet outline, not a faded marigold, which reads as muddy on indigo.
+  buttonOff: { backgroundColor: c.line },
+  buttonTextOff: { color: c.dim },
+  sheet: { gap: 0, paddingVertical: 6 },
+  sheetRule: { height: StyleSheet.hairlineWidth, backgroundColor: c.line },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  gridItem: {
+    width: "48%",
+    flexGrow: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderColor: c.line,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    minHeight: 60,
+  },
   buttonText: { color: c.accentInk, fontSize: 16, fontFamily: f.bold },
   buttonGhost: { backgroundColor: "transparent", borderColor: c.line, borderWidth: 1 },
   buttonGhostText: { color: c.text, fontSize: 16, fontFamily: f.semi },

@@ -1,15 +1,18 @@
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useEffect, useState } from "react";
-import { Alert, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, type Day } from "./api";
+import { useDay } from "./DayContext";
 import { fromKey } from "./dates";
+import { guessSet } from "./guess";
 import { adjustRest, startRest, stopRest, useRest } from "./rest";
 import { c, f } from "./theme";
-import { Icon } from "./ui";
+import { Icon, Tap } from "./ui";
 
 type Exercise = NonNullable<Day["brief"]>["session"]["exercises"][number];
 type Logged = Day["session_sets"][number];
 type Props = { day: Day; onChange: (day: Day) => void; onError: (message: string) => void };
+type SetInput = Parameters<typeof api.setDone>[1];
 
 const PLACE = { gym: "Gym", home: "Home", park: "Park", anywhere: "Anywhere" } as const;
 const KEEP_AWAKE = "workout";
@@ -97,9 +100,9 @@ export function Workout({ day, onChange, onError }: Props) {
               {p.done >= p.needed_for_full ? ", enough for a full day" : `, ${p.needed_for_full} needed for a full day`}
             </Text>
           </View>
-          <Pressable style={s.finish} onPress={finish}>
+          <Tap style={s.finish} onPress={finish}>
             <Text style={s.finishText}>Finish</Text>
-          </Pressable>
+          </Tap>
         </View>
       )}
 
@@ -112,9 +115,9 @@ export function Workout({ day, onChange, onError }: Props) {
             <Stat value={volume ? `${Math.round(volume).toLocaleString()} kg` : "–"} label="lifted" />
           </View>
           {!day.locked && (
-            <Pressable style={s.ghost} onPress={() => act(() => api.startWorkout(day.date))}>
+            <Tap style={s.ghost} onPress={() => act(() => api.startWorkout(day.date))}>
               <Text style={s.ghostText}>Resume to add or fix sets</Text>
-            </Pressable>
+            </Tap>
           )}
         </View>
       )}
@@ -132,16 +135,16 @@ export function Workout({ day, onChange, onError }: Props) {
       ))}
 
       {status === "planned" && !day.locked && (
-        <Pressable style={s.start} onPress={() => act(() => api.startWorkout(day.date))}>
+        <Tap style={s.start} onPress={() => act(() => api.startWorkout(day.date))}>
           <Icon name="play" size={22} color={c.accentInk} />
           <Text style={s.startText}>Start workout</Text>
-        </Pressable>
+        </Tap>
       )}
       {status === "active" && (
-        <Pressable style={s.start} onPress={finish}>
+        <Tap style={s.start} onPress={finish}>
           <Icon name="flag-checkered" size={22} color={c.accentInk} />
           <Text style={s.startText}>Finish workout</Text>
-        </Pressable>
+        </Tap>
       )}
     </View>
   );
@@ -211,30 +214,22 @@ function SetRow(props: Props & { index: number; exercise: Exercise; set: number;
   const [reps, setReps] = useState<string | null>(null);
   const kgText = kg ?? (guessKg != null ? String(guessKg) : "");
   const repsText = reps ?? (Number.isFinite(guessReps) ? String(guessReps) : "");
-  const [busy, setBusy] = useState(false);
+  const { run } = useDay();
 
-  const toggle = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      props.onChange(
-        await api.setDone(day.date, {
-          exercise: index,
-          set,
-          done: !done,
-          reps: isCounted ? num(repsText) : null,
-          weight_kg: isCounted ? num(kgText) : null,
-        }),
-      );
-      if (!done) {
-        const last = set === exercise.sets - 1;
-        startRest(restFor(exercise), last ? "Next exercise" : `${exercise.name}, set ${set + 2}`);
-      }
-    } catch (e) {
-      props.onError((e as Error).message);
-    } finally {
-      setBusy(false);
+  // The tick shows and the rest starts at once; saving happens behind it.
+  const toggle = () => {
+    const input: SetInput = {
+      exercise: index,
+      set,
+      done: !done,
+      reps: isCounted ? num(repsText) : null,
+      weight_kg: isCounted ? num(kgText) : null,
+    };
+    if (!done) {
+      const last = set === exercise.sets - 1;
+      startRest(restFor(exercise), last ? "Next exercise" : `${exercise.name}, set ${set + 2}`);
     }
+    run(() => api.setDone(day.date, input), (d) => guessSet(d, input));
   };
 
   return (
@@ -274,7 +269,7 @@ function SetRow(props: Props & { index: number; exercise: Exercise; set: number;
       ) : (
         <Text style={[s.timed, s.flex]}>{exercise.target}</Text>
       )}
-      <Pressable
+      <Tap
         style={[s.tick, done && s.tickOn]}
         onPress={toggle}
         hitSlop={6}
@@ -283,7 +278,7 @@ function SetRow(props: Props & { index: number; exercise: Exercise; set: number;
         accessibilityLabel={`Set ${set + 1} of ${exercise.name}`}
       >
         <Icon name="check-bold" size={22} color={done ? c.accentInk : c.dim} />
-      </Pressable>
+      </Tap>
     </View>
   );
 }
@@ -311,15 +306,15 @@ export function RestBar() {
             Rest, then {rest.label}
           </Text>
         </View>
-        <Pressable style={s.restButton} onPress={() => adjustRest(-15)} accessibilityLabel="15 seconds less">
+        <Tap style={s.restButton} onPress={() => adjustRest(-15)} accessibilityLabel="15 seconds less">
           <Text style={s.restButtonText}>-15</Text>
-        </Pressable>
-        <Pressable style={s.restButton} onPress={() => adjustRest(15)} accessibilityLabel="15 seconds more">
+        </Tap>
+        <Tap style={s.restButton} onPress={() => adjustRest(15)} accessibilityLabel="15 seconds more">
           <Text style={s.restButtonText}>+15</Text>
-        </Pressable>
-        <Pressable style={[s.restButton, s.restSkip]} onPress={stopRest}>
+        </Tap>
+        <Tap style={[s.restButton, s.restSkip]} onPress={stopRest}>
           <Text style={[s.restButtonText, s.restSkipText]}>Skip</Text>
-        </Pressable>
+        </Tap>
       </View>
     </View>
   );

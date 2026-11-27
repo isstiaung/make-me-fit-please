@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Day } from "./api";
 import { toKey } from "./dates";
 import { connectHealth, healthState, syncHealth, type HealthState } from "./health";
@@ -15,8 +15,11 @@ type Value = {
   error: string | null;
   setError: (message: string | null) => void;
   reload: () => Promise<void>;
-  /** Runs a change against the backend; on failure keeps the last good day and shows the reason. */
-  run: (action: () => Promise<Day>) => Promise<void>;
+  /**
+   * Runs a change against the backend. With `guess`, the screen shows the expected result at
+   * once and the backend's answer replaces it when it arrives; on failure the day is reloaded.
+   */
+  run: (action: () => Promise<Day>, guess?: (day: Day) => Day) => Promise<void>;
   health: HealthState;
   connectHealth: () => Promise<void>;
   /** Re-reads reminder settings and reschedules; called after Settings changes them. */
@@ -90,14 +93,24 @@ export function DayProvider({ children }: { children: ReactNode }) {
     refreshWidget(day);
   }, [day, remindersReady]);
 
-  const run = useCallback(async (action: () => Promise<Day>) => {
-    try {
-      setDay(await action());
-      setError(null);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }, []);
+  // Counts changes in flight. An answer is only shown if no newer change has started since,
+  // so a slow reply to an earlier tap can never undo a later one on screen.
+  const latest = useRef(0);
+  const run = useCallback(
+    async (action: () => Promise<Day>, guess?: (day: Day) => Day) => {
+      const mine = ++latest.current;
+      if (guess) setDay((current) => (current ? guess(current) : current));
+      try {
+        const result = await action();
+        if (mine === latest.current) setDay(result);
+        setError(null);
+      } catch (e) {
+        setError((e as Error).message);
+        if (guess && mine === latest.current) load(date);
+      }
+    },
+    [date, load],
+  );
 
   return (
     <Ctx.Provider

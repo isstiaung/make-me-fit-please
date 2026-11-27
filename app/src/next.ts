@@ -2,24 +2,36 @@ import type { Day } from "./api";
 
 const TYPE_LABEL = { full: "Full day", light: "Light day", floor: "Emergency floor" } as const;
 
-export type NextStep = { text: string; go: "home" | "train" | "eat" };
+export type NextStep = { text: string; detail: string; go: "home" | "train" | "eat" };
 
-/** The one thing to do next and where it is done. Used by Home and the widget. */
+/** The one thing to do next and where it is done. The headline stays short; the detail carries the rest. */
 export function nextStep(day: Day, now: Date): NextStep {
   const hour = now.getHours() + now.getMinutes() / 60;
-  if (day.day_type) return { text: `Day kept: ${TYPE_LABEL[day.day_type]}`, go: "home" };
-  if (day.weight_kg == null) return { text: "Weigh in", go: "home" };
-  if (!day.brief) return { text: "Get today's plan", go: "train" };
+  if (day.day_type) return { text: "Day kept", detail: TYPE_LABEL[day.day_type], go: "home" };
+  if (day.weight_kg == null) return { text: "Weigh in", detail: "Then your plan for today is written", go: "home" };
+  if (!day.brief) return { text: "Get your plan", detail: "Say where you are training today", go: "train" };
   const p = day.session_progress;
-  if (hour < 12 && p.done < p.needed_for_full) return { text: `Train: ${day.brief.session.title}`, go: "train" };
+  const train: NextStep = {
+    text: day.workout.status === "active" ? "Keep training" : "Train",
+    detail: `${day.brief.session.title}, ${p.done} of ${p.planned} sets done`,
+    go: "train",
+  };
+  if (day.workout.status === "active") return train;
+  if (hour < 12 && day.workout.status === "planned") return train;
   const left = day.targets.protein_g - day.totals.protein_g;
-  if (hour >= 21) return { text: "Close the day", go: "home" };
-  if (left > 0) return { text: `${left}g protein to go`, go: "eat" };
-  if (p.done < p.needed_for_full) return { text: `Train: ${day.brief.session.title}`, go: "train" };
-  return { text: "All done. Close the day tonight", go: "home" };
+  if (hour >= 21) return { text: "Close the day", detail: "Pick full, light or floor below", go: "home" };
+  if (left > 0) return { text: `${left}g protein`, detail: "Still to eat today", go: "eat" };
+  if (day.workout.status === "planned") return train;
+  return { text: "All done", detail: "Close the day tonight", go: "home" };
 }
 
-export const nextAction = (day: Day, now: Date) => nextStep(day, now).text;
+/** One line for the widget. */
+export const nextAction = (day: Day, now: Date) => {
+  const step = nextStep(day, now);
+  return step.text === "Train" || step.text.endsWith("protein") || step.text === "Day kept"
+    ? `${step.text}: ${step.detail.split(",")[0]}`.replace("protein: Still to eat today", "protein to go")
+    : step.text;
+};
 
 export function standingLine(day: Day): { text: string; warn: boolean } {
   const { streak, misses_before_today, started } = day.standing;

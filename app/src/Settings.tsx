@@ -1,13 +1,13 @@
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { api, type ChecklistDef, type ReminderId, type Rules, type Settings } from "./api";
 import { openAppSettings, setPhoneAlarm } from "./alarm";
 import { useDay } from "./DayContext";
 import { fromKey } from "./dates";
 import { c, f } from "./theme";
-import { IconButton } from "./ui";
+import { IconButton, Tap } from "./ui";
 
 const day = (key: string) =>
   fromKey(key).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
@@ -92,9 +92,9 @@ function Card(props: { title: string; hint?: string; children: ReactNode; onSave
       {props.hint && <Text style={s.dim}>{props.hint}</Text>}
       {props.children}
       {props.onSave && (
-        <Pressable style={s.button} onPress={props.onSave}>
+        <Tap style={s.button} onPress={props.onSave}>
           <Text style={s.buttonText}>{props.saveLabel ?? "Save"}</Text>
-        </Pressable>
+        </Tap>
       )}
     </View>
   );
@@ -207,7 +207,7 @@ function RemindersCard({ data, save }: CardProps) {
           The wake-up reminder plays on your alarm volume, so it sounds on silent and vibrate. Only a Clock alarm is
           certain to ring through Do Not Disturb and keep ringing until you turn it off, so set one as well.
         </Text>
-        <Pressable
+        <Tap
           style={s.ghost}
           onPress={async () => {
             const match = v.wake.time.trim().match(/^(\d{1,2})[:.](\d{2})$/);
@@ -216,10 +216,10 @@ function RemindersCard({ data, save }: CardProps) {
           }}
         >
           <Text style={s.ghostText}>Set a Clock alarm for {v.wake.time}</Text>
-        </Pressable>
-        <Pressable style={s.ghost} onPress={openAppSettings}>
+        </Tap>
+        <Tap style={s.ghost} onPress={openAppSettings}>
           <Text style={s.ghostText}>Allow it through Do Not Disturb</Text>
-        </Pressable>
+        </Tap>
         <Text style={s.dim}>
           In the settings that open: Notifications, then Wake-up alarm, then turn on Override Do Not Disturb.
         </Text>
@@ -303,9 +303,9 @@ function ChecklistCard({ data, save }: CardProps) {
         <View key={n} style={s.item}>
           <View style={s.row}>
             <TextInput style={[s.input, s.flex]} value={r.label} onChangeText={(label) => update(n, { label })} placeholder="Name" placeholderTextColor={c.dim} />
-            <Pressable hitSlop={8} onPress={() => setRows(rows.filter((_, i) => i !== n))} accessibilityLabel={`Remove ${r.label}`}>
+            <Tap hitSlop={8} onPress={() => setRows(rows.filter((_, i) => i !== n))} accessibilityLabel={`Remove ${r.label}`}>
               <Text style={s.remove}>×</Text>
-            </Pressable>
+            </Tap>
           </View>
           <View style={s.row}>
             <View style={s.flex2}>
@@ -317,9 +317,9 @@ function ChecklistCard({ data, save }: CardProps) {
         </View>
       ))}
       {rows.length < 10 && (
-        <Pressable style={s.ghost} onPress={() => setRows([...rows, { key: "", label: "", quantity: "", protein_g: "", kcal: "" }])}>
+        <Tap style={s.ghost} onPress={() => setRows([...rows, { key: "", label: "", quantity: "", protein_g: "", kcal: "" }])}>
           <Text style={s.ghostText}>Add an item</Text>
-        </Pressable>
+        </Tap>
       )}
     </Card>
   );
@@ -338,17 +338,17 @@ function HabitsCard({ data, save }: CardProps) {
         <View key={n} style={s.item}>
           <View style={s.row}>
             <TextInput style={[s.input, s.flex]} value={r.label} onChangeText={(label) => update(n, { label })} placeholder="Name" placeholderTextColor={c.dim} />
-            <Pressable hitSlop={8} onPress={() => setRows(rows.filter((_, i) => i !== n))} accessibilityLabel={`Remove ${r.label}`}>
+            <Tap hitSlop={8} onPress={() => setRows(rows.filter((_, i) => i !== n))} accessibilityLabel={`Remove ${r.label}`}>
               <Text style={s.remove}>×</Text>
-            </Pressable>
+            </Tap>
           </View>
           <TextInput style={s.input} value={r.detail} onChangeText={(detail) => update(n, { detail })} placeholder="Detail, for example what to take" placeholderTextColor={c.dim} />
         </View>
       ))}
       {rows.length < 12 && (
-        <Pressable style={s.ghost} onPress={() => setRows([...rows, { key: "", label: "", detail: "" }])}>
+        <Tap style={s.ghost} onPress={() => setRows([...rows, { key: "", label: "", detail: "" }])}>
           <Text style={s.ghostText}>Add a habit</Text>
-        </Pressable>
+        </Tap>
       )}
     </Card>
   );
@@ -375,9 +375,9 @@ function BackupCard() {
       title="Backup"
       hint="Everything on record as one file: days, food, sessions, measurements, reviews, settings and your imported workout history. Save it to Drive or email it to yourself. Progress photos are not included; they live only on this phone."
     >
-      <Pressable style={s.ghost} onPress={run} disabled={state === "busy"}>
+      <Tap style={s.ghost} onPress={run} disabled={state === "busy"}>
         <Text style={s.ghostText}>{state === "busy" ? "Preparing the file" : "Export my data"}</Text>
-      </Pressable>
+      </Tap>
       {state === "failed" && <Text style={s.errorText}>The export did not finish. Check your connection and try again.</Text>}
     </Card>
   );
@@ -418,9 +418,9 @@ function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void 
       {data.rules_pending && (
         <View style={s.pending}>
           <Text style={s.body}>A change is waiting and starts on {day(data.rules_pending.from)}. The numbers below are the new ones.</Text>
-          <Pressable style={s.ghost} onPress={onCancel}>
+          <Tap style={s.ghost} onPress={onCancel}>
             <Text style={s.ghostText}>Cancel the change</Text>
-          </Pressable>
+          </Tap>
         </View>
       )}
       <Text style={s.label}>To close a day</Text>

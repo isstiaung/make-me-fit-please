@@ -1,9 +1,10 @@
 import { Directory, File, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Image, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Image, Platform, StyleSheet, Text, View } from "react-native";
 import { fromKey } from "./dates";
 import { c, f } from "./theme";
+import { Tap } from "./ui";
 
 // Progress photos never leave the phone: they are kept in the app's private folder and are
 // not uploaded, backed up to the server or shown on the partner page.
@@ -83,9 +84,9 @@ export function Photos({ today }: { today: string }) {
               )}
               {set.length > 1 && last && <Frame key={`${last.uri}:${version}`} photo={last} caption="Latest" />}
             </View>
-            <Pressable style={s.button} onPress={() => take(angle)}>
+            <Tap style={s.button} onPress={() => take(angle)}>
               <Text style={s.buttonText}>Take {angle} photo</Text>
-            </Pressable>
+            </Tap>
           </View>
         );
       })}

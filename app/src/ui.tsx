@@ -1,10 +1,16 @@
 // Shared pieces of the visual language: icons, the week strip and meters.
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { useEffect, useRef, type ComponentProps } from "react";
-import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Pressable, StyleSheet, Text, View, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import type { Day } from "./api";
 import { fromKey } from "./dates";
 import { c, f } from "./theme";
+
+/** Every tappable thing: dims the instant it is pressed, so a tap is always acknowledged. */
+export function Tap({ style, ...rest }: Omit<PressableProps, "style"> & { style?: StyleProp<ViewStyle> }) {
+  return <Pressable {...rest} style={({ pressed }) => [style, pressed && !rest.disabled && tapPressed]} />;
+}
+const tapPressed: ViewStyle = { opacity: 0.55 };
 
 export type IconName = ComponentProps<typeof MaterialCommunityIcons>["name"];
 
@@ -15,7 +21,7 @@ export function Icon(props: { name: IconName; size?: number; color?: string }) {
 /** A round button holding one icon. */
 export function IconButton(props: { name: IconName; onPress: () => void; label: string; disabled?: boolean; filled?: boolean }) {
   return (
-    <Pressable
+    <Tap
       style={[u.iconButton, props.filled && u.iconButtonFilled, props.disabled && u.faded]}
       onPress={props.onPress}
       disabled={props.disabled}
@@ -24,7 +30,7 @@ export function IconButton(props: { name: IconName; onPress: () => void; label: 
       accessibilityLabel={props.label}
     >
       <Icon name={props.name} size={22} color={props.filled ? c.accentInk : c.text} />
-    </Pressable>
+    </Tap>
   );
 }
 
@@ -39,7 +45,7 @@ export function WeekStrip(props: { week: Day["week"]; selected: string; onSelect
         const on = d.date === props.selected;
         const future = d.status === "future";
         return (
-          <Pressable
+          <Tap
             key={d.date}
             style={u.weekDay}
             disabled={future}
@@ -63,7 +69,7 @@ export function WeekStrip(props: { week: Day["week"]; selected: string; onSelect
               {d.status === "miss" && <Icon name="close-thick" size={14} color={c.bg} />}
             </View>
             <View style={[u.marker, on && u.markerOn]} />
-          </Pressable>
+          </Tap>
         );
       })}
     </View>
@@ -90,7 +96,7 @@ export function Meter(props: {
     Animated.timing(width, { toValue: share, duration: 350, useNativeDriver: false }).start();
   }, [share, width]);
   return (
-    <Pressable style={u.meter} onPress={props.onPress} disabled={!props.onPress}>
+    <Tap style={u.meter} onPress={props.onPress} disabled={!props.onPress}>
       <View style={u.meterTop}>
         <Icon name={props.icon} size={20} color={done ? c.accent : c.dim} />
         <Text style={u.meterLabel}>{props.label}</Text>
@@ -107,7 +113,7 @@ export function Meter(props: {
         />
       </View>
       {props.caption && <Text style={[u.caption, over && u.warn]}>{props.caption}</Text>}
-    </Pressable>
+    </Tap>
   );
 }
 

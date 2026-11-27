@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -26,9 +25,10 @@ import {
 } from "./cards";
 import { useDay } from "./DayContext";
 import { label, longDate, shift } from "./dates";
+import { guessChecklist, guessHabit } from "./guess";
 import { nextStep } from "./next";
 import { c, f } from "./theme";
-import { Icon, IconButton, Meter, WeekStrip } from "./ui";
+import { Icon, IconButton, Meter, WeekStrip, Tap } from "./ui";
 
 export type Tab = "home" | "train" | "eat" | "progress" | "you";
 
@@ -63,10 +63,10 @@ function DayScreen(props: { title?: string; right?: ReactNode; children: (day: D
           {props.right}
         </View>
         {error && (
-          <Pressable style={s.error} onPress={reload}>
+          <Tap style={s.error} onPress={reload}>
             <Text style={s.errorText}>{error}</Text>
             <Text style={s.errorHint}>Tap to retry</Text>
-          </Pressable>
+          </Tap>
         )}
         {day ? props.children(day) : !error && <ActivityIndicator color={c.dim} style={s.loading} />}
       </ScrollView>
@@ -102,7 +102,7 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
             {isToday && <Restart day={day} />}
 
             {isToday && day.due.is_sunday && (day.due.measurements || day.due.review || day.due.benchmarks) && (
-              <Pressable style={[s.card, h.sunday]} onPress={() => go("progress")}>
+              <Tap style={[s.card, h.sunday]} onPress={() => go("progress")}>
                 <View style={s.flex}>
                   <Text style={h.connectTitle}>Sunday review</Text>
                   <Text style={s.dim}>
@@ -119,19 +119,24 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
                   </Text>
                 </View>
                 <Icon name="chevron-right" size={22} color={c.accent} />
-              </Pressable>
+              </Tap>
             )}
 
             {isToday && (
-              <Pressable style={h.hero} onPress={() => next.go !== "home" && go(next.go)} disabled={next.go === "home"}>
+              <Tap style={h.hero} onPress={() => next.go !== "home" && go(next.go)} disabled={next.go === "home"}>
                 <View style={s.flex}>
                   <Text style={h.heroLabel}>{day.day_type ? "Today" : "Next"}</Text>
-                  <Text style={h.heroText}>{next.text}</Text>
+                  <Text style={h.heroText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
+                    {next.text}
+                  </Text>
+                  <Text style={h.heroDetail} numberOfLines={2}>
+                    {next.detail}
+                  </Text>
                 </View>
                 {next.go !== "home" && (
                   <IconButton filled name="arrow-right" label={`Go to ${next.go}`} onPress={() => go(next.go)} />
                 )}
-              </Pressable>
+              </Tap>
             )}
 
             <Weight day={day} onSave={(kg) => run(() => api.setWeight(date, kg))} />
@@ -169,14 +174,14 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
               />
               <View style={h.rule} />
               {health === "needs_permission" && isToday ? (
-                <Pressable style={h.connect} onPress={connectHealth}>
+                <Tap style={h.connect} onPress={connectHealth}>
                   <Icon name="watch-variant" size={20} color={c.accent} />
                   <View style={s.flex}>
                     <Text style={h.connectTitle}>Connect your watch</Text>
                     <Text style={s.dim}>Brings in sleep and steps from your watch, so you never type them.</Text>
                   </View>
                   <Icon name="chevron-right" size={20} color={c.dim} />
-                </Pressable>
+                </Tap>
               ) : (
                 <>
                   <Meter
@@ -199,7 +204,7 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
               )}
             </View>
 
-            <Habits day={day} onToggle={(key) => run(() => api.toggleHabit(date, key))} />
+            <Habits day={day} onToggle={(key) => run(() => api.toggleHabit(date, key), (d) => guessHabit(d, key))} />
 
             <CloseDay day={day} onPick={(type) => run(() => api.closeDay(date, type))} />
           </>
@@ -234,7 +239,7 @@ export function EatScreen() {
       {(day) => (
         <>
           <Progress day={day} kcalTarget={isToday ? day.week_budget.suggested_today_kcal : day.targets.kcal} />
-          <Checklist day={day} onToggle={(key) => run(() => api.toggleChecklist(date, key))} />
+          <Checklist day={day} onToggle={(key) => run(() => api.toggleChecklist(date, key), (d) => guessChecklist(d, key))} />
           <LogBox date={date} onLogged={setDay} onError={setError} />
           <Entries
             day={day}
@@ -252,9 +257,11 @@ const h = StyleSheet.create({
   title: { color: c.text, fontSize: 44, lineHeight: 46, fontFamily: f.display, letterSpacing: 0.3 },
   date: { color: c.dim, fontSize: 14, fontFamily: f.medium },
   strip: { gap: 10, alignItems: "stretch", paddingBottom: 4 },
-  hero: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12 },
+  hero: { flexDirection: "row", alignItems: "center", gap: 12, paddingTop: 12, paddingBottom: 16 },
   heroLabel: { color: c.accent, fontSize: 15, fontFamily: f.bold },
-  heroText: { color: c.text, fontSize: 56, lineHeight: 56, fontFamily: f.display, letterSpacing: 0.2, paddingTop: 4 },
+  // The line height leaves room for descenders, so the headline never runs into what is below it.
+  heroText: { color: c.text, fontSize: 60, lineHeight: 68, fontFamily: f.display, letterSpacing: 0.2 },
+  heroDetail: { color: c.dim, fontSize: 15, lineHeight: 20, fontFamily: f.medium },
   sheet: { gap: 0, paddingVertical: 6 },
   sunday: { flexDirection: "row", alignItems: "center", gap: 12, borderColor: c.accent, borderWidth: 1 },
   rule: { height: StyleSheet.hairlineWidth, backgroundColor: c.line },
