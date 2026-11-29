@@ -8,8 +8,9 @@ import { Config, profileText, type Rules } from "./config";
 import { renderPage, type PageDay } from "./page";
 import { hevyRoutes, pastLifts } from "./hevy";
 import { renderTestsPage, TEST_KEYS } from "./checklist";
+import { daySupplements, supplementRoutes } from "./supplements";
 import { historyRoutes } from "./history";
-import { guessesLeft, passValue, PIN_COOKIE, PIN_REMEMBER_DAYS, PIN_WINDOW_MINUTES, readCookie, renderPinPage, sameText } from "./pin";
+import { doorState, guessesLeft, passValue, type DoorState, PIN_COOKIE, PIN_REMEMBER_DAYS, PIN_WINDOW_MINUTES, readCookie, renderPinPage, sameText } from "./pin";
 import { maintenanceState } from "./maintenance";
 import { profileRoutes } from "./profile";
 import { describeDay, loadLedger, progressRoutes } from "./progress";
@@ -101,26 +102,42 @@ const partnerDoor = (env: Env): Door => ({ prefix: "r", token: env.VIEW_TOKEN, p
 const testsDoor = (env: Env): Door => ({ prefix: "t", token: env.TESTS_TOKEN, pin: env.TESTS_PIN, cookie: "fit_tests" });
 const homeOf = (door: Door) => `/${door.prefix}/${door.token}`;
 
+/** Works out where this visitor stands at a door. The rules are `doorState` in pin.ts. */
+async function standingAt(c: Context<{ Bindings: Env }>, door: Door): Promise<DoorState> {
+  const codeOk = !!door.token && sameText(c.req.param("token") ?? "", door.token);
+  const pass = codeOk && door.pin ? readCookie(c.req.header("Cookie"), door.cookie) : null;
+  const remembered = !!pass && sameText(pass, await passValue(door.token!, door.pin!));
+  return doorState({
+    codeOk,
+    pinSet: !!door.pin,
+    openWithoutPin: door.prefix === "r",
+    remembered,
+    // Only counted when it can matter, so an open page costs no extra query.
+    wrongInWindow: codeOk && door.pin && !remembered ? await wrongPins(c.env.DB) : 0,
+  });
+}
+
 /** Returns the response to send when the visitor may not pass, or null when they may. */
 async function gate(c: Context<{ Bindings: Env }>, door: Door): Promise<Response | null> {
-  if (!door.token || !sameText(c.req.param("token") ?? "", door.token)) return c.text("Not found", 404);
-  if (!door.pin) return door.prefix === "r" ? null : c.text("Not found", 404);
-  const pass = readCookie(c.req.header("Cookie"), door.cookie);
-  if (pass && sameText(pass, await passValue(door.token, door.pin))) return null;
-  const locked = guessesLeft(await wrongPins(c.env.DB)) === 0;
+  const state = await standingAt(c, door);
+  if (state === "open") return null;
+  if (state === "not_found") return c.text("Not found", 404);
+  const locked = state === "locked";
   return c.html(renderPinPage(locked ? LOCKED_PIN : null, locked, homeOf(door)), locked ? 429 : 401, PAGE_HEADERS);
 }
 
 /** Handles the PIN box of a door: a right PIN sets that door's cookie; a wrong one is counted. */
 async function enterPin(c: Context<{ Bindings: Env }>, door: Door): Promise<Response> {
-  if (!door.token || !sameText(c.req.param("token") ?? "", door.token)) return c.text("Not found", 404);
+  const state = await standingAt(c, door);
+  if (state === "not_found") return c.text("Not found", 404);
   const home = homeOf(door);
-  if (!door.pin) return door.prefix === "r" ? c.redirect(home, 303) : c.text("Not found", 404);
+  // Already in (remembered, or a page with no PIN): nothing to check.
+  if (state === "open") return c.redirect(home, 303);
+  if (state === "locked") return c.html(renderPinPage(LOCKED_PIN, true), 429, PAGE_HEADERS);
   const db = c.env.DB;
-  if (guessesLeft(await wrongPins(db)) === 0) return c.html(renderPinPage(LOCKED_PIN, true), 429, PAGE_HEADERS);
   const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
   const pin = typeof form.pin === "string" ? form.pin.trim() : "";
-  if (!sameText(pin, door.pin)) {
+  if (!door.token || !door.pin || !sameText(pin, door.pin)) {
     await db.batch([
       db.prepare("INSERT INTO pin_attempt DEFAULT VALUES"),
       db.prepare("DELETE FROM pin_attempt WHERE at < datetime('now', '-1 day')"),
@@ -274,9 +291,9 @@ type SetRow = { exercise_idx: number; set_idx: number; reps: number | null; weig
 // Days are judged in the user's timezone. A day can be closed or changed until the end of the next day.
 const TIME_ZONE = "Asia/Kolkata";
 
-function todayKey(): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }).format(new Date());
-}
+/** The calendar day a moment falls on, in their timezone. */
+const dateKey = (at: Date): string => new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }).format(at);
+const todayKey = (): string => dateKey(new Date());
 
 function sessionProgress(brief: Brief | null, rows: SetRow[], rules: Rules) {
   const planned = brief ? brief.session.exercises.reduce((n, e) => n + e.sets, 0) : 0;
@@ -337,6 +354,11 @@ async function loadDay(db: D1Database, date: string) {
     db.prepare("SELECT week_start FROM review WHERE week_start = ?").bind(monday),
   ]);
   const ticked = new Set((ticks.results as { key: string }[]).map((r) => r.key));
+  const doseRows = await db.prepare("SELECT moment, supplement FROM supplement_dose WHERE date = ?").bind(date).all<{ moment: string; supplement: string }>();
+  const dayActivities = await db
+    .prepare("SELECT id, type, title, started_at, minutes, distance_m FROM activity WHERE date = ? ORDER BY started_at")
+    .bind(date)
+    .all<{ id: string; type: string; title: string; started_at: string; minutes: number; distance_m: number | null }>();
 
   const rows = entries.results as FoodRow[];
   const done = new Set(rows.map((r) => r.checklist_key).filter(Boolean));
@@ -472,6 +494,8 @@ async function loadDay(db: D1Database, date: string) {
       return { date: d, day_type: typeMap.get(d) ?? null, status: dayStatus(d, typeMap.get(d) ?? null, { today, programStart }) };
     }),
     max_floors_per_week: rules.max_floors_per_week,
+    /** Protein checklist ticks an emergency floor needs. */
+    floor_ticks: rules.floor_ticks,
     brief: parsedBrief,
     session_sets: setRows,
     /** The workout's life: not started, in progress, or finished. */
@@ -489,6 +513,8 @@ async function loadDay(db: D1Database, date: string) {
     session_progress: progress,
     weight_avg_7d: avg,
     weight_days_in_avg: recent.length,
+    /** What the watch recorded on this day: runs, walks, games. */
+    activities: dayActivities.results,
     targets: targetRow,
     totals: {
       kcal: rows.reduce((sum, r) => sum + r.kcal, 0),
@@ -499,6 +525,8 @@ async function loadDay(db: D1Database, date: string) {
     // Daily habits: ticked, seen by the coach and on the
     // partner page, but not part of whether the day can be closed.
     habits: habits.map((h) => ({ ...h, done: ticked.has(h.key) })),
+    /** What is due on this day, moment by moment, with what has been taken. */
+    supplements: daySupplements(cfg.get("supplements", date), date, doseRows.results),
   };
 }
 
@@ -684,6 +712,14 @@ app.post("/v1/day/:date/brief", async (c) => {
   for (const r of habitRows.results) {
     habitsBy.set(r.date, [...(habitsBy.get(r.date) ?? []), habitLabels.get(r.key) ?? r.key]);
   }
+  const pastDoses = await c.env.DB.prepare("SELECT date, moment, supplement FROM supplement_dose WHERE date >= ? AND date < ?")
+    .bind(from, date)
+    .all<{ date: string; moment: string; supplement: string }>();
+  /** "4 of 5" for a past day, or null when nothing was due. */
+  const supplementsOn = (on: string) => {
+    const day = daySupplements(briefCfgEarly.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
+    return day.due ? `${day.taken} of ${day.due}` : null;
+  };
   const [days, food, briefs, pastSets] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT date, weight_kg, day_type, steps, sleep_hours, lights_out FROM day WHERE date >= ? AND date < ?").bind(from, date),
     c.env.DB.prepare(
@@ -723,6 +759,14 @@ app.post("/v1/day/:date/brief", async (c) => {
   const foodBy = new Map((food.results as { date: string; kcal: number; protein_g: number }[]).map((r) => [r.date, r]));
   const briefBy = new Map((briefs.results as { date: string; body: string }[]).map((r) => [r.date, JSON.parse(r.body) as Brief]));
 
+  const watched = await c.env.DB.prepare("SELECT date, title, minutes, distance_m FROM activity WHERE date >= ? AND date <= ? ORDER BY started_at")
+    .bind(from, date)
+    .all<{ date: string; title: string; minutes: number; distance_m: number | null }>();
+  const describeWatched = (on: string) =>
+    watched.results
+      .filter((a) => a.date === on)
+      .map((a) => `${a.title}: ${Math.round(a.minutes)} min${a.distance_m ? `, ${(a.distance_m / 1000).toFixed(1)} km` : ""}`);
+
   // Only days the app knows something about; an untouched day before the person started is not a miss.
   const history = [];
   for (let d = from; d < date; d = addDays(d, 1)) {
@@ -736,12 +780,14 @@ app.post("/v1/day/:date/brief", async (c) => {
       protein_g: Math.round(foodBy.get(d)?.protein_g ?? 0),
       planned_session: briefBy.get(d)?.session.title ?? null,
       habits_done: habitsBy.get(d) ?? [],
+      supplements_taken: supplementsOn(d),
       steps: dayBy.get(d)?.steps ?? null,
       sleep_hours: dayBy.get(d)?.sleep_hours ?? null,
       lights_out: dayBy.get(d)?.lights_out ?? null,
       sets_done: setsBy.get(d)?.length ?? 0,
       sets_planned: briefBy.get(d)?.session.exercises.reduce((n, e) => n + e.sets, 0) ?? 0,
       logged: describe(setsBy.get(d) ?? []),
+      from_watch: describeWatched(d),
     });
   }
 
@@ -758,6 +804,7 @@ app.post("/v1/day/:date/brief", async (c) => {
         week_budget: today.week_budget,
         profile: profileText(briefCfg.get("profile", date), briefCfg.get("goal", date), today.maintenance),
         maintenance: today.maintenance,
+        watch_today: describeWatched(date),
         last_night: { sleep_hours: today.sleep_hours, lights_out: today.lights_out },
         targets: today.targets,
         misses_before_today: today.standing.misses_before_today,
@@ -862,6 +909,28 @@ app.post("/v1/day/:date/habit/:key", async (c) => {
   return c.json(await loadDay(c.env.DB, date));
 });
 
+// Marks supplements taken or not. With `supplement` it is that one; without, everything due at the moment.
+app.post("/v1/day/:date/supplement", async (c) => {
+  const date = c.req.param("date");
+  const body = await c.req.json<{ moment?: unknown; supplement?: unknown; taken?: unknown }>().catch(() => null);
+  if (!body || typeof body.moment !== "string" || typeof body.taken !== "boolean" || (body.supplement !== undefined && typeof body.supplement !== "string")) {
+    return c.json({ error: "Send the moment, whether it was taken, and optionally one supplement." }, 400);
+  }
+  if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
+  const db = c.env.DB;
+  const due = daySupplements((await Config.load(db)).get("supplements", date), date, []).moments.find((m) => m.key === body.moment);
+  const wanted = due?.items.filter((i) => body.supplement === undefined || i.key === body.supplement) ?? [];
+  if (!wanted.length) return c.json({ error: "Nothing is due then." }, 404);
+  await db.batch(
+    wanted.map((i) =>
+      body.taken
+        ? db.prepare("INSERT OR IGNORE INTO supplement_dose (date, moment, supplement) VALUES (?, ?, ?)").bind(date, body.moment, i.key)
+        : db.prepare("DELETE FROM supplement_dose WHERE date = ? AND moment = ? AND supplement = ?").bind(date, body.moment, i.key),
+    ),
+  );
+  return c.json(await loadDay(db, date));
+});
+
 app.post("/v1/day/:date/checklist/:key", async (c) => {
   const date = c.req.param("date");
   const item = (await Config.load(c.env.DB)).get("checklist", date).find((i) => i.key === c.req.param("key"));
@@ -925,7 +994,7 @@ app.get("/v1/weights", async (c) => {
 
 app.route("/v1", hevyRoutes);
 // Every table that holds their data. Export writes them all; restore replaces them all.
-const BACKUP_TABLES = ["day", "food_entry", "habit_tick", "brief", "session_set", "measurement", "benchmark", "review", "target_set", "stake_settlement", "config", "summary", "hevy_workout"];
+const BACKUP_TABLES = ["day", "food_entry", "habit_tick", "brief", "session_set", "measurement", "benchmark", "review", "target_set", "stake_settlement", "config", "summary", "hevy_workout", "activity", "supplement_dose"];
 
 // Everything on record, as one JSON file, for backup. Photos are not included: they never leave the phone.
 app.get("/v1/export", async (c) => {
@@ -994,7 +1063,8 @@ app.post("/v1/import", async (c) => {
 
 app.route("/v1", settingsRoutes({ todayKey }));
 app.route("/v1", profileRoutes({ todayKey }));
-app.route("/v1", historyRoutes());
+app.route("/v1", supplementRoutes({ todayKey }));
+app.route("/v1", historyRoutes({ dateOf: dateKey, today: todayKey }));
 app.route("/v1", progressRoutes({ todayKey, coachFailure }));
 
 export default app;

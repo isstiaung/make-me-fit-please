@@ -95,7 +95,7 @@ export function WorkoutScreen({ id, onBack, openExercise }: { id: string } & Pic
         <LoadNotice state={state} onRetry={reload} />
         {data && (
           <Text style={s.dim}>
-            {longDate(data.date)}. {data.source === "hevy" ? "Imported from Hevy." : "Logged in this app."}
+            {longDate(data.date)}. {SOURCE[data.source]}
           </Text>
         )}
       </Header>
@@ -108,10 +108,22 @@ export function WorkoutScreen({ id, onBack, openExercise }: { id: string } & Pic
           </View>
           {data.exercises.map((exercise, n) => (
             <View key={`${exercise.name}-${n}`} style={s.card}>
-              <Tap style={s.cardHead} onPress={() => openExercise(exercise.name)} accessibilityRole="button" accessibilityLabel={`${exercise.name}, see progress`}>
-                <Text style={[s.strong, s.flex]}>{exercise.name}</Text>
-                <Icon name="chart-line" size={20} color={c.dim} />
-              </Tap>
+              {data.source === "watch" ? (
+                <Text style={s.strong}>{exercise.name}</Text>
+              ) : (
+                <Tap style={s.cardHead} onPress={() => openExercise(exercise.name)} accessibilityRole="button" accessibilityLabel={`${exercise.name}, see progress`}>
+                  <Text style={[s.strong, s.flex]}>{exercise.name}</Text>
+                  <Icon name="chart-line" size={20} color={c.dim} />
+                </Tap>
+              )}
+              {data.records
+                .filter((r) => r.exercise === exercise.name)
+                .map((r) => (
+                  <View key="record" style={s.recordRow}>
+                    <Icon name="trophy" size={18} color={c.accent} />
+                    <Text style={s.recordText}>Best ever at the time. It had been {describeSet(r.previous)}.</Text>
+                  </View>
+                ))}
               {exercise.sets.map((set, i) => (
                 <View key={i} style={s.setRow}>
                   <Text style={s.setIndex}>{i + 1}</Text>
@@ -184,6 +196,8 @@ export function ExercisesScreen({ onBack, openExercise }: Pick<Nav, "onBack" | "
     />
   );
 }
+
+const SOURCE = { hevy: "Imported from Hevy.", app: "Logged in this app.", watch: "Recorded by your watch." } as const;
 
 const CHART_HEIGHT = 132;
 const TITLE = { weight_kg: "Heaviest set of each session", reps: "Most reps in a set, each session", seconds: "Longest effort of each session" } as const;
@@ -329,6 +343,8 @@ const s = StyleSheet.create({
   cardHead: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 28 },
   cardTitle: { color: c.dim, fontSize: 14, fontFamily: f.semi },
   setRow: { flexDirection: "row", alignItems: "baseline", gap: 14 },
+  recordRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  recordText: { color: c.accent, fontSize: 13, fontFamily: f.semi, flex: 1 },
   setIndex: { color: c.dim, fontSize: 13, fontFamily: f.medium, width: 18, textAlign: "right", fontVariant: ["tabular-nums"] },
   setText: { color: c.text, fontSize: 20, lineHeight: 24, fontFamily: f.display, fontVariant: ["tabular-nums"], letterSpacing: 0.3 },
   lead: { gap: 2 },

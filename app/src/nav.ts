@@ -19,7 +19,7 @@ export type Screen =
   | { name: "workout"; id: string; back: Screen }
   | { name: "exercise"; exercise: string; back: Screen };
 
-export type SettingsSection = "targets" | "goal" | "program" | "checklist" | "habits" | "reminders" | "coach" | "rules" | "backup";
+export type SettingsSection = "targets" | "goal" | "program" | "checklist" | "habits" | "supplements" | "reminders" | "coach" | "rules" | "backup";
 
 export const START: Screen = { name: "tabs", tab: "home" };
 

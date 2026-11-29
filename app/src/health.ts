@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
 import { api, type Day } from "./api";
 import { shift, toKey } from "./dates";
+import type { HealthState } from "./watchLink";
 
 // Sleep and steps come from the watch through Android Health Connect. Garmin Connect has to
 // be set to share with Health Connect for anything to appear here.
@@ -11,7 +12,13 @@ const PERMISSIONS = [
   { accessType: "read", recordType: "SleepSession" },
 ] as const;
 
-export type HealthState = "unsupported" | "needs_permission" | "connected";
+/** Asked for separately, so sleep and steps keep working for someone who has not allowed these yet. */
+const ACTIVITY_PERMISSIONS = [
+  { accessType: "read", recordType: "ExerciseSession" },
+  { accessType: "read", recordType: "Distance" },
+] as const;
+
+export type { HealthState };
 
 function load(): HealthConnect | null {
   if (Platform.OS !== "android") return null;
@@ -25,9 +32,9 @@ async function ready(hc: HealthConnect): Promise<boolean> {
   return hc.initialize();
 }
 
-async function hasAccess(hc: HealthConnect): Promise<boolean> {
+async function hasAccess(hc: HealthConnect, wanted: readonly { recordType: string }[] = PERMISSIONS): Promise<boolean> {
   const granted = await hc.getGrantedPermissions();
-  return PERMISSIONS.every((p) =>
+  return wanted.every((p) =>
     granted.some((g) => "recordType" in g && g.recordType === p.recordType && g.accessType === "read"),
   );
 }
@@ -49,6 +56,63 @@ export async function connectHealth(): Promise<boolean> {
   if (!hc || !(await ready(hc))) return false;
   await hc.requestPermission([...PERMISSIONS]);
   return hasAccess(hc);
+}
+
+/** Whether runs, walks and games from the watch can be read. Only meaningful once sleep and steps are connected. */
+export async function activityState(): Promise<HealthState> {
+  const hc = load();
+  if (!hc) return "unsupported";
+  try {
+    if (!(await ready(hc))) return "unsupported";
+    return (await hasAccess(hc, ACTIVITY_PERMISSIONS)) ? "connected" : "needs_permission";
+  } catch {
+    return "unsupported";
+  }
+}
+
+/** Shows the Health Connect permission screen for workouts. Returns true if they were allowed. */
+export async function connectActivities(): Promise<boolean> {
+  const hc = load();
+  if (!hc || !(await ready(hc))) return false;
+  await hc.requestPermission([...PERMISSIONS, ...ACTIVITY_PERMISSIONS]);
+  return hasAccess(hc, ACTIVITY_PERMISSIONS);
+}
+
+/**
+ * Sends the last week of watch sessions to the backend, which keeps one copy of each. Returns
+ * true if any ticked an item in a day's plan, so the day on screen should be reloaded.
+ */
+export async function syncActivities(): Promise<boolean> {
+  const hc = load();
+  if (!hc || !(await ready(hc)) || !(await hasAccess(hc, ACTIVITY_PERMISSIONS))) return false;
+  const now = new Date();
+  const { records } = await hc.readRecords("ExerciseSession", {
+    timeRangeFilter: { operator: "between", startTime: new Date(now.getTime() - 7 * 86_400_000).toISOString(), endTime: now.toISOString() },
+  });
+  if (!records.length) return false;
+  // The library names each kind of exercise by a number; the backend wants the name.
+  const nameOf = new Map(Object.entries(hc.ExerciseType).map(([name, id]) => [id as number, name.toLowerCase()]));
+  const activities = await Promise.all(
+    records
+      .filter((r) => r.metadata?.id)
+      .map(async (r) => {
+        const distance = await hc
+          .aggregateRecord({ recordType: "Distance", timeRangeFilter: { operator: "between", startTime: r.startTime, endTime: r.endTime } })
+          .then((d) => d.DISTANCE?.inMeters ?? null)
+          .catch(() => null);
+        return {
+          id: r.metadata!.id!,
+          type: nameOf.get(r.exerciseType) ?? "other_workout",
+          title: r.title ?? undefined,
+          started_at: r.startTime,
+          ended_at: r.endTime,
+          distance_m: distance && distance > 0 ? distance : null,
+          source: r.metadata?.dataOrigin ?? undefined,
+        };
+      }),
+  );
+  const result = await api.syncActivities(activities);
+  return result.saved > 0;
 }
 
 const dayBounds = (key: string) => {

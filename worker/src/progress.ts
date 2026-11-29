@@ -1,7 +1,10 @@
 import { Hono } from "hono";
 import type { Brief } from "./brief";
 import { Config, profileText } from "./config";
+import { loadWorkouts, summarise, type HistoryWorkout } from "./history";
 import { goalReached, maintenanceState } from "./maintenance";
+import { recordEvents } from "./records";
+import { daySupplements } from "./supplements";
 import { clampTargets, writeReview, type Review } from "./review";
 import { stakeLedger } from "./stake";
 import { dayStatus, programPhase, validDate } from "./status";
@@ -199,6 +202,12 @@ export function progressRoutes(deps: Deps) {
     const programStart = (await Config.load(db)).get("program", today).start;
     const habitCounts = await db.prepare("SELECT date, COUNT(*) AS n FROM habit_tick WHERE date >= ? GROUP BY date").bind(from).all<{ date: string; n: number }>();
     const habitsBy = new Map(habitCounts.results.map((r) => [r.date, r.n]));
+    const pastDoses = await db.prepare("SELECT date, moment, supplement FROM supplement_dose WHERE date >= ?").bind(from).all<{ date: string; moment: string; supplement: string }>();
+    const doseCfg = await Config.load(db);
+    const supplementsOn = (on: string) => {
+      const day = daySupplements(doseCfg.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
+      return day.due ? `${day.taken} of ${day.due}` : null;
+    };
     const [days, food, briefs, sets] = await db.batch([
       db.prepare("SELECT date, weight_kg, day_type, steps, sleep_hours, lights_out FROM day WHERE date >= ?").bind(from),
       db.prepare("SELECT date, SUM(kcal) AS kcal, SUM(protein_g) AS protein_g FROM food_entry WHERE date >= ? GROUP BY date").bind(from),
@@ -231,6 +240,7 @@ export function progressRoutes(deps: Deps) {
         sleep_hours: dayBy.get(d)?.sleep_hours ?? null,
         lights_out: dayBy.get(d)?.lights_out ?? null,
         habits_ticked: habitsBy.get(d) ?? 0,
+        supplements_taken: supplementsOn(d),
         kcal_logged: foodBy.get(d)?.kcal ?? 0,
         protein_logged_g: Math.round(foodBy.get(d)?.protein_g ?? 0),
         session: brief?.session.title ?? null,
@@ -293,5 +303,77 @@ export function progressRoutes(deps: Deps) {
     return c.json(await loadProgress(db, today));
   });
 
+  // One week as a card the person can share: how the days went, what the person trained, and any records.
+  app.get("/recap", async (c) => {
+    const today = deps.todayKey();
+    const asked = c.req.query("week");
+    if (asked !== undefined && (!validDate(asked) || weekStart(asked) !== asked || asked > today)) {
+      return c.json({ error: "week must be a Monday, not in the future" }, 400);
+    }
+    const monday = asked ?? weekStart(today);
+    const sunday = addDays(monday, 6);
+    const db = c.env.DB;
+    const cfg = await Config.load(db);
+    const program = cfg.get("program", today);
+    const ledger = await loadLedger(db, today, cfg);
+    const all = await loadWorkouts(db);
+    const weights = await db
+      .prepare("SELECT date, weight_kg FROM day WHERE weight_kg IS NOT NULL AND date > ? AND date <= ? ORDER BY date")
+      .bind(addDays(monday, -7), sunday)
+      .all<{ date: string; weight_kg: number }>();
+    return c.json(
+      buildRecap({
+        monday,
+        today,
+        programStart: program.start,
+        types: ledger.typeMap,
+        workouts: all,
+        weights: weights.results,
+        streak: standing(ledger.typeMap, today, program.start).streak,
+      }),
+    );
+  });
+
   return app;
+}
+
+/** Everything on the weekly card, worked out from the week's records. Pure, so it is tested. */
+export function buildRecap(input: {
+  monday: string;
+  today: string;
+  programStart: string;
+  types: Map<string, DayType>;
+  workouts: HistoryWorkout[];
+  weights: { date: string; weight_kg: number }[];
+  streak: number;
+}) {
+  const { monday, today, programStart, types, workouts, weights } = input;
+  const sunday = addDays(monday, 6);
+  const days = [];
+  for (let d = monday; d <= sunday; d = addDays(d, 1)) days.push({ date: d, status: dayStatus(d, types.get(d) ?? null, { today, programStart }) });
+  const inWeek = workouts.filter((w) => w.date >= monday && w.date <= sunday);
+  const lifted = inWeek.filter((w) => w.source !== "watch").map(summarise);
+  const watched = inWeek.filter((w) => w.source === "watch").flatMap((w) => w.exercises.flatMap((e) => e.sets));
+  const average = (rows: { weight_kg: number }[]) => (rows.length ? rows.reduce((s, r) => s + r.weight_kg, 0) / rows.length : null);
+  const thisWeek = average(weights.filter((w) => w.date >= monday));
+  const lastWeek = average(weights.filter((w) => w.date < monday));
+  return {
+    week_start: monday,
+    days,
+    kept: days.filter((d) => d.status === "kept").length,
+    missed: days.filter((d) => d.status === "miss").length,
+    /** True while every day so far is practice, so the card does not call them kept or missed. */
+    practice: days.every((d) => d.status === "practice" || d.status === "future"),
+    training_days: new Set(inWeek.map((w) => w.date)).size,
+    sessions: lifted.length,
+    sets: lifted.reduce((n, w) => n + w.sets, 0),
+    volume_kg: lifted.reduce((n, w) => n + w.volume_kg, 0),
+    watch_minutes: Math.round(watched.reduce((n, s) => n + (s.seconds ?? 0), 0) / 60),
+    watch_km: Math.round(watched.reduce((n, s) => n + (s.distance_m ?? 0), 0) / 100) / 10,
+    weight_avg_kg: thisWeek == null ? null : Math.round(thisWeek * 10) / 10,
+    /** This week's average against last week's. Null unless both weeks have a weigh-in. */
+    weight_change_kg: thisWeek == null || lastWeek == null ? null : Math.round((thisWeek - lastWeek) * 10) / 10,
+    records: recordEvents(workouts).filter((r) => r.date >= monday && r.date <= sunday),
+    streak: input.streak,
+  };
 }

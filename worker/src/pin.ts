@@ -8,6 +8,33 @@ export const PIN_WINDOW_MINUTES = 15;
 export const PIN_REMEMBER_DAYS = 30;
 export const PIN_COOKIE = "fit_view";
 
+/**
+ * Where a visitor stands at a page that opens with a link code and then a PIN:
+ * not_found  wrong code, or a page that must have a PIN and has none set
+ * open       may see the page
+ * locked     too many wrong PINs lately; nobody new gets in until the window passes
+ * needs_pin  show the PIN box
+ */
+export type DoorState = "not_found" | "open" | "locked" | "needs_pin";
+
+export function doorState(facts: {
+  /** The code in the link matches. */
+  codeOk: boolean;
+  /** A PIN is set for this page. */
+  pinSet: boolean;
+  /** Whether the page may be served with no PIN set (the partner page in local development; never the checklist). */
+  openWithoutPin: boolean;
+  /** This phone carries a valid pass from an earlier right PIN. */
+  remembered: boolean;
+  wrongInWindow: number;
+}): DoorState {
+  if (!facts.codeOk) return "not_found";
+  if (!facts.pinSet) return facts.openWithoutPin ? "open" : "not_found";
+  // A phone that is already remembered keeps working through a lock.
+  if (facts.remembered) return "open";
+  return guessesLeft(facts.wrongInWindow) === 0 ? "locked" : "needs_pin";
+}
+
 const encoder = new TextEncoder();
 const hex = (buffer: ArrayBuffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
 

@@ -17,6 +17,7 @@ import {
 type Env = { DB: D1Database };
 type Deps = { todayKey: () => string };
 
+import { cleanSupplements } from "./supplements";
 import { goalReached, maintenanceKcal, maintenanceState } from "./maintenance";
 import { programPhase, validDate } from "./status";
 const between = (v: unknown, min: number, max: number): v is number => typeof v === "number" && v >= min && v <= max;
@@ -62,6 +63,7 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
           detail: (h.detail ?? "").trim(),
         }))
       : "Up to 12 habits, each with a name.",
+  supplements: (v: unknown) => cleanSupplements(v),
   goal: (v: Goal, today) =>
     between(v?.weight_kg, 40, 150) && between(v?.body_fat_pct, 5, 35) && between(v?.weekly_loss_kg, 0, 1) && validDate(v?.date) && v.date > today
       ? { weight_kg: v.weight_kg, body_fat_pct: v.body_fat_pct, date: v.date, weekly_loss_kg: v.weekly_loss_kg }
@@ -70,11 +72,14 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
     text(v?.about, 600) && text(v?.equipment, 800) && text(v?.diet, 600) && text(v?.schedule, 600) && text(v?.notes, 600)
       ? { about: v.about, equipment: v.equipment, diet: v.diet, schedule: v.schedule, notes: v.notes }
       : "Each section can be up to about 600 characters.",
-  reminders: (v: Reminders) => {
+  reminders: (v: Partial<Reminders>, _today, current) => {
     const ids = Object.keys(DEFAULTS.reminders) as (keyof Reminders)[];
-    const ok = ids.every((id) => typeof v?.[id]?.enabled === "boolean" && between(v[id].hour, 0, 23) && between(v[id].minute, 0, 59));
+    // A reminder the sender does not know about keeps its current setting, so an app build
+    // from before a reminder was added can still save the ones it has.
+    const next = Object.fromEntries(ids.map((id) => [id, v?.[id] ?? current[id]])) as Reminders;
+    const ok = !!v && typeof v === "object" && ids.every((id) => typeof next[id]?.enabled === "boolean" && between(next[id].hour, 0, 23) && between(next[id].minute, 0, 59));
     if (!ok) return "Each reminder needs an on or off setting and a valid time.";
-    return Object.fromEntries(ids.map((id) => [id, { enabled: v[id].enabled, hour: Math.round(v[id].hour), minute: Math.round(v[id].minute) }])) as Reminders;
+    return Object.fromEntries(ids.map((id) => [id, { enabled: next[id].enabled, hour: Math.round(next[id].hour), minute: Math.round(next[id].minute) }])) as Reminders;
   },
   program: (v: Program, today, current) => {
     // Only the start date is set here. Maintenance has its own route, because starting it also sets calories.
@@ -124,6 +129,7 @@ async function snapshot(db: D1Database, today: string) {
     profile: cfg.get("profile", today),
     checklist: cfg.get("checklist", today),
     habits: cfg.get("habits", today),
+    supplements: cfg.get("supplements", today),
     reminders: cfg.get("reminders", today),
     program,
     program_started: today >= program.start,

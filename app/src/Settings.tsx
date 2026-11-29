@@ -7,6 +7,8 @@ import { openAppSettings, setPhoneAlarm } from "./alarm";
 import { useDay } from "./DayContext";
 import { fromKey, toKey } from "./dates";
 import { c, f } from "./theme";
+import { SupplementsSettings } from "./SupplementsSettings";
+import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
 import type { SettingsSection } from "./nav";
 import { Icon, IconButton, LoadNotice, Tap, type IconName } from "./ui";
@@ -20,7 +22,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const REMINDER_LABEL: Record<ReminderId, string> = {
   wake: "Wake up and weigh in",
   whey: "Session done, take whey",
-  meal: "First meal and supplements",
+  meal: "First meal",
   check: "Protein and steps check",
   window: "Eating window closes",
   close: "Close the day",
@@ -50,6 +52,13 @@ const SECTIONS: { id: SettingsSection; title: string; icon: IconName; group: str
   },
   { id: "checklist", title: "Protein checklist", icon: "food-drumstick-outline", group: "Your day", summary: (d) => `${d.checklist.length} items you tick on the Eat tab` },
   { id: "habits", title: "Daily habits", icon: "checkbox-marked-circle-outline", group: "Your day", summary: (d) => `${d.habits.length} habits you tick on Home` },
+  {
+    id: "supplements",
+    title: "Supplements",
+    icon: "pill",
+    group: "Your day",
+    summary: (d) => `${d.supplements.items.length} taken at ${d.supplements.moments.length} moments of the day`,
+  },
   {
     id: "reminders",
     title: "Reminders and alarm",
@@ -94,8 +103,9 @@ export function SettingsScreen(props: {
       const ok = await run(() => api.saveSetting(key, body));
       setSaved(ok ? note : null);
       if (!ok) return;
-      if (key === "reminders") await refreshReminders();
-      if (key === "targets" || key === "checklist" || key === "habits") await reload();
+      // The supplement list sets its own reminders, and changes what is due today.
+      if (key === "reminders" || key === "supplements") await refreshReminders();
+      if (key === "targets" || key === "checklist" || key === "habits" || key === "supplements") await reload();
     },
     [reload, refreshReminders, run],
   );
@@ -120,6 +130,13 @@ export function SettingsScreen(props: {
       {data && section === "reminders" && <RemindersCard key={`reminders-${JSON.stringify(data.reminders)}`} data={data} save={save} />}
       {data && section === "coach" && <ProfileCard key={`profile-${JSON.stringify(data.profile)}`} data={data} save={save} />}
       {data && section === "checklist" && <ChecklistCard key={`checklist-${JSON.stringify(data.checklist_pending ?? data.checklist)}`} data={data} save={save} />}
+      {data && section === "supplements" && (
+        <SupplementsSettings
+          key={`supplements-${JSON.stringify(data.supplements)}`}
+          data={data}
+          onSave={(value) => save("supplements", value, "Supplements saved. Reminders follow the new times.")}
+        />
+      )}
       {data && section === "habits" && <HabitsCard key={`habits-${JSON.stringify(data.habits)}`} data={data} save={save} />}
       {data && section === "rules" && (
         <RulesCard key={`rules-${data.rules_pending?.from ?? "current"}`} data={data} save={save} onCancel={() => run(api.cancelRuleChange)} />
@@ -421,7 +438,7 @@ function HabitsCard({ data, save }: CardProps) {
   return (
     <Card
       title="Daily habits"
-      hint="The one-tap list on Home: supplements, stretching and anything else you want to tick each day. The coach and the partner see how many you ticked; they do not decide whether a day counts."
+      hint="The one-tap list on Home: stretching and anything else you want to tick each day. Supplements have their own section. The coach and the partner see how many you ticked; they do not decide whether a day counts."
       onSave={() => save("habits", rows, "Habits saved.")}
     >
       {rows.map((r, n) => (
@@ -445,30 +462,25 @@ function HabitsCard({ data, save }: CardProps) {
 }
 
 function BackupCard() {
-  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
-  const run = async () => {
-    setState("busy");
-    try {
+  const { busy, error, run: runAction } = useAction();
+  const run = () =>
+    runAction(async () => {
       const data = await api.exportAll();
       const file = new File(Paths.cache, `fit-export-${toKey(new Date())}.json`);
       if (file.exists) file.delete();
       file.create();
       file.write(JSON.stringify(data));
       await Sharing.shareAsync(file.uri, { mimeType: "application/json", dialogTitle: "Save your Fit backup" });
-      setState("idle");
-    } catch {
-      setState("failed");
-    }
-  };
+    });
   return (
     <Card
       title="Backup"
       hint="Everything on record as one file: days, food, sessions, measurements, reviews, settings and your imported workout history. Save it to Drive or email it to yourself. Progress photos are not included; copy those out from the Progress tab."
     >
-      <Tap style={s.ghost} onPress={run} disabled={state === "busy"}>
-        <Text style={s.ghostText}>{state === "busy" ? "Preparing the file" : "Export my data"}</Text>
+      <Tap style={s.ghost} onPress={run} disabled={busy}>
+        <Text style={s.ghostText}>{busy ? "Preparing the file" : "Export my data"}</Text>
       </Tap>
-      {state === "failed" && <Text style={s.errorText}>The export did not finish. Check your connection and try again.</Text>}
+      {error && <Text style={s.errorText}>The export did not finish. Check your connection and try again.</Text>}
     </Card>
   );
 }

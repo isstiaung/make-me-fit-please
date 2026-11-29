@@ -54,7 +54,7 @@ const ANCHORS: Anchor[] = [
     id: "meal",
     hour: 12,
     minute: 0,
-    title: "First meal and supplements",
+    title: "First meal",
     body: () => "Eating window is open. Log the meal with a sentence or a photo.",
     everyMin: 20,
     times: 3,
@@ -91,7 +91,7 @@ const ANCHORS: Anchor[] = [
     hour: 21,
     minute: 30,
     title: "Close the day.",
-    body: () => "Pick full, light or floor, then night supplements.",
+    body: () => "Pick full, light or floor.",
     everyMin: 20,
     times: 3,
     channel: "anchors",
@@ -135,7 +135,9 @@ export async function applyReminderSettings(reminders: Reminders): Promise<void>
   if (!enabled) return;
   writeSaved(reminders);
   if (!changed) return;
-  await Notifications.cancelAllScheduledNotificationsAsync();
+  // Supplement reminders have their own schedule (supplementReminders.ts) and are left alone.
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  await Promise.all(scheduled.filter((n) => !n.identifier.includes(":supp:")).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)));
   futureScheduledFor = null;
 }
 

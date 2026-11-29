@@ -2,7 +2,9 @@ import { AppState } from "react-native";
 import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { api, type Day } from "./api";
 import { toKey } from "./dates";
-import { connectHealth, healthState, syncHealth, type HealthState } from "./health";
+import { applySupplementSettings, setupSupplementReminders, syncSupplementReminders, whenSupplementsChange } from "./supplementReminders";
+import { watchLink, type WatchLink } from "./watchLink";
+import { activityState, connectActivities, connectHealth, healthState, syncActivities, syncHealth, type HealthState } from "./health";
 import {
   applyReminderSettings,
   setupNotifications,
@@ -39,6 +41,9 @@ type Value = {
   reminders: ReminderState;
   health: HealthState;
   connectHealth: () => Promise<void>;
+  /** Where the link to the watch stands as a whole: basics, then workouts. */
+  watch: WatchLink;
+  connectWatchWorkouts: () => Promise<void>;
   /** Re-reads reminder settings and reschedules; called after Settings changes them. */
   refreshReminders: () => Promise<void>;
 };
@@ -58,6 +63,7 @@ export function DayProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [health, setHealth] = useState<HealthState>("unsupported");
+  const [watchWorkouts, setWatchWorkouts] = useState<HealthState>("unsupported");
   const [remindersReady, setRemindersReady] = useState(0);
   const [reminders, setReminders] = useState<ReminderState>("unsupported");
   const [syncState, dispatchSync] = useReducer(syncReducer, { sync: "saved", pending: 0 });
@@ -95,7 +101,9 @@ export function DayProvider({ children }: { children: ReactNode }) {
   const refreshReminders = useCallback(async () => {
     let known = false;
     try {
-      await applyReminderSettings((await api.settings()).reminders);
+      const settings = await api.settings();
+      await applyReminderSettings(settings.reminders);
+      await applySupplementSettings(settings.supplements);
       known = true;
     } catch {
       // Offline or failing: fall back to the settings last saved on this phone.
@@ -107,11 +115,18 @@ export function DayProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    setupNotifications().then((state) => {
+    setupNotifications().then(async (state) => {
       setReminders(state);
+      await setupSupplementReminders().catch(() => {});
       refreshReminders();
     });
   }, [refreshReminders]);
+
+  // "Taken" pressed on a reminder while the app is open: show it.
+  useEffect(() => {
+    whenSupplementsChange(() => load(viewing.current, true));
+    return () => whenSupplementsChange(null);
+  }, [load]);
 
   const pullHealth = useCallback(async (current: Day) => {
     const state = await healthState();
@@ -119,6 +134,16 @@ export function DayProvider({ children }: { children: ReactNode }) {
     if (state !== "connected") return;
     const updated = await syncHealth(current).catch(() => null);
     if (updated) show(updated);
+    // Workouts from the watch are a separate permission. A new one may tick an item in the
+    // plan on the backend, so the day is read again to show it.
+    const watch = await activityState();
+    setWatchWorkouts(watch);
+    if (watch !== "connected") return;
+    const changed = await syncActivities().catch(() => false);
+    if (changed && viewing.current === current.date) {
+      const fresh = await api.day(current.date).catch(() => null);
+      if (fresh && viewing.current === fresh.date) show(fresh);
+    }
   }, [show]);
 
   // Pull sleep and steps from the watch once per loaded day; a sync that changes the day
@@ -154,13 +179,17 @@ export function DayProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!day || remindersReady === 0 || day.date !== toKey(new Date())) return;
     syncNotifications(day).catch(() => {});
+    syncSupplementReminders(day).catch(() => {});
     refreshWidget(day);
   }, [day, remindersReady]);
   useEffect(() => {
     const now = toKey(new Date());
     if (remindersReady === 0 || !loadedDate || loadedDate === now) return;
     // Looking at another day: reminders are still scheduled from today's data.
-    api.day(now).then((todayData) => syncNotifications(todayData)).catch(() => {});
+    api
+      .day(now)
+      .then((todayData) => Promise.all([syncNotifications(todayData), syncSupplementReminders(todayData)]))
+      .catch(() => {});
   }, [loadedDate, remindersReady]);
 
   // Counts changes in flight. An answer is only shown if no newer change has started since,
@@ -220,6 +249,12 @@ export function DayProvider({ children }: { children: ReactNode }) {
         connectHealth: async () => {
           if (day && (await connectHealth())) await pullHealth(day);
           else setHealth(await healthState());
+        },
+        watch: watchLink(health, watchWorkouts),
+        connectWatchWorkouts: async () => {
+          const ok = await connectActivities();
+          setWatchWorkouts(ok ? "connected" : await activityState());
+          if (ok && confirmed.current) await pullHealth(confirmed.current);
         },
         refreshReminders,
       }}

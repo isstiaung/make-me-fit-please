@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api, type ProfileData } from "./api";
 import { useDay } from "./DayContext";
+import { describeSet } from "./chart";
 import { fromKey } from "./dates";
 import { c, f } from "./theme";
 import { useLoad } from "./useLoad";
@@ -50,6 +51,7 @@ export function ProfileScreen({ openDay, openWorkouts, openExercises, openWorkou
           <Calendar today={data.today} first={data.first_workout} openDay={openDay} openWorkout={openWorkout} />
           <Months data={data} />
           <Patterns data={data} />
+          <LatestRecords openWorkout={openWorkout} />
           <TopExercises data={data} openExercise={openExercise} openExercises={openExercises} />
           <Recent data={data} openWorkout={openWorkout} openWorkouts={openWorkouts} />
         </>
@@ -232,6 +234,29 @@ function Patterns({ data }: { data: ProfileData }) {
   );
 }
 
+/** The most recent times the person beat their own best. Nothing is shown until there is one. */
+function LatestRecords({ openWorkout }: Pick<Links, "openWorkout">) {
+  const { data } = useLoad(api.records);
+  if (!data?.records.length) return null;
+  return (
+    <View style={s.card}>
+      <Text style={s.cardTitle}>Personal records, {data.total.toLocaleString()} so far</Text>
+      {data.records.slice(0, 5).map((r, n) => (
+        <Tap key={`${r.workout_id}-${r.exercise}`} style={[s.exercise, n > 0 && s.exerciseRule]} onPress={() => openWorkout(r.workout_id)} accessibilityRole="button">
+          <Icon name="trophy" size={20} color={n === 0 ? c.accent : c.dim} />
+          <View style={s.flex}>
+            <Text style={s.strong}>{r.exercise}</Text>
+            <Text style={s.dim}>
+              {shortDate(r.date)}, up from {describeSet(r.previous)}
+            </Text>
+          </View>
+          <Text style={s.best}>{describeSet(r.set)}</Text>
+        </Tap>
+      ))}
+    </View>
+  );
+}
+
 function TopExercises({ data, openExercise, openExercises }: { data: ProfileData } & Pick<Links, "openExercise" | "openExercises">) {
   if (!data.top_exercises.length) return null;
   return (
@@ -272,7 +297,7 @@ function Recent({ data, openWorkout, openWorkouts }: { data: ProfileData } & Pic
       <Text style={s.cardTitle}>Latest workouts</Text>
       {data.recent.map((w, n) => (
         <Tap key={w.id} style={[s.exercise, n > 0 && s.exerciseRule]} onPress={() => openWorkout(w.id)} accessibilityRole="button">
-          <Icon name="dumbbell" size={20} color={c.dim} />
+          <Icon name={w.source === "watch" ? "watch" : "dumbbell"} size={20} color={c.dim} />
           <View style={s.flex}>
             <Text style={s.strong}>{w.title}</Text>
             <Text style={s.dim}>
