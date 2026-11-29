@@ -4,6 +4,7 @@ import { Config, profileText } from "./config";
 import { loadWorkouts, summarise, type HistoryWorkout } from "./history";
 import { goalReached, maintenanceState } from "./maintenance";
 import { recordEvents } from "./records";
+import { daySupplements } from "./supplements";
 import { clampTargets, writeReview, type Review } from "./review";
 import { stakeLedger } from "./stake";
 import { dayStatus, programPhase, validDate } from "./status";
@@ -201,6 +202,12 @@ export function progressRoutes(deps: Deps) {
     const programStart = (await Config.load(db)).get("program", today).start;
     const habitCounts = await db.prepare("SELECT date, COUNT(*) AS n FROM habit_tick WHERE date >= ? GROUP BY date").bind(from).all<{ date: string; n: number }>();
     const habitsBy = new Map(habitCounts.results.map((r) => [r.date, r.n]));
+    const pastDoses = await db.prepare("SELECT date, moment, supplement FROM supplement_dose WHERE date >= ?").bind(from).all<{ date: string; moment: string; supplement: string }>();
+    const doseCfg = await Config.load(db);
+    const supplementsOn = (on: string) => {
+      const day = daySupplements(doseCfg.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
+      return day.due ? `${day.taken} of ${day.due}` : null;
+    };
     const [days, food, briefs, sets] = await db.batch([
       db.prepare("SELECT date, weight_kg, day_type, steps, sleep_hours, lights_out FROM day WHERE date >= ?").bind(from),
       db.prepare("SELECT date, SUM(kcal) AS kcal, SUM(protein_g) AS protein_g FROM food_entry WHERE date >= ? GROUP BY date").bind(from),
@@ -233,6 +240,7 @@ export function progressRoutes(deps: Deps) {
         sleep_hours: dayBy.get(d)?.sleep_hours ?? null,
         lights_out: dayBy.get(d)?.lights_out ?? null,
         habits_ticked: habitsBy.get(d) ?? 0,
+        supplements_taken: supplementsOn(d),
         kcal_logged: foodBy.get(d)?.kcal ?? 0,
         protein_logged_g: Math.round(foodBy.get(d)?.protein_g ?? 0),
         session: brief?.session.title ?? null,

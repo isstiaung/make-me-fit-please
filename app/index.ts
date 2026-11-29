@@ -10,4 +10,10 @@ if (Platform.OS === "android") {
   registerWidgetTaskHandler(widgetTaskHandler);
 }
 
+if (Platform.OS === "android") {
+  // Defined as the code loads, so a "Taken" press is answered even when the app is not open.
+  const { registerSupplementButtons } = require("./src/supplementReminders");
+  registerSupplementButtons();
+}
+
 registerRootComponent(App);

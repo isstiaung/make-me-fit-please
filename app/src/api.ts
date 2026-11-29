@@ -81,6 +81,12 @@ export type Day = {
   };
   max_floors_per_week: number;
   floor_ticks: number;
+  /** What is due on this day, moment by moment, with what has been taken. */
+  supplements: {
+    moments: (Moment & { items: { key: string; name: string; dose: string; taken: boolean }[]; taken: boolean })[];
+    due: number;
+    taken: number;
+  };
   /** What the watch recorded on this day: runs, walks, games. */
   activities: { id: string; type: string; title: string; started_at: string; minutes: number; distance_m: number | null }[];
   brief: Brief | null;
@@ -177,7 +183,13 @@ export type Rules = {
   stake_second_miss_inr: number;
   stake_weekly_cap_inr: number;
 };
-export type ReminderId = "wake" | "whey" | "meal" | "supp_meal" | "check" | "window" | "close" | "supp_night" | "sunday";
+export type ReminderId = "wake" | "whey" | "meal" | "check" | "window" | "close" | "sunday";
+/** A named time of day supplements are taken at. One reminder is sent per moment. */
+export type Moment = { key: string; label: string; hour: number; minute: number };
+/** `days` are weekdays, 0 for Sunday; empty means every day. */
+export type Supplement = { key: string; name: string; dose: string; moments: string[]; days: number[] };
+export type Supplements = { moments: Moment[]; items: Supplement[] };
+export type SupplementHistory = { from: string; to: string; items: { key: string; name: string; due: number; taken: number; days: { date: string; due: number; taken: number }[] }[] };
 export type Reminders = Record<ReminderId, { enabled: boolean; hour: number; minute: number }>;
 export type Profile = { about: string; equipment: string; diet: string; schedule: string; notes: string };
 export type Goal = { weight_kg: number; body_fat_pct: number; date: string; weekly_loss_kg: number };
@@ -188,6 +200,7 @@ export type Habit = { key: string; label: string; detail: string };
 export type Settings = {
   today: string;
   habits: Habit[];
+  supplements: Supplements;
   targets: { effective_from: string; kcal: number; protein_g: number; steps: number; reason: string | null };
   /** The next target change already scheduled, by hand or by the coach. */
   targets_pending: Settings["targets"] | null;
@@ -289,7 +302,7 @@ export const api = {
   editEntry: (id: number, body: { description?: string; kcal?: number; protein_g?: number }) =>
     request<Day>(`/v1/food/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   exportAll: () => request<Record<string, unknown>>("/v1/export"),
-  saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "habits" | "reminders" | "rules" | "program", body: unknown) =>
+  saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "habits" | "supplements" | "reminders" | "rules" | "program", body: unknown) =>
     request<Settings>(`/v1/settings/${key}`, { method: "PUT", body: JSON.stringify(body) }),
   cancelRuleChange: () => request<Settings>("/v1/settings/rules/pending", { method: "DELETE" }),
   progress: () => request<Progress>("/v1/progress"),
@@ -315,6 +328,10 @@ export const api = {
     date: string,
     input: { exercise: number; set: number; done: boolean; reps?: number | null; weight_kg?: number | null },
   ) => request<Day>(`/v1/day/${date}/session/set`, { method: "POST", body: JSON.stringify(input) }),
+  /** Marks one supplement, or with none named everything due at that moment, as taken or not. */
+  setSupplement: (date: string, body: { moment: string; supplement?: string; taken: boolean }) =>
+    request<Day>(`/v1/day/${date}/supplement`, { method: "POST", body: JSON.stringify(body) }),
+  supplementHistory: () => request<SupplementHistory>("/v1/supplements/history"),
   toggleHabit: (date: string, key: string) => request<Day>(`/v1/day/${date}/habit/${key}`, { method: "POST" }),
   toggleChecklist: (date: string, key: string) =>
     request<Day>(`/v1/day/${date}/checklist/${key}`, { method: "POST" }),

@@ -28,6 +28,8 @@ import { label, longDate, shift } from "./dates";
 import { guessChecklist, guessHabit } from "./guess";
 import { MinimumDay } from "./MinimumDay";
 import type { Tab } from "./nav";
+import { guessMoment, guessSupplement } from "./supplements";
+import { SupplementsCard } from "./SupplementsCard";
 import { nextStep } from "./next";
 import { c, f } from "./theme";
 import { Icon, IconButton, Meter, WeekStrip, Tap } from "./ui";
@@ -233,6 +235,15 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
             </View>
 
             <FromWatch day={day} canAsk={isToday && watch === "needs_workouts"} onConnect={connectWatchWorkouts} />
+
+            <SupplementsCard
+              day={day}
+              onToggle={(moment, supplement, taken) =>
+                run(() => api.setSupplement(date, { moment, supplement, taken }), (d) => guessSupplement(d, moment, supplement))
+              }
+              onTakeAll={(moment) => run(() => api.setSupplement(date, { moment, taken: true }), (d) => guessMoment(d, moment, true))}
+              onEdit={openSettings}
+            />
 
             <Habits day={day} onToggle={(key) => run(() => api.toggleHabit(date, key), (d) => guessHabit(d, key))} />
 

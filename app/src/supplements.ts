@@ -1,20 +1,122 @@
-// Supplement reminders are answered by ticking the matching daily habit. Pure, so it is tested
-// without a phone. The habit keys are the defaults in worker/src/config.ts.
-import type { Day } from "./api";
+// Supplement reminders: which are due when, what they say, and what a press on "Taken" or
+// "Later" means. Pure, so it is tested without a phone. The list itself and what has been
+// taken come from the backend; see worker/src/supplements.ts.
+import type { Day, Supplements } from "./api";
 
-export const SUPPLEMENT_HABIT = { after_training: "supp_training", first_meal: "supp_meal", night: "supp_night" } as const;
+/** One moment of one day: what is due then and whether all of it has been taken. */
+export type DueMoment = { key: string; label: string; hour: number; minute: number; items: { name: string; dose: string }[]; taken: boolean };
 
-/**
- * Whether a supplement reminder has been answered. A habit the person has removed in Settings counts
- * as answered, so a reminder can never be left with no way to stop it.
- */
-export function supplementTaken(day: Day, habitKey: string): boolean {
-  const habit = day.habits.find((h) => h.key === habitKey);
-  return !habit || habit.done;
+/** A reminder is sent at the moment's time and twice more, half an hour apart, until it is answered. */
+export const REPEATS = 3;
+export const REPEAT_MINUTES = 30;
+/** How long "Later" waits. */
+export const LATER_MINUTES = 30;
+/** The buttons differ by how much is due: "Taken" for one supplement, "Took all" for several, because the press confirms every one. */
+export const CATEGORY = "supplements";
+export const CATEGORY_MANY = "supplements_many";
+export const categoryFor = (moment: { items: unknown[] }) => (moment.items.length > 1 ? CATEGORY_MANY : CATEGORY);
+export const TAKEN = "taken";
+export const LATER = "later";
+
+/** What is due on a future date, from the list alone. Today's comes from the day, which also knows what was taken. */
+export function dueOn(config: Supplements, dateKey: string): DueMoment[] {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const weekday = new Date(y, m - 1, d).getDay();
+  return config.moments
+    .map((moment) => ({
+      ...moment,
+      items: config.items
+        .filter((i) => i.moments.includes(moment.key) && (i.days.length === 0 || i.days.includes(weekday)))
+        .map((i) => ({ name: i.name, dose: i.dose })),
+      taken: false,
+    }))
+    .filter((moment) => moment.items.length > 0);
 }
 
-/** What to take, from the habit's own description, so editing it in Settings changes the reminder. */
-export function supplementText(day: Day | null, habitKey: string, fallback: string): string {
-  const detail = day?.habits.find((h) => h.key === habitKey)?.detail.trim();
-  return `${detail || fallback}. Tick it on Home when taken.`;
+export const dueToday = (day: Day): DueMoment[] => day.supplements.moments;
+
+/** The times one moment's reminder fires on a date, each with a stable id so scheduling again replaces it. */
+export function momentOccurrences(dateKey: string, moment: { key: string; hour: number; minute: number }): { id: string; at: Date }[] {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  return Array.from({ length: REPEATS }, (_, n) => ({
+    id: `${dateKey}:supp:${moment.key}:${n}`,
+    at: new Date(y, m - 1, d, moment.hour, moment.minute + n * REPEAT_MINUTES),
+  }));
+}
+export const laterId = (dateKey: string, momentKey: string) => `${dateKey}:supp:${momentKey}:later`;
+
+export function momentText(moment: DueMoment): { title: string; body: string } {
+  return {
+    title: moment.label,
+    body: moment.items.map((i) => (i.dose ? `${i.name} ${i.dose}` : i.name)).join(", "),
+  };
+}
+
+/** What travels with a reminder, so a button press knows what it is answering. */
+export type ReminderData = { kind: "supplement"; date: string; moment: string; label: string; body: string; category: string };
+
+/**
+ * Reads a button press as delivered by the notification library, whether the app was open or
+ * not. Returns null for anything that is not a press on a supplement reminder's button.
+ */
+export function readPress(payload: unknown): { action: typeof TAKEN | typeof LATER; id: string; data: ReminderData } | null {
+  const p = payload as { actionIdentifier?: unknown; notification?: { request?: { identifier?: unknown; content?: { data?: unknown } } } } | null;
+  const action = p?.actionIdentifier;
+  if (action !== TAKEN && action !== LATER) return null;
+  const data = p?.notification?.request?.content?.data as Partial<ReminderData> | undefined;
+  const id = p?.notification?.request?.identifier;
+  if (!data || data.kind !== "supplement" || typeof data.date !== "string" || typeof data.moment !== "string" || typeof id !== "string") return null;
+  return {
+    action,
+    id,
+    data: {
+      kind: "supplement",
+      date: data.date,
+      moment: data.moment,
+      label: String(data.label ?? "Supplements"),
+      body: String(data.body ?? ""),
+      category: data.category === CATEGORY_MANY ? CATEGORY_MANY : CATEGORY,
+    },
+  };
+}
+
+/** Every supplement in a moment marked taken or not at once, before the backend has answered. */
+export function guessMoment(day: Day, momentKey: string, taken: boolean): Day {
+  return guess(day, (m, i) => (m === momentKey ? taken : i.taken));
+}
+/** One supplement flipped. */
+export function guessSupplement(day: Day, momentKey: string, supplementKey: string): Day {
+  return guess(day, (m, i) => (m === momentKey && i.key === supplementKey ? !i.taken : i.taken));
+}
+function guess(day: Day, takenFor: (momentKey: string, item: Day["supplements"]["moments"][number]["items"][number]) => boolean): Day {
+  const moments = day.supplements.moments.map((m) => {
+    const items = m.items.map((i) => ({ ...i, taken: takenFor(m.key, i) }));
+    return { ...m, items, taken: items.every((i) => i.taken) };
+  });
+  return { ...day, supplements: { moments, due: day.supplements.due, taken: moments.flatMap((m) => m.items).filter((i) => i.taken).length } };
+}
+
+/** A row of the Settings form, with the time as typed. */
+export type MomentRow = { key: string; label: string; time: string };
+export type ItemRow = { key: string; name: string; dose: string; moments: string[]; days: number[] };
+
+/** Turns the form into what the backend stores, or says what is wrong. */
+export function fromForm(moments: MomentRow[], items: ItemRow[]): Supplements | string {
+  const outMoments = [];
+  for (const m of moments) {
+    const match = m.time.trim().match(/^(\d{1,2})[:.](\d{2})$/);
+    if (!m.label.trim()) return "Every moment needs a name.";
+    if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) return `"${m.label.trim()}" needs a time like 08:00.`;
+    outMoments.push({ key: m.key, label: m.label.trim(), hour: Number(match[1]), minute: Number(match[2]) });
+  }
+  if (!outMoments.length) return "Keep at least one moment.";
+  const known = new Set(outMoments.map((m) => m.key));
+  const outItems = [];
+  for (const i of items) {
+    if (!i.name.trim()) return "Every supplement needs a name.";
+    const at = i.moments.filter((k) => known.has(k));
+    if (!at.length) return `Pick when you take ${i.name.trim()}.`;
+    outItems.push({ key: i.key, name: i.name.trim(), dose: i.dose.trim(), moments: at, days: i.days });
+  }
+  return { moments: outMoments, items: outItems };
 }

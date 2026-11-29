@@ -17,6 +17,7 @@ import {
 type Env = { DB: D1Database };
 type Deps = { todayKey: () => string };
 
+import { cleanSupplements } from "./supplements";
 import { goalReached, maintenanceKcal, maintenanceState } from "./maintenance";
 import { programPhase, validDate } from "./status";
 const between = (v: unknown, min: number, max: number): v is number => typeof v === "number" && v >= min && v <= max;
@@ -62,6 +63,7 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
           detail: (h.detail ?? "").trim(),
         }))
       : "Up to 12 habits, each with a name.",
+  supplements: (v: unknown) => cleanSupplements(v),
   goal: (v: Goal, today) =>
     between(v?.weight_kg, 40, 150) && between(v?.body_fat_pct, 5, 35) && between(v?.weekly_loss_kg, 0, 1) && validDate(v?.date) && v.date > today
       ? { weight_kg: v.weight_kg, body_fat_pct: v.body_fat_pct, date: v.date, weekly_loss_kg: v.weekly_loss_kg }
@@ -127,6 +129,7 @@ async function snapshot(db: D1Database, today: string) {
     profile: cfg.get("profile", today),
     checklist: cfg.get("checklist", today),
     habits: cfg.get("habits", today),
+    supplements: cfg.get("supplements", today),
     reminders: cfg.get("reminders", today),
     program,
     program_started: today >= program.start,

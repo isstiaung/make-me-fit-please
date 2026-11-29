@@ -7,6 +7,7 @@ import { openAppSettings, setPhoneAlarm } from "./alarm";
 import { useDay } from "./DayContext";
 import { fromKey, toKey } from "./dates";
 import { c, f } from "./theme";
+import { SupplementsSettings } from "./SupplementsSettings";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
 import type { SettingsSection } from "./nav";
@@ -20,13 +21,11 @@ const pad = (n: number) => String(n).padStart(2, "0");
 
 const REMINDER_LABEL: Record<ReminderId, string> = {
   wake: "Wake up and weigh in",
-  whey: "After training: supplements",
+  whey: "Session done, take whey",
   meal: "First meal",
-  supp_meal: "Supplements with your meal",
   check: "Protein and steps check",
   window: "Eating window closes",
   close: "Close the day",
-  supp_night: "Night supplement",
   sunday: "Sunday review (Sundays only)",
 };
 
@@ -53,6 +52,13 @@ const SECTIONS: { id: SettingsSection; title: string; icon: IconName; group: str
   },
   { id: "checklist", title: "Protein checklist", icon: "food-drumstick-outline", group: "Your day", summary: (d) => `${d.checklist.length} items you tick on the Eat tab` },
   { id: "habits", title: "Daily habits", icon: "checkbox-marked-circle-outline", group: "Your day", summary: (d) => `${d.habits.length} habits you tick on Home` },
+  {
+    id: "supplements",
+    title: "Supplements",
+    icon: "pill",
+    group: "Your day",
+    summary: (d) => `${d.supplements.items.length} taken at ${d.supplements.moments.length} moments of the day`,
+  },
   {
     id: "reminders",
     title: "Reminders and alarm",
@@ -97,8 +103,9 @@ export function SettingsScreen(props: {
       const ok = await run(() => api.saveSetting(key, body));
       setSaved(ok ? note : null);
       if (!ok) return;
-      if (key === "reminders") await refreshReminders();
-      if (key === "targets" || key === "checklist" || key === "habits") await reload();
+      // The supplement list sets its own reminders, and changes what is due today.
+      if (key === "reminders" || key === "supplements") await refreshReminders();
+      if (key === "targets" || key === "checklist" || key === "habits" || key === "supplements") await reload();
     },
     [reload, refreshReminders, run],
   );
@@ -123,6 +130,13 @@ export function SettingsScreen(props: {
       {data && section === "reminders" && <RemindersCard key={`reminders-${JSON.stringify(data.reminders)}`} data={data} save={save} />}
       {data && section === "coach" && <ProfileCard key={`profile-${JSON.stringify(data.profile)}`} data={data} save={save} />}
       {data && section === "checklist" && <ChecklistCard key={`checklist-${JSON.stringify(data.checklist_pending ?? data.checklist)}`} data={data} save={save} />}
+      {data && section === "supplements" && (
+        <SupplementsSettings
+          key={`supplements-${JSON.stringify(data.supplements)}`}
+          data={data}
+          onSave={(value) => save("supplements", value, "Supplements saved. Reminders follow the new times.")}
+        />
+      )}
       {data && section === "habits" && <HabitsCard key={`habits-${JSON.stringify(data.habits)}`} data={data} save={save} />}
       {data && section === "rules" && (
         <RulesCard key={`rules-${data.rules_pending?.from ?? "current"}`} data={data} save={save} onCancel={() => run(api.cancelRuleChange)} />
@@ -424,7 +438,7 @@ function HabitsCard({ data, save }: CardProps) {
   return (
     <Card
       title="Daily habits"
-      hint="The one-tap list on Home: supplements, stretching and anything else you want to tick each day. The coach and the partner see how many you ticked; they do not decide whether a day counts."
+      hint="The one-tap list on Home: stretching and anything else you want to tick each day. Supplements have their own section. The coach and the partner see how many you ticked; they do not decide whether a day counts."
       onSave={() => save("habits", rows, "Habits saved.")}
     >
       {rows.map((r, n) => (

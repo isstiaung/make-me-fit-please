@@ -8,6 +8,7 @@ import { Config, profileText, type Rules } from "./config";
 import { renderPage, type PageDay } from "./page";
 import { hevyRoutes, pastLifts } from "./hevy";
 import { renderTestsPage, TEST_KEYS } from "./checklist";
+import { daySupplements, supplementRoutes } from "./supplements";
 import { historyRoutes } from "./history";
 import { doorState, guessesLeft, passValue, type DoorState, PIN_COOKIE, PIN_REMEMBER_DAYS, PIN_WINDOW_MINUTES, readCookie, renderPinPage, sameText } from "./pin";
 import { maintenanceState } from "./maintenance";
@@ -353,6 +354,7 @@ async function loadDay(db: D1Database, date: string) {
     db.prepare("SELECT week_start FROM review WHERE week_start = ?").bind(monday),
   ]);
   const ticked = new Set((ticks.results as { key: string }[]).map((r) => r.key));
+  const doseRows = await db.prepare("SELECT moment, supplement FROM supplement_dose WHERE date = ?").bind(date).all<{ moment: string; supplement: string }>();
   const dayActivities = await db
     .prepare("SELECT id, type, title, started_at, minutes, distance_m FROM activity WHERE date = ? ORDER BY started_at")
     .bind(date)
@@ -523,6 +525,8 @@ async function loadDay(db: D1Database, date: string) {
     // Daily habits: ticked, seen by the coach and on the
     // partner page, but not part of whether the day can be closed.
     habits: habits.map((h) => ({ ...h, done: ticked.has(h.key) })),
+    /** What is due on this day, moment by moment, with what has been taken. */
+    supplements: daySupplements(cfg.get("supplements", date), date, doseRows.results),
   };
 }
 
@@ -708,6 +712,14 @@ app.post("/v1/day/:date/brief", async (c) => {
   for (const r of habitRows.results) {
     habitsBy.set(r.date, [...(habitsBy.get(r.date) ?? []), habitLabels.get(r.key) ?? r.key]);
   }
+  const pastDoses = await c.env.DB.prepare("SELECT date, moment, supplement FROM supplement_dose WHERE date >= ? AND date < ?")
+    .bind(from, date)
+    .all<{ date: string; moment: string; supplement: string }>();
+  /** "4 of 5" for a past day, or null when nothing was due. */
+  const supplementsOn = (on: string) => {
+    const day = daySupplements(briefCfgEarly.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
+    return day.due ? `${day.taken} of ${day.due}` : null;
+  };
   const [days, food, briefs, pastSets] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT date, weight_kg, day_type, steps, sleep_hours, lights_out FROM day WHERE date >= ? AND date < ?").bind(from, date),
     c.env.DB.prepare(
@@ -768,6 +780,7 @@ app.post("/v1/day/:date/brief", async (c) => {
       protein_g: Math.round(foodBy.get(d)?.protein_g ?? 0),
       planned_session: briefBy.get(d)?.session.title ?? null,
       habits_done: habitsBy.get(d) ?? [],
+      supplements_taken: supplementsOn(d),
       steps: dayBy.get(d)?.steps ?? null,
       sleep_hours: dayBy.get(d)?.sleep_hours ?? null,
       lights_out: dayBy.get(d)?.lights_out ?? null,
@@ -896,6 +909,28 @@ app.post("/v1/day/:date/habit/:key", async (c) => {
   return c.json(await loadDay(c.env.DB, date));
 });
 
+// Marks supplements taken or not. With `supplement` it is that one; without, everything due at the moment.
+app.post("/v1/day/:date/supplement", async (c) => {
+  const date = c.req.param("date");
+  const body = await c.req.json<{ moment?: unknown; supplement?: unknown; taken?: unknown }>().catch(() => null);
+  if (!body || typeof body.moment !== "string" || typeof body.taken !== "boolean" || (body.supplement !== undefined && typeof body.supplement !== "string")) {
+    return c.json({ error: "Send the moment, whether it was taken, and optionally one supplement." }, 400);
+  }
+  if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
+  const db = c.env.DB;
+  const due = daySupplements((await Config.load(db)).get("supplements", date), date, []).moments.find((m) => m.key === body.moment);
+  const wanted = due?.items.filter((i) => body.supplement === undefined || i.key === body.supplement) ?? [];
+  if (!wanted.length) return c.json({ error: "Nothing is due then." }, 404);
+  await db.batch(
+    wanted.map((i) =>
+      body.taken
+        ? db.prepare("INSERT OR IGNORE INTO supplement_dose (date, moment, supplement) VALUES (?, ?, ?)").bind(date, body.moment, i.key)
+        : db.prepare("DELETE FROM supplement_dose WHERE date = ? AND moment = ? AND supplement = ?").bind(date, body.moment, i.key),
+    ),
+  );
+  return c.json(await loadDay(db, date));
+});
+
 app.post("/v1/day/:date/checklist/:key", async (c) => {
   const date = c.req.param("date");
   const item = (await Config.load(c.env.DB)).get("checklist", date).find((i) => i.key === c.req.param("key"));
@@ -959,7 +994,7 @@ app.get("/v1/weights", async (c) => {
 
 app.route("/v1", hevyRoutes);
 // Every table that holds their data. Export writes them all; restore replaces them all.
-const BACKUP_TABLES = ["day", "food_entry", "habit_tick", "brief", "session_set", "measurement", "benchmark", "review", "target_set", "stake_settlement", "config", "summary", "hevy_workout", "activity"];
+const BACKUP_TABLES = ["day", "food_entry", "habit_tick", "brief", "session_set", "measurement", "benchmark", "review", "target_set", "stake_settlement", "config", "summary", "hevy_workout", "activity", "supplement_dose"];
 
 // Everything on record, as one JSON file, for backup. Photos are not included: they never leave the phone.
 app.get("/v1/export", async (c) => {
@@ -1028,6 +1063,7 @@ app.post("/v1/import", async (c) => {
 
 app.route("/v1", settingsRoutes({ todayKey }));
 app.route("/v1", profileRoutes({ todayKey }));
+app.route("/v1", supplementRoutes({ todayKey }));
 app.route("/v1", historyRoutes({ dateOf: dateKey, today: todayKey }));
 app.route("/v1", progressRoutes({ todayKey, coachFailure }));
 
