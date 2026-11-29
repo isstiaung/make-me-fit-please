@@ -177,7 +177,7 @@ export type Rules = {
   stake_second_miss_inr: number;
   stake_weekly_cap_inr: number;
 };
-export type ReminderId = "wake" | "whey" | "meal" | "check" | "window" | "close" | "sunday";
+export type ReminderId = "wake" | "whey" | "meal" | "supp_meal" | "check" | "window" | "close" | "supp_night" | "sunday";
 export type Reminders = Record<ReminderId, { enabled: boolean; hour: number; minute: number }>;
 export type Profile = { about: string; equipment: string; diet: string; schedule: string; notes: string };
 export type Goal = { weight_kg: number; body_fat_pct: number; date: string; weekly_loss_kg: number };

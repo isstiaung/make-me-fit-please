@@ -2,6 +2,7 @@ import { File, Paths } from "expo-file-system";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import type { Day, ReminderId, Reminders } from "./api";
+import { SUPPLEMENT_HABIT, supplementTaken, supplementText } from "./supplements";
 import { shift, toKey } from "./dates";
 
 // The six daily anchors from docs/02-daily-rules.md. Each repeats until it is cleared or
@@ -41,25 +42,36 @@ const ANCHORS: Anchor[] = [
     id: "whey",
     hour: 8,
     minute: 0,
-    title: "Session done? Take your whey.",
-    body: () => "Tick scoop 1 so today's protein starts counting.",
+    title: "After training: supplements",
+    body: (d) => supplementText(d, SUPPLEMENT_HABIT.after_training, "Supplements"),
     everyMin: 20,
     times: 3,
     channel: "anchors",
-    // Answered by finishing the workout or ticking any whey item, whatever its key, so
-    // renaming or re-adding the checklist item cannot leave this reminder unanswerable.
-    cleared: (d) => d.workout.status === "finished" || d.checklist.some((i) => i.done && /whey/i.test(i.label)),
+    // Answered by ticking the "After training" habit. Finishing the workout does not answer it:
+    // the point is the supplements, not the session.
+    cleared: (d) => supplementTaken(d, SUPPLEMENT_HABIT.after_training),
   },
   {
     id: "meal",
     hour: 12,
     minute: 0,
-    title: "First meal and supplements",
+    title: "First meal",
     body: () => "Eating window is open. Log the meal with a sentence or a photo.",
     everyMin: 20,
     times: 3,
     channel: "anchors",
     cleared: (d) => d.entries.some((e) => e.source !== "checklist"),
+  },
+  {
+    id: "supp_meal",
+    hour: 12,
+    minute: 30,
+    title: "With your meal: supplements",
+    body: (d) => supplementText(d, SUPPLEMENT_HABIT.first_meal, "Supplements"),
+    everyMin: 30,
+    times: 3,
+    channel: "anchors",
+    cleared: (d) => supplementTaken(d, SUPPLEMENT_HABIT.first_meal),
   },
   {
     id: "check",
@@ -91,11 +103,22 @@ const ANCHORS: Anchor[] = [
     hour: 21,
     minute: 30,
     title: "Close the day.",
-    body: () => "Pick full, light or floor, then night supplements.",
+    body: () => "Pick full, light or floor.",
     everyMin: 20,
     times: 3,
     channel: "anchors",
     cleared: (d) => d.day_type != null,
+  },
+  {
+    id: "supp_night",
+    hour: 22,
+    minute: 0,
+    title: "Before bed: supplement",
+    body: (d) => supplementText(d, SUPPLEMENT_HABIT.night, "Supplements"),
+    everyMin: 30,
+    times: 3,
+    channel: "anchors",
+    cleared: (d) => supplementTaken(d, SUPPLEMENT_HABIT.night),
   },
   {
     id: "sunday",

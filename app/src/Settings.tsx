@@ -20,11 +20,13 @@ const pad = (n: number) => String(n).padStart(2, "0");
 
 const REMINDER_LABEL: Record<ReminderId, string> = {
   wake: "Wake up and weigh in",
-  whey: "Session done, take whey",
-  meal: "First meal and supplements",
+  whey: "After training: supplements",
+  meal: "First meal",
+  supp_meal: "Supplements with your meal",
   check: "Protein and steps check",
   window: "Eating window closes",
   close: "Close the day",
+  supp_night: "Night supplement",
   sunday: "Sunday review (Sundays only)",
 };
 

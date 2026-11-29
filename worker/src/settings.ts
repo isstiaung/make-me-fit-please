@@ -70,11 +70,14 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
     text(v?.about, 600) && text(v?.equipment, 800) && text(v?.diet, 600) && text(v?.schedule, 600) && text(v?.notes, 600)
       ? { about: v.about, equipment: v.equipment, diet: v.diet, schedule: v.schedule, notes: v.notes }
       : "Each section can be up to about 600 characters.",
-  reminders: (v: Reminders) => {
+  reminders: (v: Partial<Reminders>, _today, current) => {
     const ids = Object.keys(DEFAULTS.reminders) as (keyof Reminders)[];
-    const ok = ids.every((id) => typeof v?.[id]?.enabled === "boolean" && between(v[id].hour, 0, 23) && between(v[id].minute, 0, 59));
+    // A reminder the sender does not know about keeps its current setting, so an app build
+    // from before a reminder was added can still save the ones it has.
+    const next = Object.fromEntries(ids.map((id) => [id, v?.[id] ?? current[id]])) as Reminders;
+    const ok = !!v && typeof v === "object" && ids.every((id) => typeof next[id]?.enabled === "boolean" && between(next[id].hour, 0, 23) && between(next[id].minute, 0, 59));
     if (!ok) return "Each reminder needs an on or off setting and a valid time.";
-    return Object.fromEntries(ids.map((id) => [id, { enabled: v[id].enabled, hour: Math.round(v[id].hour), minute: Math.round(v[id].minute) }])) as Reminders;
+    return Object.fromEntries(ids.map((id) => [id, { enabled: next[id].enabled, hour: Math.round(next[id].hour), minute: Math.round(next[id].minute) }])) as Reminders;
   },
   program: (v: Program, today, current) => {
     // Only the start date is set here. Maintenance has its own route, because starting it also sets calories.
