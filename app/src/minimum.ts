@@ -1,0 +1,61 @@
+// The smallest day that still counts: an emergency floor. Pure, so it is tested without a phone.
+import type { Day } from "./api";
+
+/** How long the floor circuit runs. */
+export const CIRCUIT_SECONDS = 10 * 60;
+/** One round; repeat until the time is up. */
+export const CIRCUIT = ["10 push-ups", "15 squats", "20-second plank", "15 calf raises", "10 sit-ups"];
+
+export type Minimum = {
+  /** Whether to offer it at all: today's open day, with a floor still available or already blocked for a fixable reason. */
+  offered: boolean;
+  weighed: boolean;
+  ticks: number;
+  ticksNeeded: number;
+  floorsLeft: number;
+  /** The backend's verdict on closing as a floor, and its reason when it says no. */
+  canClose: boolean;
+  blockedBy: string | null;
+};
+
+export function minimum(day: Day, isToday: boolean): Minimum {
+  const floor = day.close_options.find((o) => o.type === "floor");
+  const floorsLeft = Math.max(0, day.max_floors_per_week - day.standing.floors_this_week);
+  return {
+    offered: isToday && !day.day_type && !day.locked && floorsLeft > 0,
+    weighed: day.weight_kg != null,
+    ticks: day.checklist.filter((i) => i.done).length,
+    ticksNeeded: day.floor_ticks,
+    floorsLeft,
+    canClose: !!floor?.allowed,
+    blockedBy: floor?.blocked_by ?? null,
+  };
+}
+
+/** idle: not started. running: counting down. done: the ten minutes are up. */
+export type CircuitState = "idle" | "running" | "done";
+export const circuitState = (startedAt: number | null, now: number): CircuitState =>
+  startedAt == null ? "idle" : circuitLeft(startedAt, now) > 0 ? "running" : "done";
+
+/**
+ * Where the minimum day stands, in the order it is done:
+ * hidden     not offered (not today, already closed, locked, or no floors left this week)
+ * weigh_in   no weigh-in yet
+ * protein    weighed in, fewer protein items ticked than a floor needs
+ * circuit    the circuit has not been finished
+ * blocked    all three done but the backend still refuses a floor, with its reason
+ * ready      can be closed as a floor
+ */
+export type MinimumStage = "hidden" | "weigh_in" | "protein" | "circuit" | "blocked" | "ready";
+
+export function minimumStage(m: Minimum, circuit: CircuitState): MinimumStage {
+  if (!m.offered) return "hidden";
+  if (!m.weighed) return "weigh_in";
+  if (m.ticks < m.ticksNeeded) return "protein";
+  if (circuit !== "done") return "circuit";
+  return m.canClose ? "ready" : "blocked";
+}
+
+/** Seconds left on the circuit, never below zero. */
+export const circuitLeft = (startedAt: number | null, now: number): number =>
+  startedAt == null ? CIRCUIT_SECONDS : Math.max(0, CIRCUIT_SECONDS - Math.floor((now - startedAt) / 1000));

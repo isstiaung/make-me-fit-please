@@ -6,7 +6,9 @@ import { useDay } from "./DayContext";
 import { fromKey } from "./dates";
 import { guessSet } from "./guess";
 import { adjustRest, startRest, stopRest, useRest } from "./rest";
+import { describeSet } from "./chart";
 import { c, f } from "./theme";
+import { useLoad } from "./useLoad";
 import { Icon, Tap } from "./ui";
 
 type Exercise = NonNullable<Day["brief"]>["session"]["exercises"][number];
@@ -123,6 +125,7 @@ export function Workout({ day, onChange, onError }: Props) {
             <Stat value={`${p.done}/${p.planned}`} label="sets" />
             <Stat value={volume ? `${Math.round(volume).toLocaleString()} kg` : "–"} label="lifted" />
           </View>
+          <Records date={day.date} sets={day.session_sets.length} />
           {!day.locked && (
             <Tap style={s.ghost} onPress={() => act(() => api.startWorkout(day.date))}>
               <Text style={s.ghostText}>Resume to add or fix sets</Text>
@@ -155,6 +158,28 @@ export function Workout({ day, onChange, onError }: Props) {
           <Text style={s.startText}>Finish workout</Text>
         </Tap>
       )}
+    </View>
+  );
+}
+
+/** Any set in this session that beat their best ever for that exercise. Quiet when there is none. */
+function Records({ date, sets }: { date: string; sets: number }) {
+  // Keyed by the number of sets, so fixing a set after finishing checks again.
+  const { data } = useLoad(() => api.workout(`app:${date}`), `${date}:${sets}`);
+  if (!data?.records.length) return null;
+  return (
+    <View style={s.records}>
+      {data.records.map((r) => (
+        <View key={r.exercise} style={s.record}>
+          <Icon name="trophy" size={20} color={c.accent} />
+          <View style={s.flex}>
+            <Text style={s.recordTitle}>
+              {r.exercise}: {describeSet(r.set)}
+            </Text>
+            <Text style={s.dim}>Your best ever. It was {describeSet(r.previous)}.</Text>
+          </View>
+        </View>
+      ))}
     </View>
   );
 }
@@ -339,6 +364,9 @@ const s = StyleSheet.create({
   finish: { borderColor: c.accent, borderWidth: 1.5, borderRadius: 12, paddingHorizontal: 18, minHeight: 48, justifyContent: "center" },
   finishText: { color: c.accent, fontSize: 16, fontFamily: f.bold },
   summary: { backgroundColor: c.bg, borderRadius: 16, padding: 16, gap: 10 },
+  records: { gap: 10, borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12 },
+  record: { flexDirection: "row", alignItems: "center", gap: 12 },
+  recordTitle: { color: c.text, fontSize: 16, fontFamily: f.semi },
   summaryTitle: { color: c.accent, fontSize: 28, lineHeight: 30, fontFamily: f.display },
   stats: { flexDirection: "row", gap: 24 },
   stat: {},

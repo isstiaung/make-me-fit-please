@@ -7,6 +7,7 @@ import { openAppSettings, setPhoneAlarm } from "./alarm";
 import { useDay } from "./DayContext";
 import { fromKey, toKey } from "./dates";
 import { c, f } from "./theme";
+import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
 import type { SettingsSection } from "./nav";
 import { Icon, IconButton, LoadNotice, Tap, type IconName } from "./ui";
@@ -445,30 +446,25 @@ function HabitsCard({ data, save }: CardProps) {
 }
 
 function BackupCard() {
-  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
-  const run = async () => {
-    setState("busy");
-    try {
+  const { busy, error, run: runAction } = useAction();
+  const run = () =>
+    runAction(async () => {
       const data = await api.exportAll();
       const file = new File(Paths.cache, `fit-export-${toKey(new Date())}.json`);
       if (file.exists) file.delete();
       file.create();
       file.write(JSON.stringify(data));
       await Sharing.shareAsync(file.uri, { mimeType: "application/json", dialogTitle: "Save your Fit backup" });
-      setState("idle");
-    } catch {
-      setState("failed");
-    }
-  };
+    });
   return (
     <Card
       title="Backup"
       hint="Everything on record as one file: days, food, sessions, measurements, reviews, settings and your imported workout history. Save it to Drive or email it to yourself. Progress photos are not included; copy those out from the Progress tab."
     >
-      <Tap style={s.ghost} onPress={run} disabled={state === "busy"}>
-        <Text style={s.ghostText}>{state === "busy" ? "Preparing the file" : "Export my data"}</Text>
+      <Tap style={s.ghost} onPress={run} disabled={busy}>
+        <Text style={s.ghostText}>{busy ? "Preparing the file" : "Export my data"}</Text>
       </Tap>
-      {state === "failed" && <Text style={s.errorText}>The export did not finish. Check your connection and try again.</Text>}
+      {error && <Text style={s.errorText}>The export did not finish. Check your connection and try again.</Text>}
     </Card>
   );
 }

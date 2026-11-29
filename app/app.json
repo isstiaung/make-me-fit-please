@@ -24,6 +24,8 @@
         "android.permission.USE_EXACT_ALARM",
         "android.permission.health.READ_STEPS",
         "android.permission.health.READ_SLEEP",
+        "android.permission.health.READ_EXERCISE",
+        "android.permission.health.READ_DISTANCE",
         "com.android.alarm.permission.SET_ALARM"
       ]
     },

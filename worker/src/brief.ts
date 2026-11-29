@@ -48,6 +48,8 @@ export type BriefContext = {
   targets: { kcal: number; protein_g: number; steps: number };
   /** Set once the person is maintaining: the band their 7-day average should stay inside. Null while losing weight. */
   maintenance: { since: string; hold_kg: number; low_kg: number; high_kg: number; position: string } | null;
+  /** What their watch has already recorded today, before this brief. */
+  watch_today: string[];
   misses_before_today: number;
   floors_this_week: number;
   streak: number;
@@ -71,6 +73,8 @@ export type BriefContext = {
     sets_done: number;
     sets_planned: number;
     logged: string[];
+    /** Runs, walks and games their watch recorded that day. */
+    from_watch: string[];
   }[];
 };
 
@@ -105,6 +109,7 @@ export async function writeBrief(creds: Credentials, ctx: BriefContext): Promise
             last_night_sleep_hours: ctx.last_night.sleep_hours,
             last_night_lights_out: ctx.last_night.lights_out,
             targets: ctx.targets,
+            ...(ctx.watch_today.length ? { already_done_today_from_watch: ctx.watch_today } : {}),
             ...(ctx.maintenance ? { maintenance: ctx.maintenance } : {}),
             calories_this_week: ctx.week_budget,
             streak_days: ctx.streak,

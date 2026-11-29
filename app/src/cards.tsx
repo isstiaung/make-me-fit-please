@@ -20,6 +20,7 @@ import type { HealthState } from "./health";
 import { sendOnWhatsApp } from "./share";
 import { briefPhase } from "./briefPhase";
 import { c, f } from "./theme";
+import { useAction } from "./useAction";
 import { Icon, Meter, Tap } from "./ui";
 import { Workout } from "./Workout";
 
@@ -83,6 +84,36 @@ export function Body(props: { day: Day; health: HealthState; onConnect: () => vo
   );
 }
 
+/** Runs, walks and games the watch recorded on this day, or the offer to bring them in. */
+export function FromWatch({ day, canAsk, onConnect }: { day: Day; canAsk: boolean; onConnect: () => void }) {
+  if (!day.activities.length) {
+    if (!canAsk) return null;
+    return (
+      <View style={s.card}>
+        <Text style={s.cardTitle}>Runs, walks and games</Text>
+        <Text style={s.body}>Bring in what your watch records. A run or walk then ticks itself off in the day's plan.</Text>
+        <Tap style={s.button} onPress={onConnect}>
+          <Text style={s.buttonText}>Allow workouts from your watch</Text>
+        </Tap>
+      </View>
+    );
+  }
+  return (
+    <View style={s.card}>
+      <Text style={s.cardTitle}>From your watch</Text>
+      {day.activities.map((a) => (
+        <View key={a.id} style={s.rowBetween}>
+          <Text style={[s.body, s.flex]}>{a.title}</Text>
+          <Text style={s.avg}>
+            {a.distance_m ? `${(a.distance_m / 1000).toFixed(1)} km · ` : ""}
+            {Math.round(a.minutes)} min
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 export function Standing({ day }: { day: Day }) {
   const { streak, misses_before_today, started } = day.standing;
   if (day.status === "practice") {
@@ -107,22 +138,12 @@ export const PLACE = { gym: "Gym", home: "Home", park: "Park", anywhere: "Anywhe
 
 export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: Day) => void }) {
   const { day, isToday, onLoaded } = props;
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  // Asking the coach for a plan, or a different one. A workout that fails to save reports here too.
+  const { busy, error: failed, run: runAction, fail: setFailed } = useAction();
 
   const fetchBrief = useCallback(
-    async (swap?: Parameters<typeof api.brief>[1]) => {
-      setBusy(true);
-      setFailed(null);
-      try {
-        onLoaded(await api.brief(day.date, swap));
-      } catch (e) {
-        setFailed((e as Error).message);
-      } finally {
-        setBusy(false);
-      }
-    },
-    [day.date, onLoaded],
+    (swap?: Parameters<typeof api.brief>[1]) => runAction(async () => onLoaded(await api.brief(day.date, swap))),
+    [day.date, onLoaded, runAction],
   );
 
 

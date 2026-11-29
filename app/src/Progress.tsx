@@ -13,8 +13,10 @@ import { api, type Benchmark, type Progress as Data } from "./api";
 import { useDay } from "./DayContext";
 import { fromKey } from "./dates";
 import { Photos } from "./Photos";
+import { RecapCard } from "./Recap";
 import { sendOnWhatsApp } from "./share";
 import { c, f } from "./theme";
+import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
 import { LoadNotice, Tap, WeekStrip } from "./ui";
 
@@ -70,6 +72,7 @@ export function ProgressScreen() {
           <Photos today={data.today} />
           <Stake data={data} onSettle={(week, paid) => run(() => api.settleWeek(week, paid))} />
           <ReviewCard data={data} onWrite={() => run(api.writeReview)} />
+          <RecapCard />
         </>
       )}
     </ScrollView>
@@ -152,7 +155,7 @@ function Weight({ data }: { data: Data }) {
 /** Shown once the 7-day average reaches the goal weight: the moment to stop losing and start holding. */
 function GoalReached({ data, onStarted }: { data: Data; onStarted: () => void }) {
   const { reload: reloadDay } = useDay();
-  const [busy, setBusy] = useState(false);
+  const { busy, run: runAction } = useAction((message) => Alert.alert("Could not start maintenance", message));
   const start = () =>
     Alert.alert(
       "Start maintenance?",
@@ -161,18 +164,12 @@ function GoalReached({ data, onStarted }: { data: Data; onStarted: () => void })
         { text: "Not yet", style: "cancel" },
         {
           text: "Start maintenance",
-          onPress: async () => {
-            setBusy(true);
-            try {
+          onPress: () =>
+            runAction(async () => {
               await api.setMaintenance(true);
               reloadDay();
               onStarted();
-            } catch (e) {
-              Alert.alert("Could not start maintenance", (e as Error).message);
-            } finally {
-              setBusy(false);
-            }
-          },
+            }),
         },
       ],
     );
@@ -323,13 +320,9 @@ function Benchmarks(props: { data: Data; onSave: (b: Omit<Benchmark, "date">) =>
 
 function Stake({ data, onSettle }: { data: Data; onSettle: (week: string, paid: boolean) => Promise<boolean> }) {
   const weeks = data.stake.weeks.filter((w) => w.owed_inr > 0);
-  const [busy, setBusy] = useState<string | null>(null);
-  const settle = async (week: string, paid: boolean) => {
-    if (busy) return;
-    setBusy(week);
-    await onSettle(week, paid);
-    setBusy(null);
-  };
+  // One week at a time; `busy` is the week being saved.
+  const { runningKey: busy, run: runAction } = useAction();
+  const settle = (week: string, paid: boolean) => runAction(() => onSettle(week, paid), week);
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>Stake</Text>
@@ -359,14 +352,10 @@ function Stake({ data, onSettle }: { data: Data; onSettle: (week: string, paid: 
 }
 
 function ReviewCard({ data, onWrite }: { data: Data; onWrite: () => Promise<boolean> }) {
-  const [busy, setBusy] = useState(false);
+  const { busy, run: runAction } = useAction();
   const review = data.reviews[0];
   const isThisWeek = review?.week_start === data.week_start;
-  const write = async () => {
-    setBusy(true);
-    await onWrite();
-    setBusy(false);
-  };
+  const write = () => runAction(onWrite);
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>Sunday review</Text>

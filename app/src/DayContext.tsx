@@ -2,7 +2,8 @@ import { AppState } from "react-native";
 import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { api, type Day } from "./api";
 import { toKey } from "./dates";
-import { connectHealth, healthState, syncHealth, type HealthState } from "./health";
+import { watchLink, type WatchLink } from "./watchLink";
+import { activityState, connectActivities, connectHealth, healthState, syncActivities, syncHealth, type HealthState } from "./health";
 import {
   applyReminderSettings,
   setupNotifications,
@@ -39,6 +40,9 @@ type Value = {
   reminders: ReminderState;
   health: HealthState;
   connectHealth: () => Promise<void>;
+  /** Where the link to the watch stands as a whole: basics, then workouts. */
+  watch: WatchLink;
+  connectWatchWorkouts: () => Promise<void>;
   /** Re-reads reminder settings and reschedules; called after Settings changes them. */
   refreshReminders: () => Promise<void>;
 };
@@ -58,6 +62,7 @@ export function DayProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [health, setHealth] = useState<HealthState>("unsupported");
+  const [watchWorkouts, setWatchWorkouts] = useState<HealthState>("unsupported");
   const [remindersReady, setRemindersReady] = useState(0);
   const [reminders, setReminders] = useState<ReminderState>("unsupported");
   const [syncState, dispatchSync] = useReducer(syncReducer, { sync: "saved", pending: 0 });
@@ -119,6 +124,16 @@ export function DayProvider({ children }: { children: ReactNode }) {
     if (state !== "connected") return;
     const updated = await syncHealth(current).catch(() => null);
     if (updated) show(updated);
+    // Workouts from the watch are a separate permission. A new one may tick an item in the
+    // plan on the backend, so the day is read again to show it.
+    const watch = await activityState();
+    setWatchWorkouts(watch);
+    if (watch !== "connected") return;
+    const changed = await syncActivities().catch(() => false);
+    if (changed && viewing.current === current.date) {
+      const fresh = await api.day(current.date).catch(() => null);
+      if (fresh && viewing.current === fresh.date) show(fresh);
+    }
   }, [show]);
 
   // Pull sleep and steps from the watch once per loaded day; a sync that changes the day
@@ -220,6 +235,12 @@ export function DayProvider({ children }: { children: ReactNode }) {
         connectHealth: async () => {
           if (day && (await connectHealth())) await pullHealth(day);
           else setHealth(await healthState());
+        },
+        watch: watchLink(health, watchWorkouts),
+        connectWatchWorkouts: async () => {
+          const ok = await connectActivities();
+          setWatchWorkouts(ok ? "connected" : await activityState());
+          if (ok && confirmed.current) await pullHealth(confirmed.current);
         },
         refreshReminders,
       }}

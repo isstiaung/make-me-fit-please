@@ -5,6 +5,7 @@ import { Alert, Image, Platform, StyleSheet, Text, View } from "react-native";
 import { fromKey } from "./dates";
 import { c, f } from "./theme";
 import { Tap } from "./ui";
+import { useAction } from "./useAction";
 
 // Progress photos never leave the phone: they are kept in the app's private folder and are
 // not uploaded, backed up to the server or shown on the partner page.
@@ -54,7 +55,7 @@ async function copyPhotosOut(photos: Photo[]): Promise<{ copied: number; skipped
 }
 
 export function Photos({ today }: { today: string }) {
-  const [copying, setCopying] = useState(false);
+  const { busy: copying, run: runAction } = useAction((message) => Alert.alert("Could not copy the photos", message));
   const [photos, setPhotos] = useState<Photo[]>([]);
   // Bumped on every save so a photo retaken on the same day is redrawn, not served from cache.
   const [version, setVersion] = useState(0);
@@ -90,9 +91,8 @@ export function Photos({ today }: { today: string }) {
     }
   };
 
-  const copyOut = async () => {
-    setCopying(true);
-    try {
+  const copyOut = () =>
+    runAction(async () => {
       const result = await copyPhotosOut(photos);
       if (result) {
         Alert.alert(
@@ -100,12 +100,7 @@ export function Photos({ today }: { today: string }) {
           result.skipped ? `${result.skipped} already in that folder ${result.skipped === 1 ? "was" : "were"} left as ${result.skipped === 1 ? "it is" : "they are"}.` : undefined,
         );
       }
-    } catch (e) {
-      Alert.alert("Could not copy the photos", (e as Error).message);
-    } finally {
-      setCopying(false);
-    }
-  };
+    });
 
   return (
     <View style={s.card}>

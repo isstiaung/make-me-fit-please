@@ -80,6 +80,9 @@ export type Day = {
     started: boolean;
   };
   max_floors_per_week: number;
+  floor_ticks: number;
+  /** What the watch recorded on this day: runs, walks, games. */
+  activities: { id: string; type: string; title: string; started_at: string; minutes: number; distance_m: number | null }[];
   brief: Brief | null;
   session_sets: { exercise_idx: number; set_idx: number; reps: number | null; weight_kg: number | null }[];
   session_progress: { done: number; planned: number; needed_for_full: number };
@@ -223,9 +226,30 @@ export type ProfileData = {
   recent: WorkoutSummary[];
 };
 
-export type WorkoutSummary = { id: string; date: string; title: string; exercises: number; sets: number; volume_kg: number; source: "hevy" | "app" };
+export type WorkoutSummary = { id: string; date: string; title: string; exercises: number; sets: number; volume_kg: number; source: "hevy" | "app" | "watch" };
+/** A set that beat the best the person had ever done for that exercise. */
+export type RecordEvent = { exercise: string; date: string; workout_id: string; set: WorkoutSet; previous: WorkoutSet };
+export type Recap = {
+  week_start: string;
+  days: { date: string; status: DayStatus }[];
+  kept: number;
+  missed: number;
+  /** Every day so far is practice, so nothing is called kept or missed. */
+  practice: boolean;
+  training_days: number;
+  sessions: number;
+  sets: number;
+  volume_kg: number;
+  watch_minutes: number;
+  watch_km: number;
+  weight_avg_kg: number | null;
+  weight_change_kg: number | null;
+  records: RecordEvent[];
+  streak: number;
+};
+export type WatchActivity = { id: string; type: string; title?: string; started_at: string; ended_at: string; distance_m: number | null; source?: string };
 export type WorkoutSet = { weight_kg: number | null; reps: number | null; seconds: number | null; distance_m?: number | null };
-export type Workout = Omit<WorkoutSummary, "exercises"> & { exercises: { name: string; sets: WorkoutSet[] }[] };
+export type Workout = Omit<WorkoutSummary, "exercises"> & { exercises: { name: string; sets: WorkoutSet[] }[]; records: RecordEvent[] };
 export type ExerciseSummary = { name: string; sessions: number; last_done: string };
 export type ExerciseSeries = {
   name: string;
@@ -255,6 +279,10 @@ export const api = {
   workouts: () => request<{ total: number; workouts: WorkoutSummary[] }>("/v1/workouts"),
   workout: (id: string) => request<Workout>(`/v1/workouts/${encodeURIComponent(id)}`),
   exercises: () => request<{ exercises: ExerciseSummary[] }>("/v1/exercises"),
+  records: () => request<{ total: number; records: RecordEvent[] }>("/v1/records"),
+  recap: () => request<Recap>("/v1/recap"),
+  syncActivities: (activities: WatchActivity[]) =>
+    request<{ saved: number; ignored: number; ticked: number }>("/v1/activities", { method: "PUT", body: JSON.stringify({ activities }) }),
   exercise: (name: string) => request<ExerciseSeries>(`/v1/exercise?name=${encodeURIComponent(name)}`),
   settings: () => request<Settings>("/v1/settings"),
   setMaintenance: (on: boolean) => request<Settings>("/v1/settings/maintenance", { method: "POST", body: JSON.stringify({ on }) }),

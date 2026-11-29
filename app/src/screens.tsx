@@ -10,6 +10,7 @@ import {
 import { openAppSettings } from "./alarm";
 import { api, type Day } from "./api";
 import {
+  FromWatch,
   BriefCard,
   Checklist,
   CloseDay,
@@ -25,6 +26,7 @@ import {
 import { useDay } from "./DayContext";
 import { label, longDate, shift } from "./dates";
 import { guessChecklist, guessHabit } from "./guess";
+import { MinimumDay } from "./MinimumDay";
 import type { Tab } from "./nav";
 import { nextStep } from "./next";
 import { c, f } from "./theme";
@@ -81,7 +83,7 @@ function DayScreen(props: { title?: string; right?: ReactNode; children: (day: D
 }
 
 export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openSettings: () => void }) {
-  const { date, setDate, isToday, run, health, connectHealth, reminders } = useDay();
+  const { date, setDate, isToday, run, health, connectHealth, reminders, watch, connectWatchWorkouts } = useDay();
   return (
     <DayScreen right={<IconButton name="cog-outline" label="Settings" onPress={openSettings} />}>
       {(day) => {
@@ -160,6 +162,13 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
 
             <Weight day={day} onSave={(kg) => run(() => api.setWeight(date, kg))} />
 
+            <MinimumDay
+              day={day}
+              isToday={isToday}
+              onTick={(key) => run(() => api.toggleChecklist(date, key), (d) => guessChecklist(d, key))}
+              onClose={() => run(() => api.closeDay(date, "floor"))}
+            />
+
             <View style={[s.card, h.sheet]}>
               <Meter
                 icon="food-drumstick-outline"
@@ -222,6 +231,8 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
                 </>
               )}
             </View>
+
+            <FromWatch day={day} canAsk={isToday && watch === "needs_workouts"} onConnect={connectWatchWorkouts} />
 
             <Habits day={day} onToggle={(key) => run(() => api.toggleHabit(date, key), (d) => guessHabit(d, key))} />
 
