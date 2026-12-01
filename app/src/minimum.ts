@@ -1,5 +1,6 @@
 // The smallest day that still counts: an emergency floor. Pure, so it is tested without a phone.
 import type { Day } from "./api";
+import { minimumTime } from "./fold";
 
 /** How long the floor circuit runs. */
 export const CIRCUIT_SECONDS = 10 * 60;
@@ -7,7 +8,7 @@ export const CIRCUIT_SECONDS = 10 * 60;
 export const CIRCUIT = ["10 push-ups", "15 squats", "20-second plank", "15 calf raises", "10 sit-ups"];
 
 export type Minimum = {
-  /** Whether to offer it at all: today's open day, with a floor still available or already blocked for a fixable reason. */
+  /** Whether to offer it at all: today's open day with a floor left, in the evening or after a miss. */
   offered: boolean;
   weighed: boolean;
   ticks: number;
@@ -18,11 +19,11 @@ export type Minimum = {
   blockedBy: string | null;
 };
 
-export function minimum(day: Day, isToday: boolean): Minimum {
+export function minimum(day: Day, isToday: boolean, hour = 24): Minimum {
   const floor = day.close_options.find((o) => o.type === "floor");
   const floorsLeft = Math.max(0, day.max_floors_per_week - day.standing.floors_this_week);
   return {
-    offered: isToday && !day.day_type && !day.locked && floorsLeft > 0,
+    offered: isToday && !day.day_type && !day.locked && floorsLeft > 0 && minimumTime(day, hour),
     weighed: day.weight_kg != null,
     ticks: day.checklist.filter((i) => i.done).length,
     ticksNeeded: day.floor_ticks,

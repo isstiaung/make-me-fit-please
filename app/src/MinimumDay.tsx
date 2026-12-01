@@ -21,7 +21,7 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2,
 
 export function MinimumDay(props: { day: Day; isToday: boolean; onTick: (key: string) => void; onClose: () => void }) {
   const { day, onTick, onClose } = props;
-  const m = minimum(day, props.isToday);
+  const m = minimum(day, props.isToday, new Date().getHours());
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
   const startedAt = started.get(day.date) ?? null;

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ElementRef, type ReactNode } from "react";
 import {
   ActivityIndicator,
   RefreshControl,
@@ -26,6 +26,7 @@ import {
 import { useDay } from "./DayContext";
 import { label, longDate, shift } from "./dates";
 import { guessChecklist, guessHabit } from "./guess";
+import type { Focus } from "./links";
 import { MinimumDay } from "./MinimumDay";
 import type { Tab } from "./nav";
 import { guessMoment, guessSupplement } from "./supplements";
@@ -37,12 +38,36 @@ import { Icon, IconButton, Meter, WeekStrip, Tap } from "./ui";
 export type { Tab } from "./nav";
 
 /** The frame every day screen shares: date header, pull to refresh, error and loading states. */
+/** Lets a card inside a day screen say where it is, so the screen can scroll to it. */
+const Positions = createContext<{ set: (id: Focus, y: number) => void } | null>(null);
+
+/** Marks a card as something a notification or the "Next" headline can scroll to. */
+export function FocusPoint({ id, children }: { id: Focus; children: ReactNode }) {
+  const positions = useContext(Positions);
+  return <View onLayout={(e) => positions?.set(id, e.nativeEvent.layout.y)}>{children}</View>;
+}
+
 function DayScreen(props: { title?: string; right?: ReactNode; children: (day: Day) => ReactNode }) {
-  const { date, setDate, isToday, day, error, reload, saveError, dismissSaveError } = useDay();
+  const { date, setDate, isToday, day, error, reload, saveError, dismissSaveError, focus } = useDay();
   const [refreshing, setRefreshing] = useState(false);
+  const scroll = useRef<ElementRef<typeof ScrollView>>(null);
+  const where = useRef<Partial<Record<Focus, number>>>({});
+  const positions = useMemo(() => ({ set: (id: Focus, y: number) => void (where.current[id] = y) }), []);
+  // Scrolls to the asked-for card if it is on this screen. Tried again shortly after, because a
+  // tab that was hidden only learns where its cards are once it is shown.
+  useEffect(() => {
+    if (!focus) return;
+    const go = () => {
+      const y = where.current[focus.target];
+      if (y != null) scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+    };
+    const timers = [0, 250, 700].map((ms) => setTimeout(go, ms));
+    return () => timers.forEach(clearTimeout);
+  }, [focus]);
   return (
-    <>
+    <Positions.Provider value={positions}>
       <ScrollView
+        ref={scroll}
         contentContainerStyle={s.scroll}
         keyboardShouldPersistTaps="handled"
         refreshControl={
@@ -80,12 +105,12 @@ function DayScreen(props: { title?: string; right?: ReactNode; children: (day: D
         )}
         {day ? props.children(day) : !error && <ActivityIndicator color={c.dim} style={s.loading} />}
       </ScrollView>
-    </>
+    </Positions.Provider>
   );
 }
 
 export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openSettings: () => void }) {
-  const { date, setDate, isToday, run, health, connectHealth, reminders, watch, connectWatchWorkouts } = useDay();
+  const { date, setDate, isToday, run, health, connectHealth, reminders, watch, connectWatchWorkouts, focusOn } = useDay();
   return (
     <DayScreen right={<IconButton name="cog-outline" label="Settings" onPress={openSettings} />}>
       {(day) => {
@@ -146,7 +171,11 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
             )}
 
             {isToday && (
-              <Tap style={h.hero} onPress={() => next.go !== "home" && go(next.go)} disabled={next.go === "home"}>
+              <Tap
+                style={h.hero}
+                onPress={() => (next.go !== "home" ? go(next.go) : next.focus && focusOn(next.focus))}
+                disabled={next.go === "home" && !next.focus}
+              >
                 <View style={s.flex}>
                   <Text style={h.heroLabel}>{day.day_type ? "Today" : "Next"}</Text>
                   <Text style={h.heroText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
@@ -162,7 +191,9 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
               </Tap>
             )}
 
-            <Weight day={day} onSave={(kg) => run(() => api.setWeight(date, kg))} />
+            <FocusPoint id="weigh_in">
+              <Weight day={day} onSave={(kg) => run(() => api.setWeight(date, kg))} />
+            </FocusPoint>
 
             <MinimumDay
               day={day}
@@ -236,6 +267,7 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
 
             <FromWatch day={day} canAsk={isToday && watch === "needs_workouts"} onConnect={connectWatchWorkouts} />
 
+            <FocusPoint id="supplements">
             <SupplementsCard
               day={day}
               onToggle={(moment, supplement, taken) =>
@@ -244,10 +276,13 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
               onTakeAll={(moment) => run(() => api.setSupplement(date, { moment, taken: true }), (d) => guessMoment(d, moment, true))}
               onEdit={openSettings}
             />
+            </FocusPoint>
 
             <Habits day={day} onToggle={(key) => run(() => api.toggleHabit(date, key), (d) => guessHabit(d, key))} />
 
-            <CloseDay day={day} onPick={(type) => run(() => api.closeDay(date, type))} />
+            <FocusPoint id="close">
+              <CloseDay day={day} isToday={isToday} onPick={(type) => run(() => api.closeDay(date, type))} />
+            </FocusPoint>
           </>
         );
       }}
@@ -280,8 +315,14 @@ export function EatScreen() {
       {(day) => (
         <>
           <Progress day={day} kcalTarget={isToday ? day.week_budget.suggested_today_kcal : day.targets.kcal} />
-          <Checklist day={day} onToggle={(key) => run(() => api.toggleChecklist(date, key), (d) => guessChecklist(d, key))} />
-          {!day.locked && <LogBox date={date} onLogged={setDay} onError={setError} onFailed={reload} />}
+          <FocusPoint id="checklist">
+            <Checklist day={day} onToggle={(key) => run(() => api.toggleChecklist(date, key), (d) => guessChecklist(d, key))} />
+          </FocusPoint>
+          {!day.locked && (
+            <FocusPoint id="log">
+              <LogBox date={date} onLogged={setDay} onError={setError} onFailed={reload} />
+            </FocusPoint>
+          )}
           <Entries
             day={day}
             onDelete={(id) => run(() => api.deleteEntry(id))}

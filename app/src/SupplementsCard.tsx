@@ -1,4 +1,5 @@
 // Today's supplements on Home: each moment of the day, what is due then, and a tick for each.
+import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { Day } from "./api";
 import { c, f } from "./theme";
@@ -14,6 +15,8 @@ export function SupplementsCard(props: {
 }) {
   const { day, onToggle, onTakeAll, onEdit } = props;
   const s2 = day.supplements;
+  // A moment that is fully taken folds to one line; tapping it shows its ticks again, to undo one.
+  const [shown, setShown] = useState<string | null>(null);
   if (!s2.moments.length) {
     return (
       <Tap style={s.card} onPress={onEdit} accessibilityRole="button">
@@ -30,7 +33,14 @@ export function SupplementsCard(props: {
           {s2.taken} of {s2.due}
         </Text>
       </View>
-      {s2.moments.map((m, n) => (
+      {s2.moments.map((m, n) =>
+        m.taken && shown !== m.key ? (
+          <Tap key={m.key} style={[s.doneRow, n > 0 && s.rule]} onPress={() => setShown(m.key)} accessibilityRole="button" accessibilityLabel={`${m.label}, all taken. Show`}>
+            <Icon name="check-circle" size={22} color={c.accent} />
+            <Text style={[s.momentTitle, s.done]}>{m.label}</Text>
+            <Text style={s.dim}>{m.items.length === 1 ? "taken" : `all ${m.items.length} taken`}</Text>
+          </Tap>
+        ) : (
         <View key={m.key} style={[s.moment, n > 0 && s.rule]}>
           <View style={s.between}>
             <Text style={[s.momentTitle, m.taken && s.done]}>
@@ -59,7 +69,8 @@ export function SupplementsCard(props: {
             </Tap>
           ))}
         </View>
-      ))}
+        ),
+      )}
     </View>
   );
 }
@@ -71,6 +82,7 @@ const s = StyleSheet.create({
   dim: { color: c.dim, fontSize: 13, fontFamily: f.regular },
   between: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12, minHeight: 28 },
   moment: { gap: 2 },
+  doneRow: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 },
   rule: { borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10 },
   momentTitle: { color: c.text, fontSize: 16, fontFamily: f.semi, flex: 1 },
   time: { color: c.dim, fontSize: 13, fontFamily: f.medium, fontVariant: ["tabular-nums"] },

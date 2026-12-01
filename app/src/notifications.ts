@@ -3,6 +3,7 @@ import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import type { Day, ReminderId, Reminders } from "./api";
 import { shift, toKey } from "./dates";
+import { REMINDER_LINK } from "./links";
 
 // The six daily anchors from docs/02-daily-rules.md. Each repeats until it is cleared or
 // runs out of repeats. The wake-up is the relentless one: every 10 minutes for four hours,
@@ -230,7 +231,8 @@ async function schedule(anchor: Anchor, id: string, at: Date, day: Day | null) {
   // Scheduling again with the same identifier replaces the earlier one.
   await Notifications.scheduleNotificationAsync({
     identifier: id,
-    content: { title: anchor.title, body: anchor.body(day) },
+    // `go` says where a tap on this reminder leads; see links.ts.
+    content: { title: anchor.title, body: anchor.body(day), data: { go: REMINDER_LINK[anchor.id] } },
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.DATE,
       date: at,

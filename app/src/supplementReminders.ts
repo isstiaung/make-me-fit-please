@@ -7,6 +7,7 @@ import * as TaskManager from "expo-task-manager";
 import { Platform } from "react-native";
 import { api, type Day, type Supplements } from "./api";
 import { shift, toKey } from "./dates";
+import { SUPPLEMENT_LINK } from "./links";
 import {
   CATEGORY,
   CATEGORY_MANY,
@@ -86,7 +87,8 @@ async function cancelAll() {
 async function schedule(id: string, at: Date, dateKey: string, moment: DueMoment) {
   const text = momentText(moment);
   const category = categoryFor(moment);
-  const data: ReminderData = { kind: "supplement", date: dateKey, moment: moment.key, label: text.title, body: text.body, category };
+  // Tapping the reminder itself (not a button) opens Home at the supplements card.
+  const data: ReminderData = { kind: "supplement", date: dateKey, moment: moment.key, label: text.title, body: text.body, category, go: SUPPLEMENT_LINK };
   await Notifications.scheduleNotificationAsync({
     identifier: id,
     content: { title: text.title, body: text.body, categoryIdentifier: category, data },
@@ -140,7 +142,7 @@ export async function answerPress(payload: unknown): Promise<void> {
   const again = (minutes: number, text: string) =>
     Notifications.scheduleNotificationAsync({
       identifier: laterId(date, moment),
-      content: { title: label, body: text, categoryIdentifier: press.data.category, data: press.data },
+      content: { title: label, body: text, categoryIdentifier: press.data.category, data: { ...press.data, go: SUPPLEMENT_LINK } },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(Date.now() + minutes * 60_000), channelId: CHANNEL },
     });
   if (press.action === LATER) {

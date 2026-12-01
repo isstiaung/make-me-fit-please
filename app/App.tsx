@@ -7,12 +7,15 @@ import {
   useFonts,
 } from "@expo-google-fonts/hanken-grotesk";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useState } from "react";
+import * as Notifications from "expo-notifications";
+import { useEffect, useRef, useState } from "react";
 import { BackHandler, Keyboard, KeyboardAvoidingView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { isConfigured } from "./src/api";
 import { DayProvider } from "./src/DayContext";
 import { useDay } from "./src/DayContext";
+import { toKey } from "./src/dates";
+import { readTap } from "./src/links";
 import { ExerciseScreen, ExercisesScreen, WorkoutScreen, WorkoutsScreen } from "./src/History";
 import { ProfileScreen } from "./src/Profile";
 import { ProgressScreen } from "./src/Progress";
@@ -79,7 +82,19 @@ const TABS: { id: Tab; label: string; icon: IconName; iconOn: IconName }[] = [
 
 function Tabs() {
   const [screen, setScreen] = useState<Screen>(START);
-  const { setDate } = useDay();
+  const { setDate, focusOn } = useDay();
+  // A tapped notification opens the place its job is done. The same response is seen on a cold
+  // start and on every later render, so each is followed once.
+  const response = Notifications.useLastNotificationResponse();
+  const followed = useRef<string | null>(null);
+  useEffect(() => {
+    const tap = readTap(response);
+    if (!tap || followed.current === tap.id) return;
+    followed.current = tap.id;
+    setDate(toKey(new Date()));
+    setScreen(openTab(tap.link.tab));
+    if (tap.link.focus) focusOn(tap.link.focus);
+  }, [response, setDate, focusOn]);
   const insets = useSafeAreaInsets();
   const typing = useKeyboardOpen();
   const tab = tabOf(screen);

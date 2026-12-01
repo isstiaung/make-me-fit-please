@@ -53,7 +53,7 @@ export function momentText(moment: DueMoment): { title: string; body: string } {
 }
 
 /** What travels with a reminder, so a button press knows what it is answering. */
-export type ReminderData = { kind: "supplement"; date: string; moment: string; label: string; body: string; category: string };
+export type ReminderData = { kind: "supplement"; date: string; moment: string; label: string; body: string; category: string; go?: unknown };
 
 /**
  * Reads a button press as delivered by the notification library, whether the app was open or

@@ -20,6 +20,8 @@ import type { HealthState } from "./health";
 import { sendOnWhatsApp } from "./share";
 import { briefPhase } from "./briefPhase";
 import { c, f } from "./theme";
+import { useDay } from "./DayContext";
+import { closeCardOpen } from "./fold";
 import { useAction } from "./useAction";
 import { Icon, Meter, Tap } from "./ui";
 import { Workout } from "./Workout";
@@ -248,8 +250,23 @@ function dayMessage(day: Day): string {
     .join("\n");
 }
 
-export function CloseDay({ day, onPick }: { day: Day; onPick: (type: DayType | null) => void }) {
+export function CloseDay({ day, isToday, onPick }: { day: Day; isToday: boolean; onPick: (type: DayType | null) => void }) {
   const floorsLeft = day.max_floors_per_week - day.standing.floors_this_week;
+  const { focus } = useDay();
+  const [opened, setOpened] = useState(false);
+  // Folded on a fresh morning. A tap, a reminder that leads here, or the evening opens it.
+  const open = opened || focus?.target === "close" || closeCardOpen(day, isToday, new Date().getHours());
+  if (!open) {
+    return (
+      <Tap style={[s.card, s.folded]} onPress={() => setOpened(true)} accessibilityRole="button" accessibilityLabel="Close the day. Show what each kind of day needs">
+        <View style={s.flex}>
+          <Text style={s.foldedTitle}>Close the day</Text>
+          <Text style={s.dim}>Tonight. Tap to see what each kind of day needs.</Text>
+        </View>
+        <Icon name="chevron-down" size={22} color={c.dim} />
+      </Tap>
+    );
+  }
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>{day.locked ? "This day is locked" : "Close the day"}</Text>
@@ -730,6 +747,8 @@ export const s = StyleSheet.create({
   optionTitleBlocked: { color: c.dim },
   optionTitle: { color: c.text, fontSize: 16, fontFamily: f.bold },
   card: { backgroundColor: c.card, borderRadius: 22, padding: 18, gap: 10 },
+  folded: { flexDirection: "row", alignItems: "center", gap: 12 },
+  foldedTitle: { color: c.text, fontSize: 17, fontFamily: f.semi },
   cardTitle: {
     color: c.dim,
     fontSize: 14,
