@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ElementRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ElementRef, type ReactNode } from "react";
 import {
   ActivityIndicator,
   RefreshControl,
@@ -48,22 +48,44 @@ export function FocusPoint({ id, children }: { id: Focus; children: ReactNode })
 }
 
 function DayScreen(props: { title?: string; right?: ReactNode; children: (day: Day) => ReactNode }) {
-  const { date, setDate, isToday, day, error, reload, saveError, dismissSaveError, focus } = useDay();
+  const { date, setDate, isToday, day, error, reload, saveError, dismissSaveError, focus, focusDone } = useDay();
   const [refreshing, setRefreshing] = useState(false);
   const scroll = useRef<ElementRef<typeof ScrollView>>(null);
   const where = useRef<Partial<Record<Focus, number>>>({});
-  const positions = useMemo(() => ({ set: (id: Focus, y: number) => void (where.current[id] = y) }), []);
-  // Scrolls to the asked-for card if it is on this screen. Tried again shortly after, because a
-  // tab that was hidden only learns where its cards are once it is shown.
+  // The request still waiting for its card to appear. A tap that starts the app arrives before
+  // the day has loaded, and a hidden tab only learns where its cards are once it is shown.
+  const waiting = useRef<{ target: Focus; n: number } | null>(null);
+  const go = useCallback(() => {
+    const want = waiting.current;
+    if (!want) return;
+    const y = where.current[want.target];
+    if (y == null) return;
+    scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+  }, []);
+  const positions = useMemo(
+    () => ({
+      set: (id: Focus, y: number) => {
+        where.current[id] = y;
+        // The card being waited for has just been laid out (or moved): go to it.
+        if (waiting.current?.target === id) go();
+      },
+    }),
+    [go],
+  );
   useEffect(() => {
+    waiting.current = focus;
     if (!focus) return;
-    const go = () => {
-      const y = where.current[focus.target];
-      if (y != null) scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
-    };
-    const timers = [0, 250, 700].map((ms) => setTimeout(go, ms));
+    go();
+    // Once the card is known the request is finished a moment later, after late layout has
+    // settled, so coming back to this screen does not scroll to it again.
+    const timers = [250, 700, 1500, 4000].map((ms) =>
+      setTimeout(() => {
+        go();
+        if (where.current[focus.target] != null && ms >= 1500) focusDone(focus.n);
+      }, ms),
+    );
     return () => timers.forEach(clearTimeout);
-  }, [focus]);
+  }, [focus, go, focusDone]);
   return (
     <Positions.Provider value={positions}>
       <ScrollView

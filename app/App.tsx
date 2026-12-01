@@ -89,8 +89,9 @@ function Tabs() {
   const followed = useRef<string | null>(null);
   useEffect(() => {
     const tap = readTap(response);
-    if (!tap || followed.current === tap.id) return;
-    followed.current = tap.id;
+    const key = tap && `${tap.id}@${tap.at}`;
+    if (!tap || followed.current === key) return;
+    followed.current = key;
     setDate(toKey(new Date()));
     setScreen(openTab(tap.link.tab));
     if (tap.link.focus) focusOn(tap.link.focus);

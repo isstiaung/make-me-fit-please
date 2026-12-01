@@ -254,7 +254,11 @@ export function CloseDay({ day, isToday, onPick }: { day: Day; isToday: boolean;
   const floorsLeft = day.max_floors_per_week - day.standing.floors_this_week;
   const { focus } = useDay();
   const [opened, setOpened] = useState(false);
-  // Folded on a fresh morning. A tap, a reminder that leads here, or the evening opens it.
+  // A reminder or the Next headline that leads here opens it, and it stays open after that.
+  useEffect(() => {
+    if (focus?.target === "close") setOpened(true);
+  }, [focus]);
+  // Folded on a fresh morning. A tap, a link here, or the evening opens it.
   const open = opened || focus?.target === "close" || closeCardOpen(day, isToday, new Date().getHours());
   if (!open) {
     return (

@@ -103,9 +103,10 @@ export function SettingsScreen(props: {
       const ok = await run(() => api.saveSetting(key, body));
       setSaved(ok ? note : null);
       if (!ok) return;
-      // The supplement list sets its own reminders, and changes what is due today.
-      if (key === "reminders" || key === "supplements") await refreshReminders();
+      // The day is read again first: reminders are rebuilt from it, and a supplement list that
+      // has just changed must not be scheduled from what was due before the change.
       if (key === "targets" || key === "checklist" || key === "habits" || key === "supplements") await reload();
+      if (key === "reminders" || key === "supplements") await refreshReminders();
     },
     [reload, refreshReminders, run],
   );

@@ -2,6 +2,7 @@
 // "Later" means. Pure, so it is tested without a phone. The list itself and what has been
 // taken come from the backend; see worker/src/supplements.ts.
 import type { Day, Supplements } from "./api";
+import { notificationData } from "./links";
 
 /** One moment of one day: what is due then and whether all of it has been taken. */
 export type DueMoment = { key: string; label: string; hour: number; minute: number; items: { name: string; dose: string }[]; taken: boolean };
@@ -43,7 +44,17 @@ export function momentOccurrences(dateKey: string, moment: { key: string; hour: 
     at: new Date(y, m - 1, d, moment.hour, moment.minute + n * REPEAT_MINUTES),
   }));
 }
-export const laterId = (dateKey: string, momentKey: string) => `${dateKey}:supp:${momentKey}:later`;
+/** Every reminder of one moment on one day starts with this, repeats and "Later" re-asks alike. */
+export const momentPrefix = (dateKey: string, momentKey: string) => `${dateKey}:supp:${momentKey}:`;
+/** Each re-ask gets its own id, so pressing "Later" or tapping it a second time is never taken for the first. */
+export const laterId = (dateKey: string, momentKey: string, now: number) => `${momentPrefix(dateKey, momentKey)}later:${now}`;
+
+/**
+ * How many days of supplement reminders to schedule ahead. Android allows an app about 500
+ * scheduled alarms and the daily reminders use about 330, so supplements stay under 100: a
+ * week for three moments, fewer days when there are many.
+ */
+export const daysAhead = (moments: number) => Math.max(2, Math.min(7, Math.floor(100 / (Math.max(1, moments) * REPEATS))));
 
 export function momentText(moment: DueMoment): { title: string; body: string } {
   return {
@@ -60,10 +71,11 @@ export type ReminderData = { kind: "supplement"; date: string; moment: string; l
  * not. Returns null for anything that is not a press on a supplement reminder's button.
  */
 export function readPress(payload: unknown): { action: typeof TAKEN | typeof LATER; id: string; data: ReminderData } | null {
-  const p = payload as { actionIdentifier?: unknown; notification?: { request?: { identifier?: unknown; content?: { data?: unknown } } } } | null;
+  const p = payload as { actionIdentifier?: unknown; notification?: { request?: { identifier?: unknown; content?: { data?: unknown; dataString?: unknown } } } } | null;
   const action = p?.actionIdentifier;
   if (action !== TAKEN && action !== LATER) return null;
-  const data = p?.notification?.request?.content?.data as Partial<ReminderData> | undefined;
+  // A background task gets the data as JSON text; a listener in a running app gets an object.
+  const data = notificationData(p?.notification?.request?.content) as Partial<ReminderData> | null;
   const id = p?.notification?.request?.identifier;
   if (!data || data.kind !== "supplement" || typeof data.date !== "string" || typeof data.moment !== "string" || typeof id !== "string") return null;
   return {
