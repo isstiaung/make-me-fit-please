@@ -7,7 +7,8 @@ import * as TaskManager from "expo-task-manager";
 import { Platform } from "react-native";
 import { api, type Day, type Supplements } from "./api";
 import { shift, toKey } from "./dates";
-import { dayOf, supplementDays, type Ring } from "./cadence";
+import { dayOf, supplementDays } from "./cadence";
+import { syncNotifications, useSavedReminderSettings } from "./notifications";
 import { SUPPLEMENT_LINK } from "./links";
 import {
   CATEGORY,
@@ -17,6 +18,7 @@ import {
   dueToday,
   LATER,
   LATER_MINUTES,
+  SKIP,
   laterId,
   momentOccurrences,
   momentPrefix,
@@ -56,8 +58,9 @@ export async function setupSupplementReminders(): Promise<void> {
   // Neither button opens the app: the press is handled in the background. Tapping the reminder
   // itself opens the app, which is how to tick only some of what is due.
   const later = { identifier: LATER, buttonTitle: "Later", options: { opensAppToForeground: false } };
-  await Notifications.setNotificationCategoryAsync(CATEGORY, [{ identifier: TAKEN, buttonTitle: "Taken", options: { opensAppToForeground: false } }, later]);
-  await Notifications.setNotificationCategoryAsync(CATEGORY_MANY, [{ identifier: TAKEN, buttonTitle: "Took all", options: { opensAppToForeground: false } }, later]);
+  const skip = { identifier: SKIP, buttonTitle: "Skip", options: { opensAppToForeground: false } };
+  await Notifications.setNotificationCategoryAsync(CATEGORY, [{ identifier: TAKEN, buttonTitle: "Taken", options: { opensAppToForeground: false } }, later, skip]);
+  await Notifications.setNotificationCategoryAsync(CATEGORY_MANY, [{ identifier: TAKEN, buttonTitle: "Took all", options: { opensAppToForeground: false } }, later, { ...skip, buttonTitle: "Skip all" }]);
 }
 
 /** Applies the list from Settings. When it differs from what was last applied, its reminders are rebuilt. */
@@ -103,38 +106,41 @@ async function cancelMoment(dateKey: string, momentKey: string) {
   await Promise.all(scheduled.filter((n) => n.identifier.startsWith(prefix)).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})));
 }
 
+/** The list last applied or saved on this phone, for the nudge to know tomorrow's moments. */
+export const currentSupplements = (): Supplements | null => config ?? readSaved();
+
 /**
- * Call with today's data whenever it changes. A moment that has been taken loses its remaining
- * reminders; the rest are kept, and the next week is scheduled from the list.
+ * Call with today's data whenever it changes. Each moment rings once on its own, with its
+ * buttons; if it is still untaken after that, the "still to do" nudge carries it. A moment that
+ * has been taken loses whatever was still to come.
  */
 export async function syncSupplementReminders(today: Day): Promise<void> {
   if (!enabled || today.date !== toKey(new Date())) return;
   const now = Date.now();
-  const rings = supplementDays(today.supplements.moments).rings;
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   await Promise.all(
     dueToday(today).map(async (moment) => {
-      if (moment.taken) return cancelMoment(today.date, moment.key);
+      if (moment.answered) return cancelMoment(today.date, moment.key);
+      const [first] = momentOccurrences(today.date, moment, "once");
+      // Repeats left by an older version of the app are removed; a "Later" re-ask is kept.
+      const prefix = momentPrefix(today.date, moment.key);
       await Promise.all(
-        momentOccurrences(today.date, moment)
-          .slice(0, rings)
-          .filter((o) => o.at.getTime() > now)
-          .map((o) => schedule(o.id, o.at, today.date, moment)),
+        scheduled
+          .filter((n) => n.identifier.startsWith(prefix) && n.identifier !== first.id && !n.identifier.startsWith(`${prefix}later:`))
+          .map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})),
       );
+      if (first.at.getTime() > now) await schedule(first.id, first.at, today.date, moment);
     }),
   );
-  const list = config ?? readSaved();
+  const list = currentSupplements();
   if (!list || futureScheduledFor === today.date) return;
-  // The days ahead are laid down afresh: cleared first, so a day that had one ring and is now
-  // tomorrow gets its full set, and nothing from an older schedule is left at its old times.
-  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  // The days ahead are laid down afresh: cleared first, so nothing from an older schedule is left at its old times.
   await Promise.all(
     scheduled.filter((n) => n.identifier.includes(":supp:") && dayOf(n.identifier) > today.date).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})),
   );
-  const plan = supplementDays(list.moments);
-  for (let n = 1; n < plan.total; n++) {
+  for (let n = 1; n < supplementDays(list.moments.length); n++) {
     const dateKey = shift(today.date, n);
-    const ring: Ring = n < plan.full ? "full" : "once";
-    await Promise.all(dueOn(list, dateKey).flatMap((moment) => momentOccurrences(dateKey, moment, ring).slice(0, plan.rings).map((o) => schedule(o.id, o.at, dateKey, moment))));
+    await Promise.all(dueOn(list, dateKey).flatMap((moment) => momentOccurrences(dateKey, moment, "once").map((o) => schedule(o.id, o.at, dateKey, moment))));
   }
   futureScheduledFor = today.date;
 }
@@ -164,8 +170,13 @@ export async function answerPress(payload: unknown): Promise<void> {
     return;
   }
   try {
-    await api.setSupplement(date, { moment, taken: true });
+    // "Skip" leaves alone anything in the moment already taken; the backend sees to that.
+    const day = await api.setSupplement(date, { moment, status: press.action === SKIP ? "skipped" : "taken" });
     await cancelMoment(date, moment);
+    // The nudges still to come listed this moment; rebuild them from the day as it now is.
+    // With the app closed the reminder times come from what was last saved on this phone.
+    await useSavedReminderSettings().catch(() => false);
+    await syncNotifications(day, currentSupplements()).catch(() => {});
     onTaken?.();
   } catch {
     // Not saved (no connection, or the day has locked): say so soon, rather than lose the press.

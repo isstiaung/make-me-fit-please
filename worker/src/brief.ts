@@ -69,6 +69,8 @@ export type BriefContext = {
     habits_done: string[];
     /** Supplement doses confirmed that day, as "4 of 5". Null when none were due. */
     supplements_taken: string | null;
+    /** What the person chose to skip that day, in words. */
+    skipped: string[];
     steps: number | null;
     sleep_hours: number | null;
     lights_out: string | null;

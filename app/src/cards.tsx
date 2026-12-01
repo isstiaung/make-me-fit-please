@@ -22,6 +22,9 @@ import { briefPhase } from "./briefPhase";
 import { c, f } from "./theme";
 import { useDay } from "./DayContext";
 import { closeCardOpen } from "./fold";
+import type { Focus } from "./links";
+import type { Tab } from "./nav";
+import { skippable } from "./notifications";
 import { useAction } from "./useAction";
 import { Icon, Meter, Tap } from "./ui";
 import { Workout } from "./Workout";
@@ -69,7 +72,7 @@ export function Body(props: { day: Day; health: HealthState; onConnect: () => vo
             {day.sleep_hours != null ? day.sleep_hours.toFixed(1) : "–"}
             <Text style={s.unit}> h</Text>
           </Text>
-          <Text style={s.dim}>{day.lights_out ? `Lights out ${day.lights_out}` : "Not synced yet"}</Text>
+          <Text style={s.dim}>{day.lights_out ? `Lights out ${day.lights_out}` : day.sleep_hours != null ? "" : "Nothing recorded. It fills in when the watch is worn to bed."}</Text>
         </View>
         {!sleepOnly && <View style={s.right}>
           <Text style={s.cardTitle}>Steps</Text>
@@ -78,7 +81,7 @@ export function Body(props: { day: Day; health: HealthState; onConnect: () => vo
             <Text style={s.unit}> / {day.targets.steps.toLocaleString()}</Text>
           </Text>
           <Text style={s.dim}>
-            {stepsLeft == null ? "Not synced yet" : stepsLeft > 0 ? `${stepsLeft.toLocaleString()} to go` : "Target hit"}
+            {stepsLeft == null ? "Nothing from the watch yet" : stepsLeft > 0 ? `${stepsLeft.toLocaleString()} to go` : "Target hit"}
           </Text>
         </View>}
       </View>
@@ -462,36 +465,76 @@ export function Checklist({ day, onToggle }: { day: Day; onToggle: (key: string)
 }
 
 /** Supplement slots: one tap each. */
-export function Habits({ day, onToggle }: { day: Day; onToggle: (key: string) => void }) {
+export function Habits({ day, onToggle, onSkip }: { day: Day; onToggle: (key: string) => void; onSkip: (key: string, skipped: boolean) => void }) {
   if (!day.habits.length) return null;
   const done = day.habits.filter((h) => h.done).length;
+  const skipped = day.habits.filter((h) => h.skipped).length;
   return (
     <View style={s.card}>
       <View style={s.rowBetween}>
         <Text style={s.cardTitle}>Daily habits</Text>
         <Text style={s.dim}>
           {done} of {day.habits.length}
+          {skipped ? `, ${skipped} skipped` : ""}
         </Text>
       </View>
       {day.habits.map((h, n) => (
-        <Tap
-          key={h.key}
-          style={[s.habit, n > 0 && s.habitRule]}
-          onPress={() => onToggle(h.key)}
-          disabled={day.locked}
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: h.done }}
-        >
-          <Icon
-            name={h.done ? "check-circle" : "checkbox-blank-circle-outline"}
-            size={26}
-            color={h.done ? c.accent : c.dim}
-          />
-          <View style={s.flex}>
-            <Text style={s.entryName}>{h.label}</Text>
-            {!!h.detail && <Text style={s.dim}>{h.detail}</Text>}
-          </View>
-        </Tap>
+        <View key={h.key} style={[s.habitRow, n > 0 && s.habitRule]}>
+          <Tap
+            style={s.habit}
+            // A skipped habit is cleared by a tap; anything else is ticked or unticked.
+            onPress={() => (h.skipped ? onSkip(h.key, false) : onToggle(h.key))}
+            disabled={day.locked}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: h.done }}
+            accessibilityLabel={`${h.label}${h.skipped ? ", skipped" : ""}`}
+          >
+            <Icon
+              name={h.done ? "check-circle" : h.skipped ? "minus-circle-outline" : "checkbox-blank-circle-outline"}
+              size={26}
+              color={h.done ? c.accent : c.dim}
+            />
+            <View style={s.flex}>
+              <Text style={[s.entryName, h.skipped && s.skippedName]}>{h.label}</Text>
+              <Text style={s.dim}>{h.skipped ? "Skipped today" : h.detail}</Text>
+            </View>
+          </Tap>
+          {!h.done && !h.skipped && !day.locked && (
+            <Tap style={s.skip} onPress={() => onSkip(h.key, true)} accessibilityRole="button" accessibilityLabel={`Skip ${h.label} today`}>
+              <Text style={s.skipText}>Skip</Text>
+            </Tap>
+          )}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/**
+ * The reminders that have already come today and are still unanswered, each with a way to say
+ * "not today". Skipping is recorded and stops that reminder. Shown only when there is one.
+ */
+export function StillOpen({ day, go, onSkip }: { day: Day; go: (link: { tab: Tab; focus?: Focus }) => void; onSkip: (thing: string, skipped: boolean) => void }) {
+  const items = skippable(day, new Date());
+  if (!items.length || day.locked) return null;
+  return (
+    <View style={s.card}>
+      <Text style={s.cardTitle}>Reminded, not done</Text>
+      {items.map((item, n) => (
+        <View key={item.id} style={[s.habitRow, n > 0 && s.habitRule]}>
+          <Tap style={s.habit} onPress={() => (item.skipped ? onSkip(item.id, false) : go(item.link))} accessibilityRole="button" accessibilityLabel={item.skipped ? `${item.label}, skipped. Undo` : `${item.label}. Go there`}>
+            <Icon name={item.skipped ? "minus-circle-outline" : "bell-ring-outline"} size={24} color={item.skipped ? c.dim : c.accent} />
+            <View style={s.flex}>
+              <Text style={[s.entryName, item.skipped && s.skippedName]}>{item.label}</Text>
+              {item.skipped && <Text style={s.dim}>Skipped today. Tap to undo.</Text>}
+            </View>
+          </Tap>
+          {!item.skipped && (
+            <Tap style={s.skip} onPress={() => onSkip(item.id, true)} accessibilityRole="button" accessibilityLabel={`Skip ${item.label} today`}>
+              <Text style={s.skipText}>Skip</Text>
+            </Tap>
+          )}
+        </View>
       ))}
     </View>
   );
@@ -736,7 +779,11 @@ export const s = StyleSheet.create({
   },
   setChipText: { color: c.text, fontSize: 15, fontFamily: f.bold },
   reopened: { flexDirection: "row", gap: 10, backgroundColor: c.warnBg, borderRadius: 12, padding: 12 },
-  habit: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 },
+  habitRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+  habit: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 },
+  skip: { minHeight: 44, minWidth: 56, paddingHorizontal: 10, alignItems: "center", justifyContent: "center" },
+  skipText: { color: c.dim, fontSize: 14, fontFamily: f.semi },
+  skippedName: { color: c.dim },
   habitRule: { borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10 },
   option: {
     borderColor: c.line,

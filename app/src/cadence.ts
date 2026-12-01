@@ -1,5 +1,6 @@
-// When reminders ring. One cadence for every reminder: at its time, then every 30 minutes
-// until the thing is done, stopping at 23:00. Pure, so it is tested without a phone.
+// When reminders ring. Each reminder rings once at its own time. After that, everything still
+// open is gathered into one nudge on the hour and half hour, until it is all done or 23:00
+// comes. One buzz however much is open. Pure, so it is tested without a phone.
 //
 
 /** Minutes between rings of any reminder that is still unanswered. */
@@ -7,17 +8,16 @@ export const EVERY_MINUTES = 30;
 /** Nothing rings after this hour. */
 export const QUIET_HOUR = 23;
 /**
- * Android allows an app about 500 scheduled alarms. The full every-30-minutes schedule is laid
- * down for today and tomorrow; the days after get one ring per reminder, and opening the app
- * moves the full schedule forward. Two days away from the app, reminders are still there but
- * no longer repeat.
+ * Android allows an app about 500 scheduled alarms. A full day (first rings, the loud wake-up
+ * and the nudges) is about 50, so the full schedule is laid down five days ahead; the two days
+ * after get first rings only. Opening the app moves the full schedule forward.
  */
-export const FULL_DAYS = 2;
+export const FULL_DAYS = 5;
 export const DAYS_AHEAD = 7;
 /** Beyond that, one wake-up and one close-the-day reminder a day, so a long gap is never silent. */
 export const SPARSE_DAYS = 14;
 /** The most supplement reminders kept scheduled at once, out of the 500. */
-export const SUPPLEMENT_BUDGET = 130;
+export const SUPPLEMENT_BUDGET = 60;
 
 /**
  * How long the wake-up sounds on the alarm volume, which rings through silent mode: the four
@@ -28,7 +28,10 @@ export const LOUD_MINUTES = 4 * 60;
 /** Whether a wake-up ring at `at` (minutes after midnight) is one of the loud ones. */
 export const isLoud = (wakeHour: number, wakeMinute: number, at: number): boolean => at - (wakeHour * 60 + wakeMinute) <= LOUD_MINUTES;
 
-/** full: every 30 minutes until 23:00. once: at its time only. */
+/**
+ * full: at its time and every 30 minutes until 23:00. Only the wake-up alarm rings this way on
+ * its own, and only for its loud hours. once: at its time only.
+ */
 export type Ring = "full" | "once";
 
 /**
@@ -43,25 +46,53 @@ export function ringTimes(hour: number, minute: number, ring: Ring): number[] {
   return out;
 }
 
-/** How a day `n` days from today is scheduled: fully, or one ring each. */
+/** Whether a day `n` days from today gets the full schedule (loud wake-up and nudges) or first rings only. */
 export const ringOn = (daysFromToday: number): Ring => (daysFromToday < FULL_DAYS ? "full" : "once");
 
 /**
- * How many days of supplement reminders to lay down, and how many of those in full, so the
- * total stays inside the budget however many moments there are. Today is always in full,
- * with at most `rings` rings per moment.
+ * How many days of supplement reminders to lay down. Each moment rings once a day on its own
+ * (the nudge carries it after that), so a week fits unless there are very many moments.
  */
-export function supplementDays(moments: { hour: number; minute: number }[]): { full: number; total: number; rings: number } {
-  const perLightDay = moments.length;
-  // With very many early moments even one full day would not fit; each moment then rings fewer times.
-  const uncapped = moments.reduce((n, m) => n + ringTimes(m.hour, m.minute, "full").length, 0);
-  const rings = uncapped <= SUPPLEMENT_BUDGET ? Infinity : Math.max(1, Math.floor(SUPPLEMENT_BUDGET / Math.max(1, perLightDay)));
-  const perFullDay = moments.reduce((n, m) => n + Math.min(rings, ringTimes(m.hour, m.minute, "full").length), 0);
-  const full = FULL_DAYS * perFullDay <= SUPPLEMENT_BUDGET ? FULL_DAYS : 1;
-  let total = full;
-  while (total < DAYS_AHEAD && full * perFullDay + (total + 1 - full) * perLightDay <= SUPPLEMENT_BUDGET) total++;
-  return { full, total, rings };
-}
+export const supplementDays = (moments: number): number => Math.max(2, Math.min(DAYS_AHEAD, Math.floor(SUPPLEMENT_BUDGET / Math.max(1, moments))));
 
 /** The date part of a reminder's id, which always starts with the day it is for. */
 export const dayOf = (id: string): string => id.slice(0, 10);
+
+/** Something a reminder is about, as the nudge sees it. */
+export type OpenItem = {
+  /** A few words for the list, such as "Weigh in". */
+  label: string;
+  /** When its own reminder first rings, in minutes after midnight. It joins the nudge after that. */
+  from: number;
+  /** Already done: left out. */
+  done: boolean;
+  /** Kept out of the nudge until this time, because until then it is ringing on its own (the wake-up alarm). */
+  ownUntil?: number;
+  /** Where a tap leads when this is the first thing on the list. */
+  link: unknown;
+};
+
+/** One "still to do" nudge: when it rings, what it lists, and where a tap on it leads. */
+export type Nudge = { at: number; labels: string[]; link: unknown };
+
+/**
+ * The nudges for a day: one on every hour and half hour, up to 23:00, at which something whose
+ * own reminder has already rung is still open. Items are listed in the order given, and a tap
+ * leads to the first. An empty day gives none.
+ */
+export function nudges(items: OpenItem[]): Nudge[] {
+  const out: Nudge[] = [];
+  for (let at = 0; at <= QUIET_HOUR * 60; at += EVERY_MINUTES) {
+    const open = items.filter((i) => !i.done && i.from < at && (i.ownUntil == null || at > i.ownUntil));
+    if (open.length) out.push({ at, labels: open.map((i) => i.label), link: open[0].link });
+  }
+  return out;
+}
+
+export function nudgeText(labels: string[]): { title: string; body: string } {
+  return { title: labels.length === 1 ? "Still to do" : `${labels.length} things still to do`, body: labels.join(", ") };
+}
+
+/** Every nudge's id has this in it, so they can be told from the reminders themselves. */
+export const NUDGE = ":open:";
+export const nudgeId = (dateKey: string, at: number) => `${dateKey}${NUDGE}${String(Math.floor(at / 60)).padStart(2, "0")}${String(at % 60).padStart(2, "0")}`;

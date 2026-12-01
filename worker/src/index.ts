@@ -8,7 +8,7 @@ import { Config, profileText, type Rules } from "./config";
 import { renderPage, type PageDay } from "./page";
 import { hevyRoutes, pastLifts } from "./hevy";
 import { renderTestsPage, TEST_KEYS } from "./checklist";
-import { daySupplements, supplementRoutes, SUPPLEMENTS_SINCE } from "./supplements";
+import { daySupplements, dosesLine, supplementRoutes, SUPPLEMENTS_SINCE } from "./supplements";
 import { applyActivities, historyRoutes } from "./history";
 import { doorState, guessesLeft, passValue, PIN_MAX_WRONG, type DoorState, PIN_COOKIE, PIN_REMEMBER_DAYS, PIN_WINDOW_MINUTES, readCookie, renderPinPage, sameText } from "./pin";
 import { maintenanceState } from "./maintenance";
@@ -363,7 +363,9 @@ async function loadDay(db: D1Database, date: string) {
     db.prepare("SELECT week_start FROM review WHERE week_start = ?").bind(monday),
   ]);
   const ticked = new Set((ticks.results as { key: string }[]).map((r) => r.key));
-  const doseRows = await db.prepare("SELECT moment, supplement FROM supplement_dose WHERE date = ?").bind(date).all<{ moment: string; supplement: string }>();
+  const doseRows = await db.prepare("SELECT moment, supplement, status FROM supplement_dose WHERE date = ?").bind(date).all<{ moment: string; supplement: string; status: string }>();
+  const skipRows = await db.prepare("SELECT thing FROM skip WHERE date = ?").bind(date).all<{ thing: string }>();
+  const skippedThings = new Set(skipRows.results.map((r) => r.thing));
   const dayActivities = await db
     .prepare("SELECT id, type, title, started_at, minutes, distance_m FROM activity WHERE date = ? ORDER BY started_at")
     .bind(date)
@@ -533,7 +535,9 @@ async function loadDay(db: D1Database, date: string) {
     checklist: checklist.map((item) => ({ ...item, done: done.has(item.key) })),
     // Daily habits: ticked, seen by the coach and on the
     // partner page, but not part of whether the day can be closed.
-    habits: habits.map((h) => ({ ...h, done: ticked.has(h.key) })),
+    habits: habits.map((h) => ({ ...h, done: ticked.has(h.key), skipped: !ticked.has(h.key) && skippedThings.has(`habit:${h.key}`) })),
+    /** What the person chose not to do on this day: reminder jobs ("whey", "meal", "check", "sunday") and "habit:<key>". */
+    skipped: [...skippedThings],
     /** What is due on this day, moment by moment, with what has been taken. */
     supplements: daySupplements(cfg.get("supplements", date), date, doseRows.results),
   };
@@ -723,14 +727,21 @@ app.post("/v1/day/:date/brief", async (c) => {
     const label = habitLabels.get(r.key);
     if (label) habitsBy.set(r.date, [...(habitsBy.get(r.date) ?? []), label]);
   }
-  const pastDoses = await c.env.DB.prepare("SELECT date, moment, supplement FROM supplement_dose WHERE date >= ? AND date < ?")
+  const pastDoses = await c.env.DB.prepare("SELECT date, moment, supplement, status FROM supplement_dose WHERE date >= ? AND date < ?")
     .bind(from, date)
-    .all<{ date: string; moment: string; supplement: string }>();
+    .all<{ date: string; moment: string; supplement: string; status: string }>();
+  const pastSkips = await c.env.DB.prepare("SELECT date, thing FROM skip WHERE date >= ? AND date < ?").bind(from, date).all<{ date: string; thing: string }>();
+  /** What the person chose to skip on a past day, in words: "Whey", "Stretching". */
+  const skippedOn = (on: string) =>
+    pastSkips.results
+      .filter((r) => r.date === on)
+      .map((r) => (r.thing.startsWith("habit:") ? habitLabels.get(r.thing.slice(6)) : SKIP_LABEL[r.thing]))
+      .filter((label): label is string => !!label);
   /** "4 of 5" for a past day, or null when nothing was due. */
   const supplementsOn = (on: string) => {
     if (on < SUPPLEMENTS_SINCE) return null;
     const day = daySupplements(briefCfgEarly.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
-    return day.due ? `${day.taken} of ${day.due}` : null;
+    return dosesLine(day);
   };
   const [days, food, briefs, pastSets] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT date, weight_kg, day_type, steps, sleep_hours, lights_out FROM day WHERE date >= ? AND date < ?").bind(from, date),
@@ -793,6 +804,7 @@ app.post("/v1/day/:date/brief", async (c) => {
       planned_session: briefBy.get(d)?.session.title ?? null,
       habits_done: habitsBy.get(d) ?? [],
       supplements_taken: supplementsOn(d),
+      skipped: skippedOn(d),
       steps: dayBy.get(d)?.steps ?? null,
       sleep_hours: dayBy.get(d)?.sleep_hours ?? null,
       lights_out: dayBy.get(d)?.lights_out ?? null,
@@ -921,29 +933,64 @@ app.post("/v1/day/:date/habit/:key", async (c) => {
   if (!removed.meta.changes) {
     await c.env.DB.prepare("INSERT OR IGNORE INTO habit_tick (date, key) VALUES (?, ?)").bind(date, key).run();
   }
+  // Doing it, or un-doing it, replaces a skip.
+  await c.env.DB.prepare("DELETE FROM skip WHERE date = ? AND thing = ?").bind(date, `habit:${key}`).run();
   return c.json(await loadDay(c.env.DB, date));
 });
 
-// Marks supplements taken or not. With `supplement` it is that one; without, everything due at the moment.
+// Records supplements as taken, skipped, or neither. With `supplement` it is that one; without,
+// everything due at the moment. `status` is "taken", "skipped" or "none"; the older `taken`
+// true or false still works.
 app.post("/v1/day/:date/supplement", async (c) => {
   const date = c.req.param("date");
-  const body = await c.req.json<{ moment?: unknown; supplement?: unknown; taken?: unknown }>().catch(() => null);
-  if (!body || typeof body.moment !== "string" || typeof body.taken !== "boolean" || (body.supplement !== undefined && typeof body.supplement !== "string")) {
-    return c.json({ error: "Send the moment, whether it was taken, and optionally one supplement." }, 400);
+  const body = await c.req.json<{ moment?: unknown; supplement?: unknown; taken?: unknown; status?: unknown }>().catch(() => null);
+  const status = body?.status === "taken" || body?.status === "skipped" || body?.status === "none" ? body.status : typeof body?.taken === "boolean" ? (body.taken ? "taken" : "none") : null;
+  if (!body || typeof body.moment !== "string" || !status || (body.supplement !== undefined && typeof body.supplement !== "string")) {
+    return c.json({ error: "Send the moment, a status of taken, skipped or none, and optionally one supplement." }, 400);
   }
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
   const db = c.env.DB;
-  const due = daySupplements((await Config.load(db)).get("supplements", date), date, []).moments.find((m) => m.key === body.moment);
-  const wanted = due?.items.filter((i) => body.supplement === undefined || i.key === body.supplement) ?? [];
-  if (!wanted.length) return c.json({ error: "Nothing is due then." }, 404);
-  await db.batch(
-    wanted.map((i) =>
-      body.taken
-        ? db.prepare("INSERT OR IGNORE INTO supplement_dose (date, moment, supplement) VALUES (?, ?, ?)").bind(date, body.moment, i.key)
-        : db.prepare("DELETE FROM supplement_dose WHERE date = ? AND moment = ? AND supplement = ?").bind(date, body.moment, i.key),
-    ),
-  );
+  const current = await db.prepare("SELECT moment, supplement, status FROM supplement_dose WHERE date = ?").bind(date).all<{ moment: string; supplement: string; status: string }>();
+  const due = daySupplements((await Config.load(db)).get("supplements", date), date, current.results).moments.find((m) => m.key === body.moment);
+  // Skipping a whole moment leaves alone what has already been taken.
+  const wanted = due?.items.filter((i) => (body.supplement === undefined ? !(status === "skipped" && i.taken) : i.key === body.supplement)) ?? [];
+  if (!due?.items.length || (body.supplement !== undefined && !wanted.length)) return c.json({ error: "Nothing is due then." }, 404);
+  if (wanted.length) {
+    await db.batch(
+      wanted.map((i) =>
+        status === "none"
+          ? db.prepare("DELETE FROM supplement_dose WHERE date = ? AND moment = ? AND supplement = ?").bind(date, body.moment, i.key)
+          : db
+              .prepare(
+                `INSERT INTO supplement_dose (date, moment, supplement, status) VALUES (?, ?, ?, ?)
+                 ON CONFLICT (date, moment, supplement) DO UPDATE SET status = excluded.status, taken_at = datetime('now')`,
+              )
+              .bind(date, body.moment, i.key, status),
+      ),
+    );
+  }
   return c.json(await loadDay(db, date));
+});
+
+/** The reminder jobs that can be skipped for a day, and what the coach is told they are. The weigh-in and closing the day cannot be skipped: not doing either is a missed day. */
+const SKIP_LABEL: Record<string, string> = { whey: "Whey", meal: "Logging the first meal", check: "The protein target", sunday: "The Sunday review" };
+
+// Records that the person is not doing something today, or takes that back. `thing` is one of the
+// reminder jobs above or "habit:<key>". It answers that thing's reminders; it is never evidence
+// for closing a day.
+app.post("/v1/day/:date/skip", async (c) => {
+  const date = c.req.param("date");
+  const body = await c.req.json<{ thing?: unknown; skipped?: unknown }>().catch(() => null);
+  if (!body || typeof body.thing !== "string" || typeof body.skipped !== "boolean") return c.json({ error: "Send the thing and whether it is skipped." }, 400);
+  const cfg = await Config.load(c.env.DB);
+  const known = body.thing in SKIP_LABEL || (body.thing.startsWith("habit:") && cfg.get("habits", date).some((h) => `habit:${h.key}` === body.thing));
+  if (!known) return c.json({ error: "That cannot be skipped." }, 404);
+  if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
+  await (body.skipped
+    ? c.env.DB.prepare("INSERT OR IGNORE INTO skip (date, thing) VALUES (?, ?)").bind(date, body.thing)
+    : c.env.DB.prepare("DELETE FROM skip WHERE date = ? AND thing = ?").bind(date, body.thing)
+  ).run();
+  return c.json(await loadDay(c.env.DB, date));
 });
 
 app.post("/v1/day/:date/checklist/:key", async (c) => {
@@ -1009,7 +1056,7 @@ app.get("/v1/weights", async (c) => {
 
 app.route("/v1", hevyRoutes);
 // Every table that holds their data. Export writes them all; restore replaces them all.
-const BACKUP_TABLES = ["day", "food_entry", "habit_tick", "brief", "session_set", "measurement", "benchmark", "review", "target_set", "stake_settlement", "config", "summary", "hevy_workout", "activity", "supplement_dose"];
+const BACKUP_TABLES = ["day", "food_entry", "habit_tick", "brief", "session_set", "measurement", "benchmark", "review", "target_set", "stake_settlement", "config", "summary", "hevy_workout", "activity", "supplement_dose", "skip"];
 
 // Everything on record, as one JSON file, for backup. Photos are not included: they never leave the phone.
 app.get("/v1/export", async (c) => {

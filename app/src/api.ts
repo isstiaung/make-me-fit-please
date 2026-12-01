@@ -83,10 +83,14 @@ export type Day = {
   floor_ticks: number;
   /** What is due on this day, moment by moment, with what has been taken. */
   supplements: {
-    moments: (Moment & { items: { key: string; name: string; dose: string; taken: boolean }[]; taken: boolean })[];
+    /** `answered`: everything in the moment is taken or skipped, so nothing is left to remind about. */
+    moments: (Moment & { items: { key: string; name: string; dose: string; taken: boolean; skipped: boolean }[]; taken: boolean; answered: boolean })[];
     due: number;
     taken: number;
+    skipped: number;
   };
+  /** What the person chose not to do on this day: "whey", "meal", "check", "sunday" or "habit:<key>". */
+  skipped: string[];
   /** What the watch recorded on this day: runs, walks, games. */
   activities: { id: string; type: string; title: string; started_at: string; minutes: number; distance_m: number | null }[];
   brief: Brief | null;
@@ -103,7 +107,7 @@ export type Day = {
   entries: FoodEntry[];
   checklist: ChecklistItem[];
   /** Supplement slots: ticked but not part of closing the day. */
-  habits: { key: string; label: string; detail: string; done: boolean }[];
+  habits: { key: string; label: string; detail: string; done: boolean; skipped: boolean }[];
 };
 
 export type LogResult = {
@@ -189,7 +193,9 @@ export type Moment = { key: string; label: string; hour: number; minute: number 
 /** `days` are weekdays, 0 for Sunday; empty means every day. */
 export type Supplement = { key: string; name: string; dose: string; moments: string[]; days: number[] };
 export type Supplements = { moments: Moment[]; items: Supplement[] };
-export type SupplementHistory = { from: string; to: string; items: { key: string; name: string; due: number; taken: number; days: { date: string; due: number; taken: number }[] }[] };
+export type SupplementHistory = { from: string; to: string; items: { key: string; name: string; due: number; taken: number; skipped: number; days: { date: string; due: number; taken: number; skipped: number }[] }[] };
+/** What is recorded for a dose: taken, deliberately skipped, or nothing yet. */
+export type DoseStatus = "taken" | "skipped" | "none";
 export type Reminders = Record<ReminderId, { enabled: boolean; hour: number; minute: number }>;
 export type Profile = { about: string; equipment: string; diet: string; schedule: string; notes: string };
 export type Goal = { weight_kg: number; body_fat_pct: number; date: string; weekly_loss_kg: number };
@@ -329,8 +335,11 @@ export const api = {
     input: { exercise: number; set: number; done: boolean; reps?: number | null; weight_kg?: number | null },
   ) => request<Day>(`/v1/day/${date}/session/set`, { method: "POST", body: JSON.stringify(input) }),
   /** Marks one supplement, or with none named everything due at that moment, as taken or not. */
-  setSupplement: (date: string, body: { moment: string; supplement?: string; taken: boolean }) =>
+  setSupplement: (date: string, body: { moment: string; supplement?: string; status: DoseStatus }) =>
     request<Day>(`/v1/day/${date}/supplement`, { method: "POST", body: JSON.stringify(body) }),
+  /** Records that something is not being done today, or takes that back. */
+  setSkip: (date: string, thing: string, skipped: boolean) =>
+    request<Day>(`/v1/day/${date}/skip`, { method: "POST", body: JSON.stringify({ thing, skipped }) }),
   supplementHistory: () => request<SupplementHistory>("/v1/supplements/history"),
   toggleHabit: (date: string, key: string) => request<Day>(`/v1/day/${date}/habit/${key}`, { method: "POST" }),
   toggleChecklist: (date: string, key: string) =>

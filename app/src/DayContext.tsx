@@ -2,7 +2,7 @@ import { AppState } from "react-native";
 import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { api, type Day } from "./api";
 import { toKey } from "./dates";
-import { applySupplementSettings, setupSupplementReminders, syncSupplementReminders, whenSupplementsChange } from "./supplementReminders";
+import { applySupplementSettings, currentSupplements, setupSupplementReminders, syncSupplementReminders, whenSupplementsChange } from "./supplementReminders";
 import type { Focus } from "./links";
 import { watchLink, type WatchLink } from "./watchLink";
 import { activityState, connectActivities, connectHealth, healthState, syncActivities, syncHealth, type HealthState } from "./health";
@@ -194,8 +194,12 @@ export function DayProvider({ children }: { children: ReactNode }) {
   // Keep the reminders and the home-screen widget in step with today, whichever day is on screen.
   useEffect(() => {
     if (!day || remindersReady === 0 || day.date !== toKey(new Date())) return;
-    syncNotifications(day).catch(() => {});
-    syncSupplementReminders(day).catch(() => {});
+    // Supplements first: they are a handful of reminders, and today's must be in place even if
+    // the app is closed again before the long daily schedule has finished being laid down.
+    syncSupplementReminders(day)
+      .catch(() => {})
+      .then(() => syncNotifications(day, currentSupplements()))
+      .catch(() => {});
     refreshWidget(day);
   }, [day, remindersReady]);
   useEffect(() => {
@@ -204,7 +208,7 @@ export function DayProvider({ children }: { children: ReactNode }) {
     // Looking at another day: reminders are still scheduled from today's data.
     api
       .day(now)
-      .then((todayData) => Promise.all([syncNotifications(todayData), syncSupplementReminders(todayData)]))
+      .then((todayData) => syncSupplementReminders(todayData).then(() => syncNotifications(todayData, currentSupplements())))
       .catch(() => {});
   }, [loadedDate, remindersReady]);
 

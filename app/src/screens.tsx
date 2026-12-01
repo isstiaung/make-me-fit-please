@@ -11,6 +11,7 @@ import { openAppSettings } from "./alarm";
 import { api, type Day } from "./api";
 import {
   FromWatch,
+  StillOpen,
   BriefCard,
   Checklist,
   CloseDay,
@@ -25,7 +26,7 @@ import {
 } from "./cards";
 import { useDay } from "./DayContext";
 import { label, longDate, shift } from "./dates";
-import { guessChecklist, guessHabit } from "./guess";
+import { guessChecklist, guessHabit, guessSkip } from "./guess";
 import type { Focus } from "./links";
 import { MinimumDay } from "./MinimumDay";
 import type { Tab } from "./nav";
@@ -217,6 +218,14 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
               <Weight day={day} onSave={(kg) => run(() => api.setWeight(date, kg))} />
             </FocusPoint>
 
+            {isToday && (
+              <StillOpen
+                day={day}
+                go={(link) => (link.tab === "home" ? link.focus && focusOn(link.focus) : (go(link.tab), link.focus && focusOn(link.focus)))}
+                onSkip={(thing, skipped) => run(() => api.setSkip(date, thing, skipped), (d) => guessSkip(d, thing, skipped))}
+              />
+            )}
+
             <MinimumDay
               day={day}
               isToday={isToday}
@@ -272,7 +281,7 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
                     label="Steps"
                     value={day.steps}
                     target={day.targets.steps}
-                    display={day.steps != null ? `${day.steps.toLocaleString()} / ${day.targets.steps.toLocaleString()}` : "Not synced"}
+                    display={day.steps != null ? `${day.steps.toLocaleString()} / ${day.targets.steps.toLocaleString()}` : "No data"}
                   />
                   <View style={h.rule} />
                   <Meter
@@ -280,8 +289,9 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
                     label="Sleep"
                     value={day.sleep_hours}
                     target={7}
-                    display={day.sleep_hours != null ? `${day.sleep_hours.toFixed(1)} h` : "Not synced"}
-                    caption={day.lights_out ? `Lights out ${day.lights_out}` : undefined}
+                    display={day.sleep_hours != null ? `${day.sleep_hours.toFixed(1)} h` : "No data"}
+                    // No sleep is not a sync problem: the watch only knows about a night it was worn for.
+                    caption={day.lights_out ? `Lights out ${day.lights_out}` : day.sleep_hours != null ? undefined : "Nothing recorded for last night. It fills in when the watch is worn to bed."}
                   />
                 </>
               )}
@@ -292,15 +302,21 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
             <FocusPoint id="supplements">
             <SupplementsCard
               day={day}
-              onToggle={(moment, supplement, taken) =>
-                run(() => api.setSupplement(date, { moment, supplement, taken }), (d) => guessSupplement(d, moment, supplement))
+              onSet={(moment, supplement, status) =>
+                run(
+                  () => api.setSupplement(date, { moment, supplement, status }),
+                  (d) => (supplement ? guessSupplement(d, moment, supplement, status) : guessMoment(d, moment, status)),
+                )
               }
-              onTakeAll={(moment) => run(() => api.setSupplement(date, { moment, taken: true }), (d) => guessMoment(d, moment, true))}
               onEdit={openSettings}
             />
             </FocusPoint>
 
-            <Habits day={day} onToggle={(key) => run(() => api.toggleHabit(date, key), (d) => guessHabit(d, key))} />
+            <Habits
+              day={day}
+              onToggle={(key) => run(() => api.toggleHabit(date, key), (d) => guessHabit(d, key))}
+              onSkip={(key, skipped) => run(() => api.setSkip(date, `habit:${key}`, skipped), (d) => guessSkip(d, `habit:${key}`, skipped))}
+            />
 
             <FocusPoint id="close">
               <CloseDay day={day} isToday={isToday} onPick={(type) => run(() => api.closeDay(date, type))} />

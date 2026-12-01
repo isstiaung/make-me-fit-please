@@ -306,7 +306,7 @@ function RemindersCard({ data, save }: CardProps) {
   return (
     <Card
       title="Reminders"
-      hint="24-hour times. Each reminder comes at its time and then every 30 minutes until the thing is done, stopping at 23:00. The wake-up is loud for its first four hours only."
+      hint="24-hour times. Each reminder comes once at its time. Whatever is still open is then gathered into one nudge every 30 minutes until it is done, stopping at 23:00. The wake-up rings as an alarm for its first four hours."
       onSave={submit}
     >
       <View style={s.pending}>
