@@ -7,6 +7,7 @@ import * as TaskManager from "expo-task-manager";
 import { Platform } from "react-native";
 import { api, type Day, type Supplements } from "./api";
 import { shift, toKey } from "./dates";
+import { dayOf, supplementDays, type Ring } from "./cadence";
 import { SUPPLEMENT_LINK } from "./links";
 import {
   CATEGORY,
@@ -16,7 +17,6 @@ import {
   dueToday,
   LATER,
   LATER_MINUTES,
-  daysAhead,
   laterId,
   momentOccurrences,
   momentPrefix,
@@ -110,11 +110,13 @@ async function cancelMoment(dateKey: string, momentKey: string) {
 export async function syncSupplementReminders(today: Day): Promise<void> {
   if (!enabled || today.date !== toKey(new Date())) return;
   const now = Date.now();
+  const rings = supplementDays(today.supplements.moments).rings;
   await Promise.all(
     dueToday(today).map(async (moment) => {
       if (moment.taken) return cancelMoment(today.date, moment.key);
       await Promise.all(
         momentOccurrences(today.date, moment)
+          .slice(0, rings)
           .filter((o) => o.at.getTime() > now)
           .map((o) => schedule(o.id, o.at, today.date, moment)),
       );
@@ -122,9 +124,17 @@ export async function syncSupplementReminders(today: Day): Promise<void> {
   );
   const list = config ?? readSaved();
   if (!list || futureScheduledFor === today.date) return;
-  for (let n = 1; n < daysAhead(list.moments.length); n++) {
+  // The days ahead are laid down afresh: cleared first, so a day that had one ring and is now
+  // tomorrow gets its full set, and nothing from an older schedule is left at its old times.
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  await Promise.all(
+    scheduled.filter((n) => n.identifier.includes(":supp:") && dayOf(n.identifier) > today.date).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})),
+  );
+  const plan = supplementDays(list.moments);
+  for (let n = 1; n < plan.total; n++) {
     const dateKey = shift(today.date, n);
-    await Promise.all(dueOn(list, dateKey).flatMap((moment) => momentOccurrences(dateKey, moment).map((o) => schedule(o.id, o.at, dateKey, moment))));
+    const ring: Ring = n < plan.full ? "full" : "once";
+    await Promise.all(dueOn(list, dateKey).flatMap((moment) => momentOccurrences(dateKey, moment, ring).slice(0, plan.rings).map((o) => schedule(o.id, o.at, dateKey, moment))));
   }
   futureScheduledFor = today.date;
 }
@@ -160,7 +170,7 @@ export async function answerPress(payload: unknown): Promise<void> {
   } catch {
     // Not saved (no connection, or the day has locked): say so soon, rather than lose the press.
     handled.delete(once);
-    await again(10, `Could not save that. ${body}`);
+    await again(LATER_MINUTES, `Could not save that. ${body}`);
   }
 }
 
