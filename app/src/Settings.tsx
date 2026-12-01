@@ -306,13 +306,13 @@ function RemindersCard({ data, save }: CardProps) {
   return (
     <Card
       title="Reminders"
-      hint="24-hour times. The wake-up repeats every 10 minutes for four hours until you weigh in; the others repeat three times."
+      hint="24-hour times. Each reminder comes at its time and then every 30 minutes until the thing is done, stopping at 23:00. The wake-up is loud for its first four hours only."
       onSave={submit}
     >
       <View style={s.pending}>
         <Text style={s.label}>Make the wake-up a real alarm</Text>
         <Text style={s.dim}>
-          The wake-up reminder plays on your alarm volume, so it sounds on silent and vibrate. Only a Clock alarm is
+          For its first four hours the wake-up reminder plays on your alarm volume, so it sounds on silent and vibrate. Only a Clock alarm is
           certain to ring through Do Not Disturb and keep ringing until you turn it off, so set one as well.
         </Text>
         <Tap

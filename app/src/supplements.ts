@@ -2,16 +2,14 @@
 // "Later" means. Pure, so it is tested without a phone. The list itself and what has been
 // taken come from the backend; see worker/src/supplements.ts.
 import type { Day, Supplements } from "./api";
+import { EVERY_MINUTES, ringTimes, type Ring } from "./cadence";
 import { notificationData } from "./links";
 
 /** One moment of one day: what is due then and whether all of it has been taken. */
 export type DueMoment = { key: string; label: string; hour: number; minute: number; items: { name: string; dose: string }[]; taken: boolean };
 
-/** A reminder is sent at the moment's time and twice more, half an hour apart, until it is answered. */
-export const REPEATS = 3;
-export const REPEAT_MINUTES = 30;
-/** How long "Later" waits. */
-export const LATER_MINUTES = 30;
+/** How long "Later" waits, and how long before a press that could not be saved is asked again: the same cadence as everything else. */
+export const LATER_MINUTES = EVERY_MINUTES;
 /** The buttons differ by how much is due: "Taken" for one supplement, "Took all" for several, because the press confirms every one. */
 export const CATEGORY = "supplements";
 export const CATEGORY_MANY = "supplements_many";
@@ -36,12 +34,16 @@ export function dueOn(config: Supplements, dateKey: string): DueMoment[] {
 
 export const dueToday = (day: Day): DueMoment[] => day.supplements.moments;
 
-/** The times one moment's reminder fires on a date, each with a stable id so scheduling again replaces it. */
-export function momentOccurrences(dateKey: string, moment: { key: string; hour: number; minute: number }): { id: string; at: Date }[] {
+/**
+ * The times one moment's reminder fires on a date: at its time and every 30 minutes until
+ * 23:00 on a day scheduled in full, once otherwise. Each has a stable id, so scheduling again
+ * replaces it.
+ */
+export function momentOccurrences(dateKey: string, moment: { key: string; hour: number; minute: number }, ring: Ring = "full"): { id: string; at: Date }[] {
   const [y, m, d] = dateKey.split("-").map(Number);
-  return Array.from({ length: REPEATS }, (_, n) => ({
+  return ringTimes(moment.hour, moment.minute, ring).map((minutes, n) => ({
     id: `${dateKey}:supp:${moment.key}:${n}`,
-    at: new Date(y, m - 1, d, moment.hour, moment.minute + n * REPEAT_MINUTES),
+    at: new Date(y, m - 1, d, 0, minutes),
   }));
 }
 /** Every reminder of one moment on one day starts with this, repeats and "Later" re-asks alike. */
@@ -49,12 +51,6 @@ export const momentPrefix = (dateKey: string, momentKey: string) => `${dateKey}:
 /** Each re-ask gets its own id, so pressing "Later" or tapping it a second time is never taken for the first. */
 export const laterId = (dateKey: string, momentKey: string, now: number) => `${momentPrefix(dateKey, momentKey)}later:${now}`;
 
-/**
- * How many days of supplement reminders to schedule ahead. Android allows an app about 500
- * scheduled alarms and the daily reminders use about 330, so supplements stay under 100: a
- * week for three moments, fewer days when there are many.
- */
-export const daysAhead = (moments: number) => Math.max(2, Math.min(7, Math.floor(100 / (Math.max(1, moments) * REPEATS))));
 
 export function momentText(moment: DueMoment): { title: string; body: string } {
   return {

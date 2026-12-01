@@ -3,11 +3,11 @@ import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import type { Day, ReminderId, Reminders } from "./api";
 import { shift, toKey } from "./dates";
+import { DAYS_AHEAD, dayOf, isLoud, ringOn, ringTimes, SPARSE_DAYS, type Ring } from "./cadence";
 import { REMINDER_LINK } from "./links";
 
-// The six daily anchors from docs/02-daily-rules.md. Each repeats until it is cleared or
-// runs out of repeats. The wake-up is the relentless one: every 10 minutes for four hours,
-// stopped only by logging the weigh-in.
+// The daily anchors from docs/02-daily-rules.md. Each rings at its time and then every 30
+// minutes until what it asks for is done, stopping at 23:00 (cadence.ts).
 // The wake-up plays as an alarm: on the alarm volume, so it sounds when the phone is on silent
 // or vibrate. A channel's sound settings cannot be changed once created, hence the new id.
 const WAKE_CHANNEL = "wake_alarm";
@@ -18,8 +18,8 @@ type Anchor = {
   minute: number;
   title: string;
   body: (day: Day | null) => string;
-  everyMin: number;
-  times: number;
+  /** Rings once only, because there is nothing to do that would answer it. Every other reminder keeps ringing; see cadence.ts. */
+  once?: boolean;
   channel: typeof WAKE_CHANNEL | "anchors";
   cleared: (day: Day) => boolean;
   /** Weekdays this fires on, 0 for Sunday. Every day when left out. */
@@ -32,9 +32,7 @@ const ANCHORS: Anchor[] = [
     hour: 7,
     minute: 0,
     title: "Up. Weigh in.",
-    body: () => "Scale first, then your brief is ready. This keeps going until you log it.",
-    everyMin: 10,
-    times: 25,
+    body: () => "Scale first, then your brief is ready. This comes every 30 minutes until you log it.",
     channel: WAKE_CHANNEL,
     cleared: (d) => d.weight_kg != null,
   },
@@ -44,8 +42,6 @@ const ANCHORS: Anchor[] = [
     minute: 0,
     title: "Session done? Take your whey.",
     body: () => "Tick scoop 1 so today's protein starts counting.",
-    everyMin: 20,
-    times: 3,
     channel: "anchors",
     // Answered by finishing the workout or ticking any whey item, whatever its key, so
     // renaming or re-adding the checklist item cannot leave this reminder unanswerable.
@@ -57,8 +53,6 @@ const ANCHORS: Anchor[] = [
     minute: 0,
     title: "First meal",
     body: () => "Eating window is open. Log the meal with a sentence or a photo.",
-    everyMin: 20,
-    times: 3,
     channel: "anchors",
     cleared: (d) => d.entries.some((e) => e.source !== "checklist"),
   },
@@ -71,8 +65,6 @@ const ANCHORS: Anchor[] = [
       const left = d ? d.targets.protein_g - d.totals.protein_g : 0;
       return left > 0 ? `${left}g to go before 18:00. Steps too.` : "Where is protein at? Check steps too.";
     },
-    everyMin: 20,
-    times: 3,
     channel: "anchors",
     cleared: (d) => d.totals.protein_g >= d.targets.protein_g,
   },
@@ -82,8 +74,7 @@ const ANCHORS: Anchor[] = [
     minute: 0,
     title: "Eating window closed",
     body: () => "Nothing more today. ",
-    everyMin: 20,
-    times: 1,
+    once: true,
     channel: "anchors",
     cleared: () => false,
   },
@@ -93,8 +84,6 @@ const ANCHORS: Anchor[] = [
     minute: 30,
     title: "Close the day.",
     body: () => "Pick full, light or floor.",
-    everyMin: 20,
-    times: 3,
     channel: "anchors",
     cleared: (d) => d.day_type != null,
   },
@@ -104,8 +93,6 @@ const ANCHORS: Anchor[] = [
     minute: 0,
     title: "Sunday review",
     body: () => "Waist, neck and photos, then let the coach review the week and set the next one.",
-    everyMin: 120,
-    times: 3,
     channel: "anchors",
     cleared: (d) => !d.due.measurements && !d.due.review,
     onlyOn: [0],
@@ -170,9 +157,6 @@ function writeSaved(reminders: Reminders) {
   }
 }
 
-const DAYS_AHEAD = 7;
-// Android allows an app about 500 scheduled alarms; a full week uses about 240.
-const SPARSE_DAYS = 30;
 const RETURN_BODY = "It has been a while. One emergency floor gets you back: weigh in, protein, 10 minutes.";
 const enabled = Platform.OS === "android";
 let futureScheduledFor: string | null = null;
@@ -197,7 +181,7 @@ export async function setupNotifications(): Promise<ReminderState> {
   await Notifications.deleteNotificationChannelAsync("wake").catch(() => {});
   await Notifications.setNotificationChannelAsync(WAKE_CHANNEL, {
     name: "Wake-up alarm",
-    description: "Rings on the alarm volume every 10 minutes from your wake time until you weigh in.",
+    description: "Rings on the alarm volume every 30 minutes for four hours from your wake time, until you weigh in.",
     importance: Notifications.AndroidImportance.MAX,
     // No sound is named, so the phone's default is used; naming "default" is read as a missing custom file.
     audioAttributes: {
@@ -218,13 +202,21 @@ export async function setupNotifications(): Promise<ReminderState> {
   return (await Notifications.requestPermissionsAsync()).granted ? "on" : "denied";
 }
 
-function occurrences(dateKey: string, anchor: Anchor): { id: string; at: Date }[] {
+function occurrences(dateKey: string, anchor: Anchor, ring: Ring): { id: string; at: Date }[] {
   const [y, m, d] = dateKey.split("-").map(Number);
   if (anchor.onlyOn && !anchor.onlyOn.includes(new Date(y, m - 1, d).getDay())) return [];
-  return Array.from({ length: anchor.times }, (_, n) => ({
+  return ringTimes(anchor.hour, anchor.minute, anchor.once ? "once" : ring).map((minutes, n) => ({
     id: `${dateKey}:${anchor.id}:${n}`,
-    at: new Date(y, m - 1, d, anchor.hour, anchor.minute + n * anchor.everyMin),
+    at: new Date(y, m - 1, d, 0, minutes),
   }));
+}
+
+/** Cancels the scheduled daily reminders that match. Supplement reminders have their own schedule and are never touched here. */
+async function cancelWhere(match: (id: string) => boolean) {
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  await Promise.all(
+    scheduled.filter((n) => !n.identifier.includes(":supp:") && match(n.identifier)).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})),
+  );
 }
 
 async function schedule(anchor: Anchor, id: string, at: Date, day: Day | null) {
@@ -236,7 +228,9 @@ async function schedule(anchor: Anchor, id: string, at: Date, day: Day | null) {
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.DATE,
       date: at,
-      channelId: anchor.channel,
+      // The wake-up is an alarm for the morning only; later rings are ordinary notifications.
+      channelId:
+        anchor.channel === WAKE_CHANNEL && !isLoud(anchor.hour, anchor.minute, at.getHours() * 60 + at.getMinutes()) ? "anchors" : anchor.channel,
     },
   });
 }
@@ -252,7 +246,7 @@ export async function syncNotifications(today: Day): Promise<void> {
 
   await Promise.all(
     anchors().flatMap((anchor) =>
-      occurrences(today.date, anchor)
+      occurrences(today.date, anchor, "full")
         .filter((o) => o.at.getTime() > now)
         .map((o) =>
           anchor.cleared(today)
@@ -263,22 +257,27 @@ export async function syncNotifications(today: Day): Promise<void> {
   );
 
   if (futureScheduledFor === today.date) return;
+  // Once a day (and on every launch) the days ahead are laid down afresh. What was there is
+  // cleared first, so a day that had one ring and is now tomorrow gets its full set, and
+  // nothing scheduled by an older version of the app is left behind at its old times.
+  const todays = new Set(anchors().flatMap((anchor) => occurrences(today.date, anchor, "full").map((o) => o.id)));
+  await cancelWhere((id) => dayOf(id) > today.date || (dayOf(id) === today.date && !todays.has(id)));
   for (let n = 1; n < DAYS_AHEAD; n++) {
     const dateKey = shift(today.date, n);
     await Promise.all(
       anchors().flatMap((anchor) =>
-        occurrences(dateKey, anchor).map((o) => schedule(anchor, o.id, o.at, null)),
+        occurrences(dateKey, anchor, ringOn(n)).map((o) => schedule(anchor, o.id, o.at, null)),
       ),
     );
   }
-  // Beyond the first week, keep one wake-up and one close-the-day reminder a day for a month,
-  // so a long gap never goes silent. Opening the app replaces these with the full set.
+  // Beyond the first week, keep one wake-up and one close-the-day reminder a day for a
+  // fortnight, so a long gap never goes silent. Opening the app replaces these with the full set.
   const sparse = anchors().filter((a) => a.id === "wake" || a.id === "close");
   for (let n = DAYS_AHEAD; n < DAYS_AHEAD + SPARSE_DAYS; n++) {
     const dateKey = shift(today.date, n);
     await Promise.all(
       sparse.map((anchor) => {
-        const first = occurrences(dateKey, anchor)[0];
+        const first = occurrences(dateKey, anchor, "once")[0];
         return schedule({ ...anchor, body: () => RETURN_BODY }, first.id, first.at, null);
       }),
     );
