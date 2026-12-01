@@ -7,6 +7,7 @@ import * as TaskManager from "expo-task-manager";
 import { Platform } from "react-native";
 import { api, type Day, type Supplements } from "./api";
 import { shift, toKey } from "./dates";
+import { SUPPLEMENT_LINK } from "./links";
 import {
   CATEGORY,
   CATEGORY_MANY,
@@ -15,11 +16,12 @@ import {
   dueToday,
   LATER,
   LATER_MINUTES,
+  daysAhead,
   laterId,
   momentOccurrences,
+  momentPrefix,
   momentText,
   readPress,
-  REPEATS,
   TAKEN,
   type DueMoment,
   type ReminderData,
@@ -28,7 +30,6 @@ import {
 const enabled = Platform.OS === "android";
 const CHANNEL = "supplements";
 const TASK = "fit-supplement-buttons";
-const DAYS_AHEAD = 7;
 
 let config: Supplements | null = null;
 let futureScheduledFor: string | null = null;
@@ -86,7 +87,8 @@ async function cancelAll() {
 async function schedule(id: string, at: Date, dateKey: string, moment: DueMoment) {
   const text = momentText(moment);
   const category = categoryFor(moment);
-  const data: ReminderData = { kind: "supplement", date: dateKey, moment: moment.key, label: text.title, body: text.body, category };
+  // Tapping the reminder itself (not a button) opens Home at the supplements card.
+  const data: ReminderData = { kind: "supplement", date: dateKey, moment: moment.key, label: text.title, body: text.body, category, go: SUPPLEMENT_LINK };
   await Notifications.scheduleNotificationAsync({
     identifier: id,
     content: { title: text.title, body: text.body, categoryIdentifier: category, data },
@@ -94,9 +96,11 @@ async function schedule(id: string, at: Date, dateKey: string, moment: DueMoment
   });
 }
 
+/** Removes every reminder still to come for one moment of one day: its repeats and any "Later" re-ask. */
 async function cancelMoment(dateKey: string, momentKey: string) {
-  const ids = [...Array.from({ length: REPEATS }, (_, n) => `${dateKey}:supp:${momentKey}:${n}`), laterId(dateKey, momentKey)];
-  await Promise.all(ids.map((id) => Notifications.cancelScheduledNotificationAsync(id).catch(() => {})));
+  const prefix = momentPrefix(dateKey, momentKey);
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  await Promise.all(scheduled.filter((n) => n.identifier.startsWith(prefix)).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})));
 }
 
 /**
@@ -118,7 +122,7 @@ export async function syncSupplementReminders(today: Day): Promise<void> {
   );
   const list = config ?? readSaved();
   if (!list || futureScheduledFor === today.date) return;
-  for (let n = 1; n < DAYS_AHEAD; n++) {
+  for (let n = 1; n < daysAhead(list.moments.length); n++) {
     const dateKey = shift(today.date, n);
     await Promise.all(dueOn(list, dateKey).flatMap((moment) => momentOccurrences(dateKey, moment).map((o) => schedule(o.id, o.at, dateKey, moment))));
   }
@@ -139,11 +143,13 @@ export async function answerPress(payload: unknown): Promise<void> {
   await Notifications.dismissNotificationAsync(press.id).catch(() => {});
   const again = (minutes: number, text: string) =>
     Notifications.scheduleNotificationAsync({
-      identifier: laterId(date, moment),
-      content: { title: label, body: text, categoryIdentifier: press.data.category, data: press.data },
+      identifier: laterId(date, moment, Date.now()),
+      content: { title: label, body: text, categoryIdentifier: press.data.category, data: { ...press.data, go: SUPPLEMENT_LINK } },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(Date.now() + minutes * 60_000), channelId: CHANNEL },
     });
   if (press.action === LATER) {
+    // The re-ask replaces the repeats still to come, so "Later" means one reminder, not two.
+    await cancelMoment(date, moment);
     await again(LATER_MINUTES, body);
     return;
   }

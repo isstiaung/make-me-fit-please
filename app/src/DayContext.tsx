@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useReducer, useRef, 
 import { api, type Day } from "./api";
 import { toKey } from "./dates";
 import { applySupplementSettings, setupSupplementReminders, syncSupplementReminders, whenSupplementsChange } from "./supplementReminders";
+import type { Focus } from "./links";
 import { watchLink, type WatchLink } from "./watchLink";
 import { activityState, connectActivities, connectHealth, healthState, syncActivities, syncHealth, type HealthState } from "./health";
 import {
@@ -39,6 +40,11 @@ type Value = {
   sync: Sync;
   /** Whether reminders can fire at all. */
   reminders: ReminderState;
+  /** The card a screen should scroll to, and a count so asking for the same card twice still scrolls. */
+  focus: { target: Focus; n: number } | null;
+  focusOn: (target: Focus) => void;
+  /** Called by the screen that scrolled to it, so the same request is not acted on again later. */
+  focusDone: (n: number) => void;
   health: HealthState;
   connectHealth: () => Promise<void>;
   /** Where the link to the watch stands as a whole: basics, then workouts. */
@@ -62,6 +68,16 @@ export function DayProvider({ children }: { children: ReactNode }) {
   const [day, setDay] = useState<Day | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [focus, setFocus] = useState<{ target: Focus; n: number } | null>(null);
+  const focusCount = useRef(0);
+  const focusOn = useCallback((target: Focus) => setFocus({ target, n: ++focusCount.current }), []);
+  const focusDone = useCallback((n: number) => setFocus((now) => (now?.n === n ? null : now)), []);
+  // A request nobody could act on (the card is not on screen today) is dropped, not kept waiting.
+  useEffect(() => {
+    if (!focus) return;
+    const timer = setTimeout(() => focusDone(focus.n), 20_000);
+    return () => clearTimeout(timer);
+  }, [focus, focusDone]);
   const [health, setHealth] = useState<HealthState>("unsupported");
   const [watchWorkouts, setWatchWorkouts] = useState<HealthState>("unsupported");
   const [remindersReady, setRemindersReady] = useState(0);
@@ -245,6 +261,9 @@ export function DayProvider({ children }: { children: ReactNode }) {
         run,
         sync: syncState.sync,
         reminders,
+        focus,
+        focusOn,
+        focusDone,
         health,
         connectHealth: async () => {
           if (day && (await connectHealth())) await pullHealth(day);

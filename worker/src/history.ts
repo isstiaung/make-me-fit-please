@@ -14,7 +14,8 @@ export type HistoryWorkout = { id: string; date: string; title: string; source: 
 /** Every workout on record with its sets, oldest first. */
 export async function loadWorkouts(db: D1Database): Promise<HistoryWorkout[]> {
   const [hevy, sets, briefs, activities] = await db.batch([
-    db.prepare("SELECT id, date, title, exercises FROM hevy_workout ORDER BY date"),
+    // The import has no time of day, so two workouts on one date keep the order they were stored in.
+    db.prepare("SELECT id, date, title, exercises FROM hevy_workout ORDER BY date, rowid"),
     db.prepare("SELECT date, exercise_idx, set_idx, exercise_name, reps, weight_kg FROM session_set ORDER BY date, exercise_idx, set_idx"),
     db.prepare("SELECT date, body FROM brief"),
     db.prepare("SELECT id, date, title, minutes, distance_m FROM activity ORDER BY started_at"),
@@ -143,28 +144,63 @@ export function cleanActivity(a: IncomingActivity, now: number, dateOf: (at: Dat
   };
 }
 
-/** Words in a planned exercise's name that a watch session of each type can stand for. */
+/** Words in a planned item's name that a watch session of each type can stand for. */
 const PLANNED_WORDS: Record<string, RegExp> = {
-  running: /\b(run|running|jog|jogging|intervals?|tempo)\b/i,
-  running_treadmill: /\b(run|running|jog|jogging|treadmill|intervals?|tempo)\b/i,
+  running: /\b(run|running|jog|jogging)\b/i,
+  running_treadmill: /\b(run|running|jog|jogging|treadmill)\b/i,
   walking: /\b(walk|walking)\b/i,
   hiking: /\b(walk|walking|hike)\b/i,
   biking: /\b(bike|biking|cycle|cycling|ride)\b/i,
   badminton: /\bbadminton\b/i,
-  yoga: /\b(yoga|mobility|stretch|stretching)\b/i,
+  yoga: /\b(yoga|mobility)\b/i,
   swimming_pool: /\b(swim|swimming)\b/i,
 };
+/** Strength moves that happen to contain one of those words, and the warm-up, which a real session must not be spent on. */
+const NOT_CARDIO = /warm[- ]?up|cool[- ]?down|lunge|farmer|carry|bear|crab|duck|squat|press|push|pull|curl|raise|plank|deadlift/i;
 
 /**
- * Which planned exercise a watch session ticks off: the first one of a matching kind that has
- * no set ticked yet. A warm-up is never matched, so a real run is not spent on "Warm-up: easy jog".
- * Returns its position in the plan, or null.
+ * Which planned item a watch session ticks off: the first of a matching kind that has no set
+ * ticked yet. Only an item planned as a single set can match, which is how the coach writes a
+ * run or a walk; "Walking lunges, 3 sets" is strength and never matches. Returns its position
+ * in the plan, or null.
  */
-export function matchPlanned(type: string, planned: { name: string }[], ticked: Set<number>): number | null {
+export function matchPlanned(type: string, planned: { name: string; sets: number }[], ticked: Set<number>): number | null {
   const words = PLANNED_WORDS[type];
   if (!words) return null;
-  const at = planned.findIndex((e, i) => !ticked.has(i) && words.test(e.name) && !/warm[- ]?up|cool[- ]?down/i.test(e.name));
+  const at = planned.findIndex((e, i) => !ticked.has(i) && e.sets === 1 && words.test(e.name) && !NOT_CARDIO.test(e.name));
   return at === -1 ? null : at;
+}
+
+/**
+ * Lets the watch sessions of one day tick the matching items in that day's plan. Each session
+ * is applied at most once (`applied`), whenever it first finds a plan to match: when it
+ * arrives, or later when the plan is written. A tick the person then removes by hand stays removed.
+ * Returns how many sessions ticked something. A locked day or a day with no plan is left alone.
+ */
+export async function applyActivities(db: D1Database, date: string, today: string): Promise<number> {
+  if (isLocked(date, today)) return 0;
+  const [briefRow, setRows, waiting] = await db.batch([
+    db.prepare("SELECT body FROM brief WHERE date = ?").bind(date),
+    db.prepare("SELECT DISTINCT exercise_idx FROM session_set WHERE date = ?").bind(date),
+    db.prepare("SELECT id, type FROM activity WHERE date = ? AND applied = 0 ORDER BY started_at").bind(date),
+  ]);
+  const body = (briefRow.results[0] as { body: string } | undefined)?.body;
+  if (!body) return 0;
+  const planned = (JSON.parse(body) as Brief).session.exercises;
+  const done = new Set((setRows.results as { exercise_idx: number }[]).map((r) => r.exercise_idx));
+  let ticked = 0;
+  for (const { id, type } of waiting.results as { id: string; type: string }[]) {
+    const at = matchPlanned(type, planned, done);
+    if (at === null) continue;
+    // The tick and the mark that it has been applied are written together.
+    await db.batch([
+      db.prepare("INSERT OR IGNORE INTO session_set (date, exercise_idx, set_idx, exercise_name) VALUES (?, ?, 0, ?)").bind(date, at, planned[at].name),
+      db.prepare("UPDATE activity SET applied = 1 WHERE id = ?").bind(id),
+    ]);
+    done.add(at);
+    ticked++;
+  }
+  return ticked;
 }
 
 export function historyRoutes(deps: { dateOf: (at: Date) => string; today: () => string }) {
@@ -177,14 +213,11 @@ export function historyRoutes(deps: { dateOf: (at: Date) => string; today: () =>
     const clean = (body.activities as IncomingActivity[])
       .map((a) => (a && typeof a === "object" ? cleanActivity(a, Date.now(), deps.dateOf) : null))
       .filter((a): a is CleanActivity => a !== null);
-    // Only a session seen for the first time ticks the plan, so a tick the person removes by hand stays removed.
     const known = clean.length
-      ? await c.env.DB.prepare(`SELECT id FROM activity WHERE id IN (${clean.map(() => "?").join(", ")})`)
+      ? await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM activity WHERE id IN (${clean.map(() => "?").join(", ")})`)
           .bind(...clean.map((a) => a.id))
-          .all<{ id: string }>()
-      : { results: [] };
-    const seen = new Set(known.results.map((r) => r.id));
-    const fresh = clean.filter((a) => !seen.has(a.id));
+          .first<{ n: number }>()
+      : { n: 0 };
     if (clean.length) {
       await c.env.DB.batch(
         clean.map((a) =>
@@ -197,31 +230,11 @@ export function historyRoutes(deps: { dateOf: (at: Date) => string; today: () =>
       );
     }
     // A recorded run, walk or game ticks the matching item in that day's plan, so it counts
-    // toward the day without being ticked by hand. Locked days are left as they are.
+    // toward the day without being ticked by hand.
     let ticked = 0;
-    for (const date of new Set(fresh.map((a) => a.date))) {
-      if (isLocked(date, deps.today())) continue;
-      const [briefRow, setRows] = await c.env.DB.batch([
-        c.env.DB.prepare("SELECT body FROM brief WHERE date = ?").bind(date),
-        c.env.DB.prepare("SELECT DISTINCT exercise_idx FROM session_set WHERE date = ?").bind(date),
-      ]);
-      const body = (briefRow.results[0] as { body: string } | undefined)?.body;
-      if (!body) continue;
-      const planned = (JSON.parse(body) as Brief).session.exercises;
-      const done = new Set((setRows.results as { exercise_idx: number }[]).map((r) => r.exercise_idx));
-      for (const { type } of fresh.filter((a) => a.date === date)) {
-        const at = matchPlanned(type, planned, done);
-        if (at === null) continue;
-        await c.env.DB.batch(
-          Array.from({ length: planned[at].sets }, (_, set) =>
-            c.env.DB.prepare("INSERT OR IGNORE INTO session_set (date, exercise_idx, set_idx, exercise_name) VALUES (?, ?, ?, ?)").bind(date, at, set, planned[at].name),
-          ),
-        );
-        done.add(at);
-        ticked++;
-      }
-    }
-    return c.json({ saved: clean.length, ignored: body.activities.length - clean.length, ticked });
+    for (const date of new Set(clean.map((a) => a.date))) ticked += await applyActivities(c.env.DB, date, deps.today());
+    // `added` is how many had not been seen before, so the app knows whether anything changed.
+    return c.json({ saved: clean.length, added: clean.length - (known?.n ?? 0), ignored: body.activities.length - clean.length, ticked });
   });
 
   // Newest first. A line per workout is small, so the app asks for the whole list at once;
@@ -232,12 +245,15 @@ export function historyRoutes(deps: { dateOf: (at: Date) => string; today: () =>
     if (before !== undefined && !validDate(before)) return c.json({ error: "bad date" }, 400);
     const all = (await loadWorkouts(c.env.DB)).reverse();
     const from = before ? all.filter((w) => w.date < before) : all;
-    const page = from.slice(0, limit);
+    // A page never ends part-way through a date, so paging by date cannot skip a workout.
+    let end = Math.min(limit, from.length);
+    while (end > 0 && end < from.length && from[end].date === from[end - 1].date) end++;
+    const page = from.slice(0, end);
     return c.json({
       total: all.length,
       workouts: page.map(summarise),
       // Pass this back as `before` for the next page; null when there is no more.
-      next_before: from.length > limit ? page[page.length - 1].date : null,
+      next_before: from.length > end ? page[page.length - 1].date : null,
     });
   });
 

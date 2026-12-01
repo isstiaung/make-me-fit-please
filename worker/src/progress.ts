@@ -4,7 +4,7 @@ import { Config, profileText } from "./config";
 import { loadWorkouts, summarise, type HistoryWorkout } from "./history";
 import { goalReached, maintenanceState } from "./maintenance";
 import { recordEvents } from "./records";
-import { daySupplements } from "./supplements";
+import { daySupplements, SUPPLEMENTS_SINCE } from "./supplements";
 import { clampTargets, writeReview, type Review } from "./review";
 import { stakeLedger } from "./stake";
 import { dayStatus, programPhase, validDate } from "./status";
@@ -59,11 +59,19 @@ export async function loadLedger(db: D1Database, today: string, cfg: Config) {
   };
 }
 
-type TargetRow = { effective_from: string; kcal: number; protein_g: number; steps: number };
+type TargetRow = { effective_from: string; kcal: number; protein_g: number; steps: number; source?: string | null };
 
-/** The targets in force on the day before `nextMonday`. `rows` may be in any order. */
+/**
+ * The targets a review of the week before `nextMonday` starts from: the latest row before that
+ * Monday, or the row on that Monday itself when the person set it (by hand or by starting maintenance)
+ * and not an earlier run of the review. A Monday row with no source is from before sources
+ * were recorded and is taken to be the review's. `rows` may be in any order.
+ */
 export function currentTargets(rows: TargetRow[], nextMonday: string): TargetRow {
-  const before = rows.filter((t) => t.effective_from < nextMonday).sort((a, b) => b.effective_from.localeCompare(a.effective_from));
+  const their = (t: TargetRow) => t.source === "hand" || t.source === "maintenance";
+  const before = rows
+    .filter((t) => t.effective_from < nextMonday || (t.effective_from === nextMonday && their(t)))
+    .sort((a, b) => b.effective_from.localeCompare(a.effective_from));
   return before[0] ?? [...rows].sort((a, b) => a.effective_from.localeCompare(b.effective_from))[0] ?? { effective_from: nextMonday, kcal: 2000, protein_g: 120, steps: 8000 };
 }
 
@@ -76,7 +84,7 @@ async function loadProgress(db: D1Database, today: string) {
     db.prepare("SELECT date, waist_cm, neck_cm FROM measurement ORDER BY date DESC LIMIT 30"),
     db.prepare("SELECT * FROM benchmark ORDER BY date DESC LIMIT 12"),
     db.prepare("SELECT week_start, body, created_at FROM review ORDER BY week_start DESC LIMIT 8"),
-    db.prepare("SELECT effective_from, kcal, protein_g, steps, reason FROM target_set ORDER BY effective_from DESC LIMIT 6"),
+    db.prepare("SELECT effective_from, kcal, protein_g, steps, reason, source FROM target_set ORDER BY effective_from DESC LIMIT 6"),
   ]);
   const ledger = await loadLedger(db, today, cfg);
   const w = weights.results as { date: string; weight_kg: number }[];
@@ -200,11 +208,17 @@ export function progressRoutes(deps: Deps) {
     const from = addDays(today, -20);
     const progress = await loadProgress(db, today);
     const programStart = (await Config.load(db)).get("program", today).start;
-    const habitCounts = await db.prepare("SELECT date, COUNT(*) AS n FROM habit_tick WHERE date >= ? GROUP BY date").bind(from).all<{ date: string; n: number }>();
-    const habitsBy = new Map(habitCounts.results.map((r) => [r.date, r.n]));
+    const habitRows = await db.prepare("SELECT date, key FROM habit_tick WHERE date >= ?").bind(from).all<{ date: string; key: string }>();
+    const habitCfg = await Config.load(db);
+    // Only ticks for habits on that day's list count.
+    const habitsBy = new Map<string, number>();
+    for (const r of habitRows.results) {
+      if (habitCfg.get("habits", r.date).some((h) => h.key === r.key)) habitsBy.set(r.date, (habitsBy.get(r.date) ?? 0) + 1);
+    }
     const pastDoses = await db.prepare("SELECT date, moment, supplement FROM supplement_dose WHERE date >= ?").bind(from).all<{ date: string; moment: string; supplement: string }>();
     const doseCfg = await Config.load(db);
     const supplementsOn = (on: string) => {
+      if (on < SUPPLEMENTS_SINCE) return null;
       const day = daySupplements(doseCfg.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
       return day.due ? `${day.taken} of ${day.due}` : null;
     };
@@ -294,9 +308,9 @@ export function progressRoutes(deps: Deps) {
       db.prepare("INSERT INTO review (week_start, body) VALUES (?, ?) ON CONFLICT (week_start) DO UPDATE SET body = excluded.body, created_at = datetime('now')").bind(monday, JSON.stringify(review)),
       db
         .prepare(
-          `INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason) VALUES (?, ?, ?, ?, ?)
+          `INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason, source) VALUES (?, ?, ?, ?, ?, 'review')
            ON CONFLICT (effective_from) DO UPDATE SET kcal = excluded.kcal, protein_g = excluded.protein_g,
-             steps = excluded.steps, reason = excluded.reason`,
+             steps = excluded.steps, reason = excluded.reason, source = 'review'`,
         )
         .bind(nextMonday, review.targets.kcal, review.targets.protein_g, review.targets.steps, review.change),
     ]);
@@ -318,7 +332,7 @@ export function progressRoutes(deps: Deps) {
     const ledger = await loadLedger(db, today, cfg);
     const all = await loadWorkouts(db);
     const weights = await db
-      .prepare("SELECT date, weight_kg FROM day WHERE weight_kg IS NOT NULL AND date > ? AND date <= ? ORDER BY date")
+      .prepare("SELECT date, weight_kg FROM day WHERE weight_kg IS NOT NULL AND date >= ? AND date <= ? ORDER BY date")
       .bind(addDays(monday, -7), sunday)
       .all<{ date: string; weight_kg: number }>();
     return c.json(

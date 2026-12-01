@@ -160,15 +160,15 @@ export function settingsRoutes(deps: Deps) {
     const today = deps.todayKey();
     // Today's day is judged against today's targets; a change cannot lower the bar it is about to be measured by.
     await c.env.DB.prepare(
-      `INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason) VALUES (?, ?, ?, ?, 'Set by hand in Settings')
-       ON CONFLICT (effective_from) DO UPDATE SET kcal = excluded.kcal, protein_g = excluded.protein_g, steps = excluded.steps, reason = excluded.reason`,
+      `INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason, source) VALUES (?, ?, ?, ?, 'Set by hand in Settings', 'hand')
+       ON CONFLICT (effective_from) DO UPDATE SET kcal = excluded.kcal, protein_g = excluded.protein_g, steps = excluded.steps, reason = excluded.reason, source = 'hand'`,
     )
       .bind(addDays(today, 1), Math.round(v.kcal), Math.round(v.protein_g), Math.round(v.steps))
       .run();
     // A target set by hand holds until the next Sunday review changes it, so rows already
     // dated later (the seeded start, or the coach's next Monday) take the same numbers.
     await c.env.DB.prepare(
-      "UPDATE target_set SET kcal = ?, protein_g = ?, steps = ?, reason = 'Set by hand in Settings' WHERE effective_from > ?",
+      "UPDATE target_set SET kcal = ?, protein_g = ?, steps = ?, reason = 'Set by hand in Settings', source = 'hand' WHERE effective_from > ?",
     )
       .bind(Math.round(v.kcal), Math.round(v.protein_g), Math.round(v.steps), addDays(today, 1))
       .run();
@@ -201,7 +201,9 @@ export function settingsRoutes(deps: Deps) {
         .prepare("SELECT kcal, protein_g, steps FROM target_set WHERE effective_from <= ? ORDER BY effective_from DESC LIMIT 1")
         .bind(date)
         .first<{ kcal: number; protein_g: number; steps: number }>();
-    const current = (await targetOn(today)) ?? { kcal: 2000, protein_g: 120, steps: 8000 };
+    const tomorrow = addDays(today, 1);
+    // Protein and steps are carried from what is already due tomorrow, which may have been set by hand today.
+    const current = (await targetOn(tomorrow)) ?? { kcal: 2000, protein_g: 120, steps: 8000 };
     let kcal: number;
     let next: Program;
     if (body.on) {
@@ -221,7 +223,6 @@ export function settingsRoutes(deps: Deps) {
       next = { ...program, maintenance_from: null, maintenance_hold_kg: null };
     }
     const reason = body.on ? "Maintenance began" : "Back to losing weight";
-    const tomorrow = addDays(today, 1);
     await db.batch([
       db
         .prepare(
@@ -231,11 +232,11 @@ export function settingsRoutes(deps: Deps) {
       // Calories change tomorrow, like any target set by hand: today is judged against today's.
       db
         .prepare(
-          `INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason) VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT (effective_from) DO UPDATE SET kcal = excluded.kcal, protein_g = excluded.protein_g, steps = excluded.steps, reason = excluded.reason`,
+          `INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason, source) VALUES (?, ?, ?, ?, ?, 'maintenance')
+           ON CONFLICT (effective_from) DO UPDATE SET kcal = excluded.kcal, protein_g = excluded.protein_g, steps = excluded.steps, reason = excluded.reason, source = 'maintenance'`,
         )
         .bind(tomorrow, kcal, current.protein_g, current.steps, reason),
-      db.prepare("UPDATE target_set SET kcal = ?, reason = ? WHERE effective_from > ?").bind(kcal, reason, tomorrow),
+      db.prepare("UPDATE target_set SET kcal = ?, reason = ?, source = 'maintenance' WHERE effective_from > ?").bind(kcal, reason, tomorrow),
     ]);
     return c.json(await snapshot(db, today));
   });

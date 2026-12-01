@@ -8,9 +8,9 @@ import { Config, profileText, type Rules } from "./config";
 import { renderPage, type PageDay } from "./page";
 import { hevyRoutes, pastLifts } from "./hevy";
 import { renderTestsPage, TEST_KEYS } from "./checklist";
-import { daySupplements, supplementRoutes } from "./supplements";
-import { historyRoutes } from "./history";
-import { doorState, guessesLeft, passValue, type DoorState, PIN_COOKIE, PIN_REMEMBER_DAYS, PIN_WINDOW_MINUTES, readCookie, renderPinPage, sameText } from "./pin";
+import { daySupplements, supplementRoutes, SUPPLEMENTS_SINCE } from "./supplements";
+import { applyActivities, historyRoutes } from "./history";
+import { doorState, guessesLeft, passValue, PIN_MAX_WRONG, type DoorState, PIN_COOKIE, PIN_REMEMBER_DAYS, PIN_WINDOW_MINUTES, readCookie, renderPinPage, sameText } from "./pin";
 import { maintenanceState } from "./maintenance";
 import { profileRoutes } from "./profile";
 import { describeDay, loadLedger, progressRoutes } from "./progress";
@@ -88,8 +88,9 @@ app.use("*", cors());
 app.get("/", (c) => c.text("ok"));
 
 const PAGE_HEADERS = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
-const wrongPins = async (db: D1Database) =>
-  (await db.prepare(`SELECT COUNT(*) AS n FROM pin_attempt WHERE at > datetime('now', '-${PIN_WINDOW_MINUTES} minutes')`).first<{ n: number }>())?.n ?? 0;
+/** Wrong PINs at one door inside the window. Each door counts its own. */
+const wrongPins = async (db: D1Database, door: string) =>
+  (await db.prepare(`SELECT COUNT(*) AS n FROM pin_attempt WHERE door = ? AND at > datetime('now', '-${PIN_WINDOW_MINUTES} minutes')`).bind(door).first<{ n: number }>())?.n ?? 0;
 const LOCKED_PIN = `Too many wrong PINs. Try again in ${PIN_WINDOW_MINUTES} minutes.`;
 
 /**
@@ -113,7 +114,7 @@ async function standingAt(c: Context<{ Bindings: Env }>, door: Door): Promise<Do
     openWithoutPin: door.prefix === "r",
     remembered,
     // Only counted when it can matter, so an open page costs no extra query.
-    wrongInWindow: codeOk && door.pin && !remembered ? await wrongPins(c.env.DB) : 0,
+    wrongInWindow: codeOk && door.pin && !remembered ? await wrongPins(c.env.DB, door.prefix) : 0,
   });
 }
 
@@ -137,16 +138,20 @@ async function enterPin(c: Context<{ Bindings: Env }>, door: Door): Promise<Resp
   const db = c.env.DB;
   const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
   const pin = typeof form.pin === "string" ? form.pin.trim() : "";
+  // The guess is counted before it is checked, and the count is read back afterwards. Many
+  // guesses sent at once therefore each see the others, and no more than the limit are checked.
+  const attempt = await db.prepare("INSERT INTO pin_attempt (door) VALUES (?) RETURNING rowid AS id").bind(door.prefix).first<{ id: number }>();
+  const made = await wrongPins(db, door.prefix);
+  if (made > PIN_MAX_WRONG) return c.html(renderPinPage(LOCKED_PIN, true), 429, PAGE_HEADERS);
   if (!door.token || !door.pin || !sameText(pin, door.pin)) {
-    await db.batch([
-      db.prepare("INSERT INTO pin_attempt DEFAULT VALUES"),
-      db.prepare("DELETE FROM pin_attempt WHERE at < datetime('now', '-1 day')"),
-    ]);
-    const left = guessesLeft(await wrongPins(db));
+    await db.prepare("DELETE FROM pin_attempt WHERE at < datetime('now', '-1 day')").run();
+    const left = guessesLeft(made);
     return left === 0
       ? c.html(renderPinPage(LOCKED_PIN, true), 429, PAGE_HEADERS)
       : c.html(renderPinPage(`That PIN is not right. ${left} ${left === 1 ? "try" : "tries"} left.`, false, home), 401, PAGE_HEADERS);
   }
+  // A right PIN is not a wrong guess: take its count back.
+  if (attempt) await db.prepare("DELETE FROM pin_attempt WHERE rowid = ?").bind(attempt.id).run();
   // Only this door's pages get the cookie, only over HTTPS, and scripts cannot read it.
   c.header(
     "Set-Cookie",
@@ -221,9 +226,13 @@ app.get("/r/:token", async (c) => {
     db.prepare("SELECT date, COUNT(*) AS n FROM session_set WHERE date >= ? GROUP BY date").bind(from),
     db.prepare("SELECT effective_from, protein_g FROM target_set ORDER BY effective_from"),
     db.prepare("SELECT weight_kg FROM day WHERE weight_kg IS NOT NULL ORDER BY date LIMIT 1"),
-    db.prepare("SELECT date, COUNT(*) AS n FROM habit_tick WHERE date >= ? GROUP BY date").bind(from),
+    db.prepare("SELECT date, key FROM habit_tick WHERE date >= ?").bind(from),
   ]);
-  const habitsDone = new Map((habitTicks.results as { date: string; n: number }[]).map((r) => [r.date, r.n]));
+  // Only ticks for habits on that day's list count, so one removed since cannot show as "6 of 3".
+  const habitsDone = new Map<string, number>();
+  for (const r of habitTicks.results as { date: string; key: string }[]) {
+    if (cfg.get("habits", r.date).some((h) => h.key === r.key)) habitsDone.set(r.date, (habitsDone.get(r.date) ?? 0) + 1);
+  }
   const typeMap = new Map((types.results as { date: string; day_type: DayType }[]).map((r) => [r.date, r.day_type]));
   const dayBy = new Map((days.results as { date: string; weight_kg: number | null }[]).map((r) => [r.date, r]));
   const foodBy = new Map((food.results as { date: string; protein_g: number }[]).map((r) => [r.date, r.protein_g]));
@@ -710,13 +719,16 @@ app.post("/v1/day/:date/brief", async (c) => {
   const habitLabels = new Map(briefCfgEarly.get("habits", date).map((h) => [h.key, h.label]));
   const habitsBy = new Map<string, string[]>();
   for (const r of habitRows.results) {
-    habitsBy.set(r.date, [...(habitsBy.get(r.date) ?? []), habitLabels.get(r.key) ?? r.key]);
+    // A tick for a habit no longer on the list is left out, not shown by its raw key.
+    const label = habitLabels.get(r.key);
+    if (label) habitsBy.set(r.date, [...(habitsBy.get(r.date) ?? []), label]);
   }
   const pastDoses = await c.env.DB.prepare("SELECT date, moment, supplement FROM supplement_dose WHERE date >= ? AND date < ?")
     .bind(from, date)
     .all<{ date: string; moment: string; supplement: string }>();
   /** "4 of 5" for a past day, or null when nothing was due. */
   const supplementsOn = (on: string) => {
+    if (on < SUPPLEMENTS_SINCE) return null;
     const day = daySupplements(briefCfgEarly.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
     return day.due ? `${day.taken} of ${day.due}` : null;
   };
@@ -828,7 +840,10 @@ app.post("/v1/day/:date/brief", async (c) => {
     ).bind(date, JSON.stringify(brief)),
     c.env.DB.prepare("DELETE FROM session_set WHERE date = ?").bind(date),
     c.env.DB.prepare("UPDATE day SET session_started_at = NULL, session_finished_at = NULL WHERE date = ?").bind(date),
+    // The ticks are gone, so what the watch recorded today may tick the new plan.
+    c.env.DB.prepare("UPDATE activity SET applied = 0 WHERE date = ?").bind(date),
   ]);
+  await applyActivities(c.env.DB, date, todayKey());
   return c.json(await loadDay(c.env.DB, date));
 });
 

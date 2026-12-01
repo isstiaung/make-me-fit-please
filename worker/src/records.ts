@@ -32,9 +32,15 @@ export function beats(a: SetLike, b: SetLike): boolean {
   return a.seconds! <= HOLD_SECONDS && a.seconds! > b.seconds!;
 }
 
+const KINDS: SetKind[] = ["load", "reps", "time"];
+/** A timed set counts toward records only as a hold; longer is a session length. */
+const counts = (s: SetLike, kind: SetKind) => setKind(s) === kind && (kind !== "time" || s.seconds! <= HOLD_SECONDS);
+
 /**
- * Every record in order, oldest first. The first time an exercise is done sets the mark and is
- * not itself a record; neither is a session that only matches it.
+ * Every record in order, oldest first. An exercise keeps a separate best for each kind of set
+ * (loaded, bodyweight reps, a hold), so pull-ups first logged at bodyweight can still set
+ * records once weight is added. The first set of a kind sets its mark and is not itself a
+ * record; neither is a session that only matches the mark.
  */
 export function recordEvents(workouts: HistoryWorkout[]): RecordEvent[] {
   const best = new Map<string, SetLike>();
@@ -50,13 +56,16 @@ export function recordEvents(workouts: HistoryWorkout[]): RecordEvent[] {
       byExercise.set(keyOf(e.name), entry);
     }
     for (const [key, { name, sets }] of byExercise) {
-      const top = bestSet(sets);
-      if (!top) continue;
-      const before = best.get(key);
-      if (!before) best.set(key, top);
-      else if (beats(top, before)) {
-        events.push({ exercise: name, date: w.date, workout_id: w.id, set: top, previous: before });
-        best.set(key, top);
+      for (const kind of KINDS) {
+        const top = bestSet(sets.filter((s) => counts(s, kind)));
+        if (!top) continue;
+        const mark = `${key}|${kind}`;
+        const before = best.get(mark);
+        if (!before) best.set(mark, top);
+        else if (beats(top, before)) {
+          events.push({ exercise: name, date: w.date, workout_id: w.id, set: top, previous: before });
+          best.set(mark, top);
+        }
       }
     }
   }

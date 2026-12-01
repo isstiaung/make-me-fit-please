@@ -28,8 +28,9 @@ export function plot(values: number[], width: number, height: number): Plot {
 type SetLike = { weight_kg: number | null; reps: number | null; seconds?: number | null; distance_m?: number | null };
 
 const clock = (seconds: number) =>
-  seconds >= 3600
-    ? `${Math.floor(seconds / 3600)} h ${Math.round((seconds % 3600) / 60)} min`
+  // Rounded to whole minutes before splitting, so 119.6 minutes is "2 h 0 min", not "1 h 60 min".
+  Math.round(seconds / 60) >= 60
+    ? `${Math.floor(Math.round(seconds / 60) / 60)} h ${Math.round(seconds / 60) % 60} min`
     : seconds >= 60
       ? `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`
       : `${Math.round(seconds)} s`;

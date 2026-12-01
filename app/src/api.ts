@@ -295,7 +295,7 @@ export const api = {
   records: () => request<{ total: number; records: RecordEvent[] }>("/v1/records"),
   recap: () => request<Recap>("/v1/recap"),
   syncActivities: (activities: WatchActivity[]) =>
-    request<{ saved: number; ignored: number; ticked: number }>("/v1/activities", { method: "PUT", body: JSON.stringify({ activities }) }),
+    request<{ saved: number; added: number; ignored: number; ticked: number }>("/v1/activities", { method: "PUT", body: JSON.stringify({ activities }) }),
   exercise: (name: string) => request<ExerciseSeries>(`/v1/exercise?name=${encodeURIComponent(name)}`),
   settings: () => request<Settings>("/v1/settings"),
   setMaintenance: (on: boolean) => request<Settings>("/v1/settings/maintenance", { method: "POST", body: JSON.stringify({ on }) }),

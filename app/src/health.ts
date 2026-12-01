@@ -58,6 +58,8 @@ export async function connectHealth(): Promise<boolean> {
   return hasAccess(hc);
 }
 
+const COVERS_GROUND = /^(running|walking|hiking|biking|rowing|swimming|skating|skiing|wheelchair)/;
+
 /** Whether runs, walks and games from the watch can be read. Only meaningful once sleep and steps are connected. */
 export async function activityState(): Promise<HealthState> {
   const hc = load();
@@ -96,13 +98,18 @@ export async function syncActivities(): Promise<boolean> {
     records
       .filter((r) => r.metadata?.id)
       .map(async (r) => {
-        const distance = await hc
-          .aggregateRecord({ recordType: "Distance", timeRangeFilter: { operator: "between", startTime: r.startTime, endTime: r.endTime } })
-          .then((d) => d.DISTANCE?.inMeters ?? null)
-          .catch(() => null);
+        const type = nameOf.get(r.exerciseType) ?? "other_workout";
+        // Only sessions that are about covering ground get a distance; steps taken during a
+        // strength session or a game are not one.
+        const distance = COVERS_GROUND.test(type)
+          ? await hc
+              .aggregateRecord({ recordType: "Distance", timeRangeFilter: { operator: "between", startTime: r.startTime, endTime: r.endTime } })
+              .then((d) => d.DISTANCE?.inMeters ?? null)
+              .catch(() => null)
+          : null;
         return {
           id: r.metadata!.id!,
-          type: nameOf.get(r.exerciseType) ?? "other_workout",
+          type,
           title: r.title ?? undefined,
           started_at: r.startTime,
           ended_at: r.endTime,
@@ -112,7 +119,8 @@ export async function syncActivities(): Promise<boolean> {
       }),
   );
   const result = await api.syncActivities(activities);
-  return result.saved > 0;
+  // Only something new changes what is on screen.
+  return result.added > 0 || result.ticked > 0;
 }
 
 const dayBounds = (key: string) => {
