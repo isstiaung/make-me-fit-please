@@ -1,12 +1,12 @@
 // Supplement reminders: which are due when, what they say, and what a press on "Taken" or
 // "Later" means. Pure, so it is tested without a phone. The list itself and what has been
 // taken come from the backend; see worker/src/supplements.ts.
-import type { Day, Supplements } from "./api";
+import type { Day, DoseStatus, Supplements } from "./api";
 import { EVERY_MINUTES, ringTimes, type Ring } from "./cadence";
 import { notificationData } from "./links";
 
 /** One moment of one day: what is due then and whether all of it has been taken. */
-export type DueMoment = { key: string; label: string; hour: number; minute: number; items: { name: string; dose: string }[]; taken: boolean };
+export type DueMoment = { key: string; label: string; hour: number; minute: number; items: { name: string; dose: string }[]; taken: boolean; answered: boolean };
 
 /** How long "Later" waits, and how long before a press that could not be saved is asked again: the same cadence as everything else. */
 export const LATER_MINUTES = EVERY_MINUTES;
@@ -16,6 +16,8 @@ export const CATEGORY_MANY = "supplements_many";
 export const categoryFor = (moment: { items: unknown[] }) => (moment.items.length > 1 ? CATEGORY_MANY : CATEGORY);
 export const TAKEN = "taken";
 export const LATER = "later";
+/** "I am not taking these today": recorded as skipped, and the reminders stop. */
+export const SKIP = "skip";
 
 /** What is due on a future date, from the list alone. Today's comes from the day, which also knows what was taken. */
 export function dueOn(config: Supplements, dateKey: string): DueMoment[] {
@@ -28,6 +30,7 @@ export function dueOn(config: Supplements, dateKey: string): DueMoment[] {
         .filter((i) => i.moments.includes(moment.key) && (i.days.length === 0 || i.days.includes(weekday)))
         .map((i) => ({ name: i.name, dose: i.dose })),
       taken: false,
+      answered: false,
     }))
     .filter((moment) => moment.items.length > 0);
 }
@@ -35,11 +38,10 @@ export function dueOn(config: Supplements, dateKey: string): DueMoment[] {
 export const dueToday = (day: Day): DueMoment[] => day.supplements.moments;
 
 /**
- * The times one moment's reminder fires on a date: at its time and every 30 minutes until
- * 23:00 on a day scheduled in full, once otherwise. Each has a stable id, so scheduling again
- * replaces it.
+ * When one moment's own reminder fires on a date. It rings once ("once"); the "still to do"
+ * nudge carries it after that. Each has a stable id, so scheduling again replaces it.
  */
-export function momentOccurrences(dateKey: string, moment: { key: string; hour: number; minute: number }, ring: Ring = "full"): { id: string; at: Date }[] {
+export function momentOccurrences(dateKey: string, moment: { key: string; hour: number; minute: number }, ring: Ring = "once"): { id: string; at: Date }[] {
   const [y, m, d] = dateKey.split("-").map(Number);
   return ringTimes(moment.hour, moment.minute, ring).map((minutes, n) => ({
     id: `${dateKey}:supp:${moment.key}:${n}`,
@@ -66,10 +68,10 @@ export type ReminderData = { kind: "supplement"; date: string; moment: string; l
  * Reads a button press as delivered by the notification library, whether the app was open or
  * not. Returns null for anything that is not a press on a supplement reminder's button.
  */
-export function readPress(payload: unknown): { action: typeof TAKEN | typeof LATER; id: string; data: ReminderData } | null {
+export function readPress(payload: unknown): { action: typeof TAKEN | typeof LATER | typeof SKIP; id: string; data: ReminderData } | null {
   const p = payload as { actionIdentifier?: unknown; notification?: { request?: { identifier?: unknown; content?: { data?: unknown; dataString?: unknown } } } } | null;
   const action = p?.actionIdentifier;
-  if (action !== TAKEN && action !== LATER) return null;
+  if (action !== TAKEN && action !== LATER && action !== SKIP) return null;
   // A background task gets the data as JSON text; a listener in a running app gets an object.
   const data = notificationData(p?.notification?.request?.content) as Partial<ReminderData> | null;
   const id = p?.notification?.request?.identifier;
@@ -88,20 +90,26 @@ export function readPress(payload: unknown): { action: typeof TAKEN | typeof LAT
   };
 }
 
-/** Every supplement in a moment marked taken or not at once, before the backend has answered. */
-export function guessMoment(day: Day, momentKey: string, taken: boolean): Day {
-  return guess(day, (m, i) => (m === momentKey ? taken : i.taken));
+/** One supplement set to taken, skipped or neither, before the backend has answered. */
+export function guessSupplement(day: Day, momentKey: string, supplementKey: string, status: DoseStatus): Day {
+  return guess(day, (m, i) => (m === momentKey && i.key === supplementKey ? status : stateOf(i)));
 }
-/** One supplement flipped. */
-export function guessSupplement(day: Day, momentKey: string, supplementKey: string): Day {
-  return guess(day, (m, i) => (m === momentKey && i.key === supplementKey ? !i.taken : i.taken));
+/** A whole moment at once. Skipping leaves alone what has already been taken, as the backend does. */
+export function guessMoment(day: Day, momentKey: string, status: DoseStatus): Day {
+  return guess(day, (m, i) => (m !== momentKey || (status === "skipped" && i.taken) ? stateOf(i) : status));
 }
-function guess(day: Day, takenFor: (momentKey: string, item: Day["supplements"]["moments"][number]["items"][number]) => boolean): Day {
+type Item = Day["supplements"]["moments"][number]["items"][number];
+const stateOf = (i: Item): DoseStatus => (i.taken ? "taken" : i.skipped ? "skipped" : "none");
+function guess(day: Day, statusFor: (momentKey: string, item: Item) => DoseStatus): Day {
   const moments = day.supplements.moments.map((m) => {
-    const items = m.items.map((i) => ({ ...i, taken: takenFor(m.key, i) }));
-    return { ...m, items, taken: items.every((i) => i.taken) };
+    const items = m.items.map((i) => {
+      const status = statusFor(m.key, i);
+      return { ...i, taken: status === "taken", skipped: status === "skipped" };
+    });
+    return { ...m, items, taken: items.every((i) => i.taken), answered: items.every((i) => i.taken || i.skipped) };
   });
-  return { ...day, supplements: { moments, due: day.supplements.due, taken: moments.flatMap((m) => m.items).filter((i) => i.taken).length } };
+  const all = moments.flatMap((m) => m.items);
+  return { ...day, supplements: { moments, due: day.supplements.due, taken: all.filter((i) => i.taken).length, skipped: all.filter((i) => i.skipped).length } };
 }
 
 /** A row of the Settings form, with the time as typed. */

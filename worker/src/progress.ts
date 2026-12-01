@@ -4,7 +4,7 @@ import { Config, profileText } from "./config";
 import { loadWorkouts, summarise, type HistoryWorkout } from "./history";
 import { goalReached, maintenanceState } from "./maintenance";
 import { recordEvents } from "./records";
-import { daySupplements, SUPPLEMENTS_SINCE } from "./supplements";
+import { daySupplements, dosesLine, SUPPLEMENTS_SINCE } from "./supplements";
 import { clampTargets, writeReview, type Review } from "./review";
 import { stakeLedger } from "./stake";
 import { dayStatus, programPhase, validDate } from "./status";
@@ -215,12 +215,14 @@ export function progressRoutes(deps: Deps) {
     for (const r of habitRows.results) {
       if (habitCfg.get("habits", r.date).some((h) => h.key === r.key)) habitsBy.set(r.date, (habitsBy.get(r.date) ?? 0) + 1);
     }
-    const pastDoses = await db.prepare("SELECT date, moment, supplement FROM supplement_dose WHERE date >= ?").bind(from).all<{ date: string; moment: string; supplement: string }>();
+    const pastDoses = await db.prepare("SELECT date, moment, supplement, status FROM supplement_dose WHERE date >= ?").bind(from).all<{ date: string; moment: string; supplement: string; status: string }>();
+    const skipCounts = await db.prepare("SELECT date, COUNT(*) AS n FROM skip WHERE date >= ? GROUP BY date").bind(from).all<{ date: string; n: number }>();
+    const skipsBy = new Map(skipCounts.results.map((r) => [r.date, r.n]));
     const doseCfg = await Config.load(db);
     const supplementsOn = (on: string) => {
       if (on < SUPPLEMENTS_SINCE) return null;
       const day = daySupplements(doseCfg.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
-      return day.due ? `${day.taken} of ${day.due}` : null;
+      return dosesLine(day);
     };
     const [days, food, briefs, sets] = await db.batch([
       db.prepare("SELECT date, weight_kg, day_type, steps, sleep_hours, lights_out FROM day WHERE date >= ?").bind(from),
@@ -255,6 +257,7 @@ export function progressRoutes(deps: Deps) {
         lights_out: dayBy.get(d)?.lights_out ?? null,
         habits_ticked: habitsBy.get(d) ?? 0,
         supplements_taken: supplementsOn(d),
+        things_skipped: skipsBy.get(d) ?? 0,
         kcal_logged: foodBy.get(d)?.kcal ?? 0,
         protein_logged_g: Math.round(foodBy.get(d)?.protein_g ?? 0),
         session: brief?.session.title ?? null,

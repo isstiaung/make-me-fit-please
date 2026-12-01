@@ -1,13 +1,14 @@
 import { File, Paths } from "expo-file-system";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
-import type { Day, ReminderId, Reminders } from "./api";
+import type { Day, ReminderId, Reminders, Supplements } from "./api";
 import { shift, toKey } from "./dates";
-import { DAYS_AHEAD, dayOf, isLoud, ringOn, ringTimes, SPARSE_DAYS, type Ring } from "./cadence";
-import { REMINDER_LINK } from "./links";
+import { DAYS_AHEAD, dayOf, isLoud, LOUD_MINUTES, NUDGE, nudgeId, nudges, nudgeText, ringOn, ringTimes, SPARSE_DAYS, type OpenItem, type Ring } from "./cadence";
+import { REMINDER_LINK, SUPPLEMENT_LINK } from "./links";
+import { dueOn, dueToday, type DueMoment } from "./supplements";
 
-// The daily anchors from docs/02-daily-rules.md. Each rings at its time and then every 30
-// minutes until what it asks for is done, stopping at 23:00 (cadence.ts).
+// The daily anchors from docs/02-daily-rules.md. Each rings once at its time; whatever is
+// still open after that is carried by one "still to do" nudge every 30 minutes (cadence.ts).
 // The wake-up plays as an alarm: on the alarm volume, so it sounds when the phone is on silent
 // or vibrate. A channel's sound settings cannot be changed once created, hence the new id.
 const WAKE_CHANNEL = "wake_alarm";
@@ -18,6 +19,8 @@ type Anchor = {
   minute: number;
   title: string;
   body: (day: Day | null) => string;
+  /** A few words for the "still to do" nudge. Empty for a notice with nothing to do. */
+  short: string;
   /** Rings once only, because there is nothing to do that would answer it. Every other reminder keeps ringing; see cadence.ts. */
   once?: boolean;
   channel: typeof WAKE_CHANNEL | "anchors";
@@ -29,15 +32,17 @@ type Anchor = {
 const ANCHORS: Anchor[] = [
   {
     id: "wake",
+    short: "Weigh in",
     hour: 7,
     minute: 0,
     title: "Up. Weigh in.",
-    body: () => "Scale first, then your brief is ready. This comes every 30 minutes until you log it.",
+    body: () => "Scale first, then your brief is ready. This keeps coming until you log it.",
     channel: WAKE_CHANNEL,
     cleared: (d) => d.weight_kg != null,
   },
   {
     id: "whey",
+    short: "Whey",
     hour: 8,
     minute: 0,
     title: "Session done? Take your whey.",
@@ -45,19 +50,21 @@ const ANCHORS: Anchor[] = [
     channel: "anchors",
     // Answered by finishing the workout or ticking any whey item, whatever its key, so
     // renaming or re-adding the checklist item cannot leave this reminder unanswerable.
-    cleared: (d) => d.workout.status === "finished" || d.checklist.some((i) => i.done && /whey/i.test(i.label)),
+    cleared: (d) => d.skipped.includes("whey") || d.workout.status === "finished" || d.checklist.some((i) => i.done && /whey/i.test(i.label)),
   },
   {
     id: "meal",
+    short: "Log your first meal",
     hour: 12,
     minute: 0,
     title: "First meal",
     body: () => "Eating window is open. Log the meal with a sentence or a photo.",
     channel: "anchors",
-    cleared: (d) => d.entries.some((e) => e.source !== "checklist"),
+    cleared: (d) => d.skipped.includes("meal") || d.entries.some((e) => e.source !== "checklist"),
   },
   {
     id: "check",
+    short: "Protein target",
     hour: 16,
     minute: 0,
     title: "Protein check",
@@ -66,10 +73,11 @@ const ANCHORS: Anchor[] = [
       return left > 0 ? `${left}g to go before 18:00. Steps too.` : "Where is protein at? Check steps too.";
     },
     channel: "anchors",
-    cleared: (d) => d.totals.protein_g >= d.targets.protein_g,
+    cleared: (d) => d.skipped.includes("check") || d.totals.protein_g >= d.targets.protein_g,
   },
   {
     id: "window",
+    short: "",
     hour: 20,
     minute: 0,
     title: "Eating window closed",
@@ -80,6 +88,7 @@ const ANCHORS: Anchor[] = [
   },
   {
     id: "close",
+    short: "Close the day",
     hour: 21,
     minute: 30,
     title: "Close the day.",
@@ -89,12 +98,13 @@ const ANCHORS: Anchor[] = [
   },
   {
     id: "sunday",
+    short: "Sunday review",
     hour: 10,
     minute: 0,
     title: "Sunday review",
     body: () => "Waist, neck and photos, then let the coach review the week and set the next one.",
     channel: "anchors",
-    cleared: (d) => !d.due.measurements && !d.due.review,
+    cleared: (d) => d.skipped.includes("sunday") || !d.due.measurements && !d.due.review,
     onlyOn: [0],
   },
 ];
@@ -202,13 +212,85 @@ export async function setupNotifications(): Promise<ReminderState> {
   return (await Notifications.requestPermissionsAsync()).granted ? "on" : "denied";
 }
 
+/**
+ * When a reminder rings on its own: once, at its time. The wake-up is the exception: on a day
+ * scheduled in full it rings every 30 minutes for its loud hours. Anything still open after
+ * its own ring is carried by the nudge.
+ */
 function occurrences(dateKey: string, anchor: Anchor, ring: Ring): { id: string; at: Date }[] {
   const [y, m, d] = dateKey.split("-").map(Number);
   if (anchor.onlyOn && !anchor.onlyOn.includes(new Date(y, m - 1, d).getDay())) return [];
-  return ringTimes(anchor.hour, anchor.minute, anchor.once ? "once" : ring).map((minutes, n) => ({
-    id: `${dateKey}:${anchor.id}:${n}`,
-    at: new Date(y, m - 1, d, 0, minutes),
+  const alarm = anchor.channel === WAKE_CHANNEL && ring === "full";
+  const times = alarm ? ringTimes(anchor.hour, anchor.minute, "full").filter((t) => isLoud(anchor.hour, anchor.minute, t)) : ringTimes(anchor.hour, anchor.minute, "once");
+  return times.map((minutes, n) => ({ id: `${dateKey}:${anchor.id}:${n}`, at: new Date(y, m - 1, d, 0, minutes) }));
+}
+
+/** What the nudge would list on a day: every reminder with something to do, and each supplement moment. */
+function openItems(dateKey: string, day: Day | null, moments: DueMoment[]): OpenItem[] {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const weekday = new Date(y, m - 1, d).getDay();
+  const daily: OpenItem[] = anchors()
+    .filter((a) => a.short && (!a.onlyOn || a.onlyOn.includes(weekday)))
+    .map((a) => ({
+      label: a.short,
+      from: a.hour * 60 + a.minute,
+      done: day ? a.cleared(day) : false,
+      // The wake-up rings on its own while it is loud, and joins the nudge after.
+      ownUntil: a.channel === WAKE_CHANNEL ? a.hour * 60 + a.minute + LOUD_MINUTES : undefined,
+      link: REMINDER_LINK[a.id],
+    }));
+  const supplements: OpenItem[] = moments.map((moment) => ({
+    label: `${moment.label} supplements`,
+    from: moment.hour * 60 + moment.minute,
+    done: moment.taken,
+    link: SUPPLEMENT_LINK,
   }));
+  return [...daily, ...supplements].sort((a, b) => a.from - b.from);
+}
+
+async function scheduleNudges(dateKey: string, day: Day | null, moments: DueMoment[], now: number) {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  await Promise.all(
+    nudges(openItems(dateKey, day, moments)).map((nudge) => {
+      const at = new Date(y, m - 1, d, 0, nudge.at);
+      if (at.getTime() <= now) return null;
+      return Notifications.scheduleNotificationAsync({
+        identifier: nudgeId(dateKey, nudge.at),
+        // One group, so the nudges fold into a single stack in the shade and do not pile up one under another.
+        content: { ...nudgeText(nudge.labels), data: { go: nudge.link }, threadIdentifier: "still-to-do" },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: "anchors" },
+      });
+    }),
+  );
+}
+
+/** The daily reminders that have already rung today and can be skipped, with whether each has been. For the list on Home. */
+export function skippable(day: Day, now: Date): { id: ReminderId; label: string; skipped: boolean; link: (typeof REMINDER_LINK)[ReminderId] }[] {
+  const minutes = now.getHours() * 60 + now.getMinutes();
+  const weekday = now.getDay();
+  return anchors()
+    .filter((a) => SKIPPABLE.includes(a.id) && (!a.onlyOn || a.onlyOn.includes(weekday)) && a.hour * 60 + a.minute <= minutes)
+    .map((a) => ({ id: a.id, label: a.short, skipped: day.skipped.includes(a.id), done: a.cleared({ ...day, skipped: [] }), link: REMINDER_LINK[a.id] }))
+    .filter((a) => !a.done)
+    .map(({ done: _done, ...rest }) => rest);
+}
+/** The weigh-in and closing the day are not here: not doing either is a missed day, so they keep reminding. */
+const SKIPPABLE: ReminderId[] = ["whey", "meal", "check", "sunday"];
+
+/**
+ * Clears from the notification shade what no longer says anything true: every nudge (the app
+ * is open, so its list is out of date) and any reminder whose job has been done.
+ */
+async function tidyShade(today: Day) {
+  const shown = await Notifications.getPresentedNotificationsAsync();
+  const answered = new Set(anchors().filter((a) => a.cleared(today)).map((a) => `${today.date}:${a.id}:`));
+  const taken = today.supplements.moments.filter((moment) => moment.answered).map((moment) => `${today.date}:supp:${moment.key}:`);
+  await Promise.all(
+    shown
+      .map((n) => n.request.identifier)
+      .filter((id) => id.includes(NUDGE) || [...answered].some((prefix) => id.startsWith(prefix)) || taken.some((prefix) => id.startsWith(prefix)))
+      .map((id) => Notifications.dismissNotificationAsync(id).catch(() => {})),
+  );
 }
 
 /** Cancels the scheduled daily reminders that match. Supplement reminders have their own schedule and are never touched here. */
@@ -240,9 +322,10 @@ async function schedule(anchor: Anchor, id: string, at: Date, day: Day | null) {
  * already answered, keeps the rest, and makes sure the next week is scheduled so the
  * reminders keep coming even if the app is not opened for days.
  */
-export async function syncNotifications(today: Day): Promise<void> {
+export async function syncNotifications(today: Day, list: Supplements | null = null): Promise<void> {
   if (!enabled || today.date !== toKey(new Date())) return;
   const now = Date.now();
+  await tidyShade(today).catch(() => {});
 
   await Promise.all(
     anchors().flatMap((anchor) =>
@@ -255,13 +338,17 @@ export async function syncNotifications(today: Day): Promise<void> {
         ),
     ),
   );
+  // Today's nudges are rebuilt from what is still open: cleared first, so one whose list has
+  // emptied does not ring.
+  await cancelWhere((id) => id.includes(NUDGE) && dayOf(id) === today.date);
+  await scheduleNudges(today.date, today, dueToday(today), now);
 
   if (futureScheduledFor === today.date) return;
   // Once a day (and on every launch) the days ahead are laid down afresh. What was there is
-  // cleared first, so a day that had one ring and is now tomorrow gets its full set, and
-  // nothing scheduled by an older version of the app is left behind at its old times.
+  // cleared first, so a day that had first rings only and is now within reach gets its full
+  // set, and nothing scheduled by an older version of the app is left behind at its old times.
   const todays = new Set(anchors().flatMap((anchor) => occurrences(today.date, anchor, "full").map((o) => o.id)));
-  await cancelWhere((id) => dayOf(id) > today.date || (dayOf(id) === today.date && !todays.has(id)));
+  await cancelWhere((id) => dayOf(id) > today.date || (dayOf(id) === today.date && !id.includes(NUDGE) && !todays.has(id)));
   for (let n = 1; n < DAYS_AHEAD; n++) {
     const dateKey = shift(today.date, n);
     await Promise.all(
@@ -269,6 +356,8 @@ export async function syncNotifications(today: Day): Promise<void> {
         occurrences(dateKey, anchor, ringOn(n)).map((o) => schedule(anchor, o.id, o.at, null)),
       ),
     );
+    // Nothing is known about a day that has not come, so its nudges assume nothing is done yet.
+    if (ringOn(n) === "full") await scheduleNudges(dateKey, null, list ? dueOn(list, dateKey) : [], now);
   }
   // Beyond the first week, keep one wake-up and one close-the-day reminder a day for a
   // fortnight, so a long gap never goes silent. Opening the app replaces these with the full set.

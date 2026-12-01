@@ -14,7 +14,22 @@ export function guessChecklist(day: Day, key: string): Day {
 }
 
 export function guessHabit(day: Day, key: string): Day {
-  return { ...day, habits: day.habits.map((h) => (h.key === key ? { ...h, done: !h.done } : h)) };
+  // Ticking, or unticking, replaces a skip.
+  return {
+    ...day,
+    habits: day.habits.map((h) => (h.key === key ? { ...h, done: !h.done, skipped: false } : h)),
+    skipped: day.skipped.filter((t) => t !== `habit:${key}`),
+  };
+}
+
+/** Something marked as not being done today, or that taken back. `thing` is a reminder's job or "habit:<key>". */
+export function guessSkip(day: Day, thing: string, skipped: boolean): Day {
+  const things = day.skipped.filter((t) => t !== thing);
+  return {
+    ...day,
+    skipped: skipped ? [...things, thing] : things,
+    habits: day.habits.map((h) => (`habit:${h.key}` === thing ? { ...h, skipped: skipped && !h.done } : h)),
+  };
 }
 
 export function guessSet(

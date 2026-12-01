@@ -6,7 +6,7 @@ import { Config, type Supplements } from "./config";
 import { addDays } from "./streak";
 
 type Env = { DB: D1Database };
-type DoseRow = { date: string; moment: string; supplement: string };
+type DoseRow = { date: string; moment: string; supplement: string; status?: string };
 
 /** The day supplements got their own list. Earlier days had nothing due, so they are never reported as doses missed. */
 export const SUPPLEMENTS_SINCE = "2026-12-10";
@@ -18,20 +18,38 @@ const weekdayOf = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
  * What is due on a date, moment by moment, with what has been taken. A moment with nothing
  * due that day is left out. `taken` on a moment is true once everything in it is.
  */
-export function daySupplements(config: Supplements, date: string, doses: { moment: string; supplement: string }[]) {
+export function daySupplements(config: Supplements, date: string, doses: { moment: string; supplement: string; status?: string }[]) {
   const weekday = weekdayOf(date);
-  const done = new Set(doses.map((d) => `${d.moment}/${d.supplement}`));
+  const status = new Map(doses.map((d) => [`${d.moment}/${d.supplement}`, d.status === "skipped" ? "skipped" : "taken"]));
   const moments = [...config.moments]
     .sort((a, b) => a.hour * 60 + a.minute - (b.hour * 60 + b.minute))
     .map((m) => {
       const items = config.items
         .filter((i) => i.moments.includes(m.key) && (i.days.length === 0 || i.days.includes(weekday)))
-        .map((i) => ({ key: i.key, name: i.name, dose: i.dose, taken: done.has(`${m.key}/${i.key}`) }));
-      return { key: m.key, label: m.label, hour: m.hour, minute: m.minute, items, taken: items.length > 0 && items.every((i) => i.taken) };
+        .map((i) => {
+          const state = status.get(`${m.key}/${i.key}`);
+          return { key: i.key, name: i.name, dose: i.dose, taken: state === "taken", skipped: state === "skipped" };
+        });
+      return {
+        key: m.key,
+        label: m.label,
+        hour: m.hour,
+        minute: m.minute,
+        items,
+        taken: items.length > 0 && items.every((i) => i.taken),
+        /** Every supplement in it has been taken or skipped, so there is nothing left to remind about. */
+        answered: items.length > 0 && items.every((i) => i.taken || i.skipped),
+      };
     })
     .filter((m) => m.items.length > 0);
   const all = moments.flatMap((m) => m.items);
-  return { moments, due: all.length, taken: all.filter((i) => i.taken).length };
+  return { moments, due: all.length, taken: all.filter((i) => i.taken).length, skipped: all.filter((i) => i.skipped).length };
+}
+
+/** "4 of 5" or "3 of 5, 1 skipped" for the coach, or null when nothing was due. */
+export function dosesLine(day: { due: number; taken: number; skipped: number }): string | null {
+  if (!day.due) return null;
+  return `${day.taken} of ${day.due}${day.skipped ? `, ${day.skipped} skipped` : ""}`;
 }
 export type DaySupplements = ReturnType<typeof daySupplements>;
 
@@ -77,24 +95,26 @@ export function cleanSupplements(v: any): Supplements | string {
 export function supplementHistory(configOn: (date: string) => Supplements, from: string, to: string, doses: DoseRow[]) {
   const byDate = new Map<string, DoseRow[]>();
   for (const d of doses) byDate.set(d.date, [...(byDate.get(d.date) ?? []), d]);
-  const items = new Map<string, { key: string; name: string; due: number; taken: number; days: { date: string; due: number; taken: number }[] }>();
+  const items = new Map<string, { key: string; name: string; due: number; taken: number; skipped: number; days: { date: string; due: number; taken: number; skipped: number }[] }>();
   for (let date = from; date <= to; date = addDays(date, 1)) {
     const day = daySupplements(configOn(date), date, byDate.get(date) ?? []);
-    const perItem = new Map<string, { name: string; due: number; taken: number }>();
+    const perItem = new Map<string, { name: string; due: number; taken: number; skipped: number }>();
     for (const m of day.moments) {
       for (const i of m.items) {
-        const entry = perItem.get(i.key) ?? { name: i.name, due: 0, taken: 0 };
+        const entry = perItem.get(i.key) ?? { name: i.name, due: 0, taken: 0, skipped: 0 };
         entry.due++;
         if (i.taken) entry.taken++;
+        if (i.skipped) entry.skipped++;
         perItem.set(i.key, entry);
       }
     }
     for (const [key, e] of perItem) {
-      const item = items.get(key) ?? { key, name: e.name, due: 0, taken: 0, days: [] };
+      const item = items.get(key) ?? { key, name: e.name, due: 0, taken: 0, skipped: 0, days: [] };
       item.name = e.name;
       item.due += e.due;
       item.taken += e.taken;
-      item.days.push({ date, due: e.due, taken: e.taken });
+      item.skipped += e.skipped;
+      item.days.push({ date, due: e.due, taken: e.taken, skipped: e.skipped });
       items.set(key, item);
     }
   }
@@ -114,7 +134,7 @@ export function supplementRoutes(deps: { todayKey: () => string }) {
     // Counting starts at the first dose ever recorded, so the weeks before the person used this are not shown as missed.
     const began = first?.date && first.date > from ? first.date : first?.date ? from : today;
     const start = began < SUPPLEMENTS_SINCE ? SUPPLEMENTS_SINCE : began;
-    const doses = await c.env.DB.prepare("SELECT date, moment, supplement FROM supplement_dose WHERE date >= ? AND date <= ?").bind(start, today).all<DoseRow>();
+    const doses = await c.env.DB.prepare("SELECT date, moment, supplement, status FROM supplement_dose WHERE date >= ? AND date <= ?").bind(start, today).all<DoseRow>();
     return c.json({ from: start, to: today, items: supplementHistory((d) => cfg.get("supplements", d), start, today, doses.results) });
   });
 
