@@ -8,6 +8,17 @@ import { notificationData } from "./links";
 /** One moment of one day: what is due then and whether all of it has been taken. */
 export type DueMoment = { key: string; label: string; hour: number; minute: number; items: { name: string; dose: string }[]; taken: boolean; answered: boolean };
 
+/** How a supplement moment is named in the "still to do" nudge. */
+export const momentNudgeLabel = (momentLabel: string) => `${momentLabel} supplements`;
+
+/**
+ * Each supplement moment as the "still to do" nudge sees it. A moment is done once every dose in
+ * it is answered, taken or skipped: a skip stops reminders just as taking it does.
+ */
+export function supplementNudgeItems(moments: { label: string; hour: number; minute: number; answered: boolean }[]) {
+  return moments.map((moment) => ({ label: momentNudgeLabel(moment.label), from: moment.hour * 60 + moment.minute, done: moment.answered }));
+}
+
 /** How long "Later" waits, and how long before a press that could not be saved is asked again: the same cadence as everything else. */
 export const LATER_MINUTES = EVERY_MINUTES;
 /** The buttons differ by how much is due: "Taken" for one supplement, "Took all" for several, because the press confirms every one. */

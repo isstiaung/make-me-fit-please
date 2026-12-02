@@ -7,8 +7,10 @@ import * as TaskManager from "expo-task-manager";
 import { Platform } from "react-native";
 import { api, type Day, type Supplements } from "./api";
 import { shift, toKey } from "./dates";
-import { dayOf, supplementDays } from "./cadence";
-import { syncNotifications, useSavedReminderSettings } from "./notifications";
+import { dayOf, NUDGE, nudgeAt, nudgeLabels, nudgeText, supplementDays } from "./cadence";
+import { useSavedReminderSettings } from "./notifications";
+import { syncNotifications } from "./notifications";
+import { serial } from "./serial";
 import { SUPPLEMENT_LINK } from "./links";
 import {
   CATEGORY,
@@ -20,6 +22,7 @@ import {
   LATER_MINUTES,
   SKIP,
   laterId,
+  momentNudgeLabel,
   momentOccurrences,
   momentPrefix,
   momentText,
@@ -106,6 +109,45 @@ async function cancelMoment(dateKey: string, momentKey: string) {
   await Promise.all(scheduled.filter((n) => n.identifier.startsWith(prefix)).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})));
 }
 
+/**
+ * The one way reminders are rebuilt from a day. Rebuilds run one at a time, newest day last, so
+ * a slow rebuild started from an older state (the app's launch, say) can never finish after a
+ * newer one and put back reminders for something already done or skipped.
+ */
+export const syncReminders = serial(async (day: Day) => {
+  // Supplements first: they are a handful of reminders, and today's must be in place even if
+  // the app is closed again before the long daily schedule has finished being laid down.
+  await syncSupplementReminders(day).catch(() => {});
+  await syncNotifications(day, currentSupplements());
+});
+
+/**
+ * Takes one thing off every "still to do" nudge still to come on a date, cancelling a nudge left
+ * with nothing on it. Local and quick, with no network: a button pressed with the app closed
+ * runs in a process Android freezes within seconds, too soon for a full rebuild.
+ */
+export async function dropFromNudges(dateKey: string, label: string): Promise<void> {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  await Promise.all(
+    scheduled
+      .filter((n) => n.identifier.includes(NUDGE) && dayOf(n.identifier) === dateKey)
+      .map(async (n) => {
+        const before = nudgeLabels(n.content.body ?? "");
+        const after = before.filter((l) => l !== label);
+        const at = nudgeAt(n.identifier);
+        if (after.length === before.length || at == null) return;
+        if (!after.length) return Notifications.cancelScheduledNotificationAsync(n.identifier);
+        // Scheduling again under the same id replaces it.
+        await Notifications.scheduleNotificationAsync({
+          identifier: n.identifier,
+          content: { ...nudgeText(after), data: n.content.data ?? {}, threadIdentifier: "still-to-do" },
+          trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(y, m - 1, d, 0, at), channelId: "anchors" },
+        });
+      }),
+  );
+}
+
 /** The list last applied or saved on this phone, for the nudge to know tomorrow's moments. */
 export const currentSupplements = (): Supplements | null => config ?? readSaved();
 
@@ -157,6 +199,9 @@ export async function answerPress(payload: unknown): Promise<void> {
   handled.add(once);
   const { date, moment, label, body } = press.data;
   await Notifications.dismissNotificationAsync(press.id).catch(() => {});
+  // Taken or skipped, the moment is answered: take it off today's nudges before anything slow,
+  // so it is done even if Android freezes this process a moment later.
+  if (press.action !== LATER) await dropFromNudges(date, momentNudgeLabel(label)).catch(() => {});
   const again = (minutes: number, text: string) =>
     Notifications.scheduleNotificationAsync({
       identifier: laterId(date, moment, Date.now()),
@@ -176,7 +221,8 @@ export async function answerPress(payload: unknown): Promise<void> {
     // The nudges still to come listed this moment; rebuild them from the day as it now is.
     // With the app closed the reminder times come from what was last saved on this phone.
     await useSavedReminderSettings().catch(() => false);
-    await syncNotifications(day, currentSupplements()).catch(() => {});
+    // A full rebuild, if there is time for it; the app does one anyway when it is next opened.
+    await syncReminders(day).catch(() => {});
     onTaken?.();
   } catch {
     // Not saved (no connection, or the day has locked): say so soon, rather than lose the press.

@@ -89,6 +89,15 @@ export function nudges(items: OpenItem[]): Nudge[] {
   return out;
 }
 
+/** The things a nudge lists, read back from its text. */
+export const nudgeLabels = (body: string): string[] => (body ? body.split(", ") : []);
+
+/** When a nudge rings, in minutes after midnight, read from its id. Null for anything that is not a nudge. */
+export function nudgeAt(id: string): number | null {
+  const m = id.match(/:open:(\d{2})(\d{2})$/);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
 export function nudgeText(labels: string[]): { title: string; body: string } {
   return { title: labels.length === 1 ? "Still to do" : `${labels.length} things still to do`, body: labels.join(", ") };
 }

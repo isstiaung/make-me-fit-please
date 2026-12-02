@@ -2,14 +2,13 @@ import { AppState } from "react-native";
 import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { api, type Day } from "./api";
 import { toKey } from "./dates";
-import { applySupplementSettings, currentSupplements, setupSupplementReminders, syncSupplementReminders, whenSupplementsChange } from "./supplementReminders";
+import { applySupplementSettings, setupSupplementReminders, syncReminders, whenSupplementsChange } from "./supplementReminders";
 import type { Focus } from "./links";
 import { watchLink, type WatchLink } from "./watchLink";
 import { activityState, connectActivities, connectHealth, healthState, syncActivities, syncHealth, type HealthState } from "./health";
 import {
   applyReminderSettings,
   setupNotifications,
-  syncNotifications,
   useSavedReminderSettings,
   type ReminderState,
 } from "./notifications";
@@ -194,12 +193,7 @@ export function DayProvider({ children }: { children: ReactNode }) {
   // Keep the reminders and the home-screen widget in step with today, whichever day is on screen.
   useEffect(() => {
     if (!day || remindersReady === 0 || day.date !== toKey(new Date())) return;
-    // Supplements first: they are a handful of reminders, and today's must be in place even if
-    // the app is closed again before the long daily schedule has finished being laid down.
-    syncSupplementReminders(day)
-      .catch(() => {})
-      .then(() => syncNotifications(day, currentSupplements()))
-      .catch(() => {});
+    syncReminders(day).catch(() => {});
     refreshWidget(day);
   }, [day, remindersReady]);
   useEffect(() => {
@@ -208,7 +202,7 @@ export function DayProvider({ children }: { children: ReactNode }) {
     // Looking at another day: reminders are still scheduled from today's data.
     api
       .day(now)
-      .then((todayData) => syncSupplementReminders(todayData).then(() => syncNotifications(todayData, currentSupplements())))
+      .then((todayData) => syncReminders(todayData))
       .catch(() => {});
   }, [loadedDate, remindersReady]);
 
