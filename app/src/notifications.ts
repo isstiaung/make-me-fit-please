@@ -5,7 +5,7 @@ import type { Day, ReminderId, Reminders, Supplements } from "./api";
 import { shift, toKey } from "./dates";
 import { DAYS_AHEAD, dayOf, isLoud, LOUD_MINUTES, NUDGE, nudgeId, nudges, nudgeText, ringOn, ringTimes, SPARSE_DAYS, type OpenItem, type Ring } from "./cadence";
 import { REMINDER_LINK, SUPPLEMENT_LINK } from "./links";
-import { dueOn, dueToday, type DueMoment } from "./supplements";
+import { dueOn, dueToday, supplementNudgeItems, type DueMoment } from "./supplements";
 
 // The daily anchors from docs/02-daily-rules.md. Each rings once at its time; whatever is
 // still open after that is carried by one "still to do" nudge every 30 minutes (cadence.ts).
@@ -239,12 +239,7 @@ function openItems(dateKey: string, day: Day | null, moments: DueMoment[]): Open
       ownUntil: a.channel === WAKE_CHANNEL ? a.hour * 60 + a.minute + LOUD_MINUTES : undefined,
       link: REMINDER_LINK[a.id],
     }));
-  const supplements: OpenItem[] = moments.map((moment) => ({
-    label: `${moment.label} supplements`,
-    from: moment.hour * 60 + moment.minute,
-    done: moment.taken,
-    link: SUPPLEMENT_LINK,
-  }));
+  const supplements: OpenItem[] = supplementNudgeItems(moments).map((item) => ({ ...item, link: SUPPLEMENT_LINK }));
   return [...daily, ...supplements].sort((a, b) => a.from - b.from);
 }
 
