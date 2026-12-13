@@ -24,18 +24,43 @@ export type ChecklistItem = {
 
 export type DayType = "full" | "light" | "floor";
 
+export type PlannedExercise = { name: string; sets: number; target: string; note: string; rest_seconds?: number; add_kg?: number };
+export type PlannedSession = { key: string; title: string; place: "gym" | "home" | "park" | "anywhere"; minutes: number; exercises: PlannedExercise[] };
+
+/**
+ * A day's plan: the session from the training plan and the coach's note, which is empty until
+ * written after the weigh-in. Plans from before the training plan have no key.
+ */
 export type Brief = {
+  key?: string;
   opening: string;
   session: {
     title: string;
     place: "gym" | "home" | "park" | "anywhere";
     minutes: number;
     /** rest_seconds is missing on briefs written before the workout mode existed. */
-    exercises: { name: string; sets: number; target: string; note: string; rest_seconds?: number }[];
+    exercises: PlannedExercise[];
   };
   protein_plan: string;
   focus: string;
 };
+
+/** The training plan around a day. Worked out by the backend (plan.ts); the app never re-derives it. */
+export type DayPlan = {
+  /** This day's plan: a session key, "rest", or null for a plan from before the training plan. */
+  key: string | null;
+  is_rest: boolean;
+  next: { key: string; title: string };
+  done_count: number;
+  round: number;
+  order_length: number;
+  choices: { key: string; title: string; optional: boolean }[];
+  ahead: { date: string; key: string; title: string; place: PlannedSession["place"]; minutes: number; round: number | null }[];
+  days: number[];
+  sessions: PlannedSession[];
+};
+export type Aim = { reps: number | null; weight_kg: number | null; text: string };
+export type Training = { days: number[]; order: string[]; optional: string[]; sessions: PlannedSession[] };
 
 /** Worked out by the backend; the app never re-derives them. */
 export type ProgramPhase = "practice" | "active" | "maintenance";
@@ -100,6 +125,9 @@ export type Day = {
   workout: { status: "planned" | "active" | "finished"; started_at: string | null; finished_at: string | null; elapsed_seconds: number };
   /** Aligned with the brief's exercises: the last time each was logged in this app. */
   previous: ({ date: string; sets: { reps: number | null; weight_kg: number | null }[] } | null)[];
+  /** Aligned with the brief's exercises: what to aim for today, from last time. */
+  aims: (Aim | null)[];
+  plan: DayPlan;
   weight_avg_7d: number | null;
   weight_days_in_avg: number;
   targets: { kcal: number; protein_g: number; steps: number };
@@ -217,6 +245,7 @@ export type Settings = {
   profile: Profile;
   checklist: ChecklistDef[];
   reminders: Reminders;
+  training: Training;
   program: { start: string; maintenance_from: string | null; maintenance_hold_kg: number | null };
   program_started: boolean;
   phase: ProgramPhase;
@@ -308,7 +337,7 @@ export const api = {
   editEntry: (id: number, body: { description?: string; kcal?: number; protein_g?: number }) =>
     request<Day>(`/v1/food/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   exportAll: () => request<Record<string, unknown>>("/v1/export"),
-  saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "habits" | "supplements" | "reminders" | "rules" | "program", body: unknown) =>
+  saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "habits" | "supplements" | "reminders" | "rules" | "program" | "training", body: unknown) =>
     request<Settings>(`/v1/settings/${key}`, { method: "PUT", body: JSON.stringify(body) }),
   cancelRuleChange: () => request<Settings>("/v1/settings/rules/pending", { method: "DELETE" }),
   progress: () => request<Progress>("/v1/progress"),
@@ -326,8 +355,12 @@ export const api = {
     request<Day>(`/v1/day/${date}`, { method: "PUT", body: JSON.stringify(body) }),
   closeDay: (date: string, day_type: DayType | null) =>
     request<Day>(`/v1/day/${date}`, { method: "PUT", body: JSON.stringify({ day_type }) }),
-  brief: (date: string, swap?: { place?: "gym" | "home" | "park"; short?: boolean }) =>
-    request<Day>(`/v1/day/${date}/brief`, { method: "POST", body: JSON.stringify(swap ?? {}) }),
+  /** Asks the coach for the day's note. The session is the plan's and does not change. */
+  brief: (date: string) => request<Day>(`/v1/day/${date}/brief`, { method: "POST", body: "{}" }),
+  /** Changes the day's plan to one of `day.plan.choices`. */
+  choosePlan: (date: string, key: string) => request<Day>(`/v1/day/${date}/plan`, { method: "POST", body: JSON.stringify({ key }) }),
+  /** Starts counting again from `start`; the days before it become practice. */
+  restart: (start: string) => request<Settings>("/v1/settings/restart", { method: "POST", body: JSON.stringify({ start }) }),
   startWorkout: (date: string) => request<Day>(`/v1/day/${date}/session/start`, { method: "POST" }),
   finishWorkout: (date: string) => request<Day>(`/v1/day/${date}/session/finish`, { method: "POST" }),
   setDone: (

@@ -1,7 +1,7 @@
 // The cards that make up the Home, Train and Eat screens.
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -141,94 +141,178 @@ export function Standing({ day }: { day: Day }) {
 
 export const PLACE = { gym: "Gym", home: "Home", park: "Park", anywhere: "Anywhere" } as const;
 
+const WEEKDAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const dayName = (key: string) => WEEKDAY[new Date(`${key}T00:00:00`).getDay()];
+/** "Home A: push and legs" reads as "Home A" inside a sentence or on a button. */
+const short = (title: string) => title.split(":")[0].trim();
+
+/**
+ * Today's plan, from the training plan: the session to do, ways to change it (skip it, train on
+ * a rest day, do the optional gym session instead) and the coach's note once it is written.
+ */
 export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: Day) => void }) {
   const { day, isToday, onLoaded } = props;
-  // Asking the coach for a plan, or a different one. A workout that fails to save reports here too.
+  // Changing the plan. A workout that fails to save reports here too.
   const { busy, error: failed, run: runAction, fail: setFailed } = useAction();
-
-  const fetchBrief = useCallback(
-    (swap?: Parameters<typeof api.brief>[1]) => runAction(async () => onLoaded(await api.brief(day.date, swap))),
-    [day.date, onLoaded, runAction],
-  );
-
+  // The coach's note, asked for once the weigh-in is in.
+  const note = useAction();
+  const askNote = note.run;
+  const askedFor = useRef<string | null>(null);
+  const b = day.brief;
+  const wantsNote = isToday && !!b && !b.opening && day.weight_kg != null && !day.day_type && !day.locked;
+  useEffect(() => {
+    if (!wantsNote || askedFor.current === day.date) return;
+    askedFor.current = day.date;
+    askNote(async () => onLoaded(await api.brief(day.date)));
+  }, [wantsNote, day.date, askNote, onLoaded]);
 
   const phase = briefPhase(day, isToday, busy);
   if (phase === "hidden") return null;
-  if (!day.brief) {
+  if (!b) {
     return (
-      <View style={s.card}>
-        <Text style={s.cardTitle}>Today's brief</Text>
-        {phase === "writing" ? (
-          <View style={s.row}>
-            <ActivityIndicator color={c.dim} />
-            <Text style={s.dim}>Your coach is writing today's plan.</Text>
-          </View>
-        ) : phase === "needs_weigh_in" ? (
-          <Text style={s.body}>Weigh in to get today's plan.</Text>
-        ) : (
-          <>
-            {failed && <Text style={s.warnText}>{failed}</Text>}
-            <Text style={s.body}>Where are you training today?</Text>
-            <View style={s.chips}>
-              {(["gym", "home", "park"] as const).map((place) => (
-                <Tap key={place} style={s.swapChip} onPress={() => fetchBrief({ place })}>
-                  <Text style={s.chipText}>{PLACE[place]}</Text>
-                </Tap>
-              ))}
-            </View>
-          </>
-        )}
+      <View style={[s.card, s.row]}>
+        <ActivityIndicator color={c.dim} />
+        <Text style={s.dim}>Loading today's plan.</Text>
       </View>
     );
   }
 
-  const b = day.brief;
-  const confirmSwap = (swap: NonNullable<Parameters<typeof api.brief>[1]>) => {
-    if (day.session_progress.done === 0) {
-      fetchBrief(swap);
-      return;
-    }
-    Alert.alert("Swap the session?", "The sets you have ticked off today will be cleared.", [
+  const plan = day.plan;
+  const choose = (key: string) => {
+    const go = () => runAction(async () => onLoaded(await api.choosePlan(day.date, key)));
+    if (day.session_progress.done === 0) return go();
+    Alert.alert("Change today's plan?", "The sets you have ticked off today will be cleared.", [
       { text: "Keep this one", style: "cancel" },
-      { text: "Swap", style: "destructive", onPress: () => fetchBrief(swap) },
+      { text: "Change", style: "destructive", onPress: go },
     ]);
   };
+  // Today's plan is the next session in the order (not rest, not the optional one).
+  const fromOrder = plan.key != null && plan.key === plan.next.key;
+  // Where a skipped session lands: the first training day ahead.
+  const nextTrainingDay = plan.ahead.find((d) => d.round != null);
+  const label = (choice: Day["plan"]["choices"][number]) => {
+    if (choice.key === "rest") return fromOrder ? "Skip today" : "Rest instead";
+    if (choice.optional) return `${short(choice.title)} instead`;
+    return plan.is_rest ? `Train today: ${short(choice.title)}` : `Back to ${short(choice.title)}`;
+  };
+
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Today's brief</Text>
-      <Text style={s.body}>{b.opening}</Text>
+      <Text style={s.cardTitle}>
+        {plan.is_rest ? "Today" : fromOrder ? `Round ${plan.round}, session ${(plan.done_count % plan.order_length) + 1} of ${plan.order_length}` : "Today"}
+      </Text>
+      {!!b.opening && <Text style={s.body}>{b.opening}</Text>}
+      {note.busy && (
+        <View style={s.row}>
+          <ActivityIndicator color={c.dim} size="small" />
+          <Text style={s.dim}>Your coach is writing today's note.</Text>
+        </View>
+      )}
       <View style={s.session}>
         <Workout day={day} onChange={onLoaded} onError={setFailed} />
       </View>
-      {(phase === "ready" || phase === "swapping") && (
+      {plan.is_rest && (
+        <Text style={s.dim}>
+          Next up: {short(plan.next.title)}
+          {nextTrainingDay ? ` on ${dayName(nextTrainingDay.date)}` : ""}. Rest days are a walk; nothing else is asked.
+        </Text>
+      )}
+      {(phase === "ready" || phase === "changing") && plan.choices.length > 0 && (
         <View>
-          <Text style={s.label}>Can't do this one? Swap it</Text>
-          {phase === "swapping" ? (
+          <Text style={s.label}>
+            {fromOrder && nextTrainingDay
+              ? `Can't today? Skip it and ${short(b.session.title)} moves to ${dayName(nextTrainingDay.date)}`
+              : plan.is_rest
+                ? "Feel like training?"
+                : "Change today's plan"}
+          </Text>
+          {phase === "changing" ? (
             <View style={[s.row, s.swapRow]}>
               <ActivityIndicator color={c.dim} />
-              <Text style={s.dim}>Rewriting today's session.</Text>
+              <Text style={s.dim}>Changing today's plan.</Text>
             </View>
           ) : (
             <View style={[s.chips, s.swapRow]}>
-              {(["home", "gym", "park"] as const)
-                .filter((place) => place !== b.session.place)
-                .map((place) => (
-                  <Tap key={place} style={s.swapChip} onPress={() => confirmSwap({ place })}>
-                    <Text style={s.chipText}>{PLACE[place]}</Text>
-                  </Tap>
-                ))}
-              <Tap style={s.swapChip} onPress={() => confirmSwap({ short: true })}>
-                <Text style={s.chipText}>30 minutes</Text>
-              </Tap>
+              {plan.choices.map((choice) => (
+                <Tap key={choice.key} style={s.swapChip} onPress={() => choose(choice.key)}>
+                  <Text style={s.chipText}>{label(choice)}</Text>
+                </Tap>
+              ))}
             </View>
           )}
         </View>
       )}
-      <Text style={s.label}>Protein</Text>
-      <Text style={s.body}>{b.protein_plan}</Text>
-      <Text style={s.label}>Focus</Text>
-      <Text style={s.focus}>{b.focus}</Text>
+      {!!b.protein_plan && (
+        <>
+          <Text style={s.label}>Protein</Text>
+          <Text style={s.body}>{b.protein_plan}</Text>
+        </>
+      )}
+      {!!b.focus && (
+        <>
+          <Text style={s.label}>Focus</Text>
+          <Text style={s.focus}>{b.focus}</Text>
+        </>
+      )}
       {failed && <Text style={s.warnText}>{failed}</Text>}
+      {note.error && <Text style={s.dim}>The coach's note did not come through: {note.error}</Text>}
+    </View>
+  );
+}
+
+/**
+ * The next two weeks of the plan. A day opens to show its exercises. Sessions are a forecast:
+ * skipping one moves the rest back a training day, training on a rest day pulls them forward.
+ */
+export function PlanAhead({ day }: { day: Day }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const days = day.plan.ahead.slice(0, all ? 14 : 7);
+  return (
+    <View style={s.card}>
+      <Text style={s.cardTitle}>Coming up</Text>
+      <Text style={s.dim}>Sessions keep their order. Skip one and the rest move back a training day; train on a rest day and they move forward.</Text>
+      {days.map((d) => {
+        const session = day.plan.sessions.find((x) => x.key === d.key);
+        const rest = d.round == null;
+        const isOpen = open === d.date;
+        return (
+          <View key={d.date}>
+            <Tap style={s.aheadRow} onPress={() => setOpen(isOpen ? null : d.date)} accessibilityState={{ expanded: isOpen }}>
+              <View style={s.aheadDate}>
+                <Text style={[s.aheadDay, rest && s.aheadRest]}>{dayName(d.date).slice(0, 3)}</Text>
+                <Text style={s.dim}>{new Date(`${d.date}T00:00:00`).getDate()}</Text>
+              </View>
+              <View style={s.flex}>
+                <Text style={[s.aheadTitle, rest && s.aheadRest]}>{d.title}</Text>
+                <Text style={s.dim}>
+                  {rest ? "30 minutes, or your step target" : `${PLACE[d.place]}, about ${d.minutes} minutes`}
+                </Text>
+              </View>
+              <Icon name={isOpen ? "chevron-up" : "chevron-down"} size={20} color={c.dim} />
+            </Tap>
+            {isOpen && session && (
+              <View style={s.aheadList}>
+                {session.exercises.map((e, i) => (
+                  <Text key={i} style={s.body}>
+                    {e.name}: {e.sets > 1 ? `${e.sets} x ` : ""}
+                    {e.target}
+                    {e.note ? <Text style={s.dim}>{`. ${e.note}`}</Text> : null}
+                  </Text>
+                ))}
+              </View>
+            )}
+          </View>
+        );
+      })}
+      <Tap style={[s.button, s.buttonGhost]} onPress={() => setAll(!all)}>
+        <Text style={s.buttonGhostText}>{all ? "Show one week" : "Show two weeks"}</Text>
+      </Tap>
+      {day.plan.choices.some((x) => x.optional) && (
+        <Text style={s.dim}>
+          The gym session is optional: on any day you reach the gym, pick it on Today's card. It does not move the order.
+        </Text>
+      )}
     </View>
   );
 }
@@ -737,6 +821,12 @@ export const s = StyleSheet.create({
   session: { paddingTop: 4 },
   sessionTitle: { color: c.text, fontSize: 26, lineHeight: 28, fontFamily: f.display, letterSpacing: 0.3 },
   swapRow: { marginTop: 8 },
+  aheadRow: { flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 12, borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth },
+  aheadDate: { width: 40, alignItems: "center" },
+  aheadDay: { color: c.text, fontSize: 15, fontFamily: f.bold },
+  aheadTitle: { color: c.text, fontSize: 16, fontFamily: f.semi },
+  aheadRest: { color: c.dim },
+  aheadList: { gap: 6, paddingLeft: 54, paddingBottom: 12 },
   swapChip: {
     borderColor: c.line,
     borderWidth: 1,

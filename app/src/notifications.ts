@@ -8,17 +8,20 @@ import { REMINDER_LINK, SUPPLEMENT_LINK } from "./links";
 import { dueOn, dueToday, supplementNudgeItems, type DueMoment } from "./supplements";
 
 // The daily anchors from docs/02-daily-rules.md. Each rings once at its time; whatever is
-// still open after that is carried by one "still to do" nudge every 30 minutes (cadence.ts).
+// still open after that is carried by one "still to do" nudge every two hours (cadence.ts).
 // The wake-up plays as an alarm: on the alarm volume, so it sounds when the phone is on silent
 // or vibrate. A channel's sound settings cannot be changed once created, hence the new id.
 const WAKE_CHANNEL = "wake_alarm";
+/** A nudge that repeats the last one's list arrives here: in the shade, without sound or a pop-up. */
+const QUIET_CHANNEL = "nudges_quiet";
 
 type Anchor = {
   id: ReminderId;
   hour: number;
   minute: number;
   title: string;
-  body: (day: Day | null) => string;
+  /** `dateKey` is the day it rings on, which may be a day ahead whose data is not known yet. */
+  body: (day: Day | null, dateKey: string) => string;
   /** A few words for the "still to do" nudge. Empty for a notice with nothing to do. */
   short: string;
   /** Rings once only, because there is nothing to do that would answer it. Every other reminder keeps ringing; see cadence.ts. */
@@ -36,7 +39,10 @@ const ANCHORS: Anchor[] = [
     hour: 7,
     minute: 0,
     title: "Up. Weigh in.",
-    body: () => "Scale first, then your brief is ready. This keeps coming until you log it.",
+    body: (_day, dateKey) => {
+      const session = sessionOn(dateKey);
+      return session ? `Scale first. Today: ${session}.` : "Scale first.";
+    },
     channel: WAKE_CHANNEL,
     cleared: (d) => d.weight_kg != null,
   },
@@ -108,6 +114,24 @@ const ANCHORS: Anchor[] = [
     onlyOn: [0],
   },
 ];
+
+/**
+ * Each day's session, as the plan last said: today's from its plan, the days ahead from the
+ * forecast. Null for a rest day. Filled in by syncNotifications; a day the app has not heard
+ * about yet names no session.
+ */
+let sessions = new Map<string, string | null>();
+const sessionOn = (dateKey: string): string | null => sessions.get(dateKey) ?? null;
+/** "Home A: push and legs" reads as "Home A" in a short list. */
+const shortTitle = (title: string) => title.split(":")[0].trim();
+
+function rememberSessions(today: Day) {
+  if (!today.plan) return;
+  const next = new Map<string, string | null>();
+  next.set(today.date, today.brief && !today.plan.is_rest ? today.brief.session.title : null);
+  for (const d of today.plan.ahead) next.set(d.date, d.round == null ? null : d.title);
+  sessions = next;
+}
 
 // Times and on/off come from Settings. Until they have loaded, the defaults above apply.
 let overrides: Reminders | null = null;
@@ -207,6 +231,11 @@ export async function setupNotifications(): Promise<ReminderState> {
     name: "Daily anchors",
     importance: Notifications.AndroidImportance.HIGH,
   });
+  await Notifications.setNotificationChannelAsync(QUIET_CHANNEL, {
+    name: "Repeat nudges",
+    description: "A still-to-do nudge that lists nothing new since the last one. Shown in the shade without sound.",
+    importance: Notifications.AndroidImportance.LOW,
+  });
   const current = await Notifications.getPermissionsAsync();
   if (current.granted) return "on";
   return (await Notifications.requestPermissionsAsync()).granted ? "on" : "denied";
@@ -225,7 +254,22 @@ function occurrences(dateKey: string, anchor: Anchor, ring: Ring): { id: string;
   return times.map((minutes, n) => ({ id: `${dateKey}:${anchor.id}:${n}`, at: new Date(y, m - 1, d, 0, minutes) }));
 }
 
-/** What the nudge would list on a day: every reminder with something to do, and each supplement moment. */
+/** When the day's session joins the nudge: just after the wake-up, when the session is planned to start. */
+const SESSION_FROM = (wake: Anchor | undefined) => (wake ? wake.hour * 60 + wake.minute + 15 : 7 * 60);
+
+/**
+ * The day's session as a nudge item, on a day whose plan is a session (not rest). Done once
+ * enough sets are ticked for a full day or the workout is finished; skipping it (which makes
+ * the day a rest day) answers it too.
+ */
+function sessionItem(dateKey: string, day: Day | null): OpenItem | null {
+  const title = sessionOn(dateKey);
+  if (!title) return null;
+  const done = day ? day.plan?.is_rest === true || day.workout.status === "finished" || day.session_progress.done >= day.session_progress.needed_for_full : false;
+  return { label: shortTitle(title), from: SESSION_FROM(anchors().find((a) => a.id === "wake")), done, link: { tab: "train" } };
+}
+
+/** What the nudge would list on a day: every reminder with something to do, the day's session, and each supplement moment. */
 function openItems(dateKey: string, day: Day | null, moments: DueMoment[]): OpenItem[] {
   const [y, m, d] = dateKey.split("-").map(Number);
   const weekday = new Date(y, m - 1, d).getDay();
@@ -240,7 +284,8 @@ function openItems(dateKey: string, day: Day | null, moments: DueMoment[]): Open
       link: REMINDER_LINK[a.id],
     }));
   const supplements: OpenItem[] = supplementNudgeItems(moments).map((item) => ({ ...item, link: SUPPLEMENT_LINK }));
-  return [...daily, ...supplements].sort((a, b) => a.from - b.from);
+  const session = sessionItem(dateKey, day);
+  return [...daily, ...(session ? [session] : []), ...supplements].sort((a, b) => a.from - b.from);
 }
 
 async function scheduleNudges(dateKey: string, day: Day | null, moments: DueMoment[], now: number) {
@@ -253,7 +298,7 @@ async function scheduleNudges(dateKey: string, day: Day | null, moments: DueMome
         identifier: nudgeId(dateKey, nudge.at),
         // One group, so the nudges fold into a single stack in the shade and do not pile up one under another.
         content: { ...nudgeText(nudge.labels), data: { go: nudge.link }, threadIdentifier: "still-to-do" },
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: "anchors" },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: nudge.quiet ? QUIET_CHANNEL : "anchors" },
       });
     }),
   );
@@ -301,7 +346,7 @@ async function schedule(anchor: Anchor, id: string, at: Date, day: Day | null) {
   await Notifications.scheduleNotificationAsync({
     identifier: id,
     // `go` says where a tap on this reminder leads; see links.ts.
-    content: { title: anchor.title, body: anchor.body(day), data: { go: REMINDER_LINK[anchor.id] } },
+    content: { title: anchor.title, body: anchor.body(day, dayOf(id)), data: { go: REMINDER_LINK[anchor.id] } },
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.DATE,
       date: at,
@@ -320,6 +365,10 @@ async function schedule(anchor: Anchor, id: string, at: Date, day: Day | null) {
 export async function syncNotifications(today: Day, list: Supplements | null = null): Promise<void> {
   if (!enabled || today.date !== toKey(new Date())) return;
   const now = Date.now();
+  // A different plan ahead (a skip, a session done early) changes what the days ahead say.
+  const plannedBefore = JSON.stringify([...sessions]);
+  rememberSessions(today);
+  if (JSON.stringify([...sessions]) !== plannedBefore) futureScheduledFor = null;
   await tidyShade(today).catch(() => {});
 
   await Promise.all(

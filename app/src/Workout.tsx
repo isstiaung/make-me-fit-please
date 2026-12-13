@@ -197,6 +197,7 @@ function ExerciseBlock(props: Props & { index: number; exercise: Exercise; live:
   const { day, index, exercise, live } = props;
   const logged = day.session_sets.filter((r) => r.exercise_idx === index);
   const previous = day.previous[index];
+  const aim = day.aims?.[index] ?? null;
   const allDone = logged.length >= exercise.sets;
   return (
     <View style={s.exercise}>
@@ -212,7 +213,9 @@ function ExerciseBlock(props: Props & { index: number; exercise: Exercise; live:
         {allDone && <Icon name="check-circle" size={24} color={c.accent} />}
       </View>
       {!!exercise.note && <Text style={s.note}>{exercise.note}</Text>}
-      {previous && (
+      {aim ? (
+        <Text style={s.aim}>{aim.text}</Text>
+      ) : previous && (
         <Text style={s.dim}>
           Last time, {fromKey(previous.date).toLocaleDateString(undefined, { day: "numeric", month: "short" })}:{" "}
           {previous.sets.map(describe).join(", ")}
@@ -239,11 +242,13 @@ function SetRow(props: Props & { index: number; exercise: Exercise; set: number;
   const isCounted = counted(exercise);
 
   // Until the person types, a row shows the best guess: this set if logged, else the set before it in
-  // this workout, else the same set last time, else the target reps.
+  // this workout, else today's aim (from last time, progression.ts in the backend), else the
+  // same set last time, else the target reps.
   const before = [...logged].reverse().find((r) => r.set_idx < set);
+  const aim = day.aims?.[index] ?? null;
   const lastTime = day.previous[index]?.sets[set] ?? day.previous[index]?.sets.at(-1);
-  const guessKg = mine?.weight_kg ?? before?.weight_kg ?? lastTime?.weight_kg ?? null;
-  const guessReps = mine?.reps ?? before?.reps ?? Number(exercise.target.match(/\d+/)?.[0] ?? NaN);
+  const guessKg = mine?.weight_kg ?? before?.weight_kg ?? aim?.weight_kg ?? lastTime?.weight_kg ?? null;
+  const guessReps = mine?.reps ?? before?.reps ?? aim?.reps ?? Number(exercise.target.match(/\d+/)?.[0] ?? NaN);
   const [kg, setKg] = useState<string | null>(null);
   const [reps, setReps] = useState<string | null>(null);
   const kgText = kg ?? (guessKg != null ? String(guessKg) : "");
@@ -375,6 +380,7 @@ const s = StyleSheet.create({
   exerciseHead: { flexDirection: "row", alignItems: "center", gap: 10 },
   exerciseName: { color: c.text, fontSize: 18, fontFamily: f.bold },
   note: { color: c.text, fontSize: 14, lineHeight: 20, fontFamily: f.regular },
+  aim: { color: c.accent, fontSize: 14, lineHeight: 20, fontFamily: f.semi },
   loggedLine: { color: c.accent, fontSize: 14, fontFamily: f.semi },
   setRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 4 },
   setRowDone: { opacity: 0.75 },

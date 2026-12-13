@@ -19,6 +19,8 @@ const shortDay = (key: string) => fromKey(key).toLocaleDateString(undefined, { d
 const num = (v: string) => (v.trim() && !Number.isNaN(Number(v.replace(",", "."))) ? Number(v.replace(",", ".")) : NaN);
 const pad = (n: number) => String(n).padStart(2, "0");
 
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
 const REMINDER_LABEL: Record<ReminderId, string> = {
   wake: "Wake up and weigh in",
   whey: "Session done, take whey",
@@ -49,6 +51,13 @@ const SECTIONS: { id: SettingsSection; title: string; icon: IconName; group: str
         : d.program_started
           ? `Started ${shortDay(d.program.start)}, losing weight`
           : `Starts ${shortDay(d.program.start)}`,
+  },
+  {
+    id: "training",
+    title: "Training plan",
+    icon: "dumbbell",
+    group: "Your plan",
+    summary: (d) => `${d.training.order.length} sessions in order, on ${d.training.days.map((n) => WEEKDAYS[n].slice(0, 3)).join(", ")}`,
   },
   { id: "checklist", title: "Protein checklist", icon: "food-drumstick-outline", group: "Your day", summary: (d) => `${d.checklist.length} items you tick on the Eat tab` },
   { id: "habits", title: "Daily habits", icon: "checkbox-marked-circle-outline", group: "Your day", summary: (d) => `${d.habits.length} habits you tick on Home` },
@@ -105,7 +114,7 @@ export function SettingsScreen(props: {
       if (!ok) return;
       // The day is read again first: reminders are rebuilt from it, and a supplement list that
       // has just changed must not be scheduled from what was due before the change.
-      if (key === "targets" || key === "checklist" || key === "habits" || key === "supplements") await reload();
+      if (key === "targets" || key === "checklist" || key === "habits" || key === "supplements" || key === "training") await reload();
       if (key === "reminders" || key === "supplements") await refreshReminders();
     },
     [reload, refreshReminders, run],
@@ -144,7 +153,16 @@ export function SettingsScreen(props: {
       )}
       {data && section === "program" && (
         <>
-          <ProgramCard key={`program-${data.program.start}`} data={data} save={save} />
+          <ProgramCard
+            key={`program-${data.program.start}`}
+            data={data}
+            save={save}
+            onRestart={async (start) => {
+              const ok = await run(() => api.restart(start));
+              setSaved(ok ? `Counting starts again on ${day(start)}.` : null);
+              if (ok) await reload();
+            }}
+          />
           {data.program_started && (
             <MaintenanceCard
               data={data}
@@ -157,6 +175,7 @@ export function SettingsScreen(props: {
           )}
         </>
       )}
+      {data && section === "training" && <TrainingCard key={`training-${JSON.stringify(data.training.days)}`} data={data} save={save} />}
       {section === "backup" && <BackupCard />}
     </ScrollView>
   );
@@ -545,12 +564,27 @@ function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void 
   );
 }
 
-function ProgramCard({ data, save }: CardProps) {
+function ProgramCard({ data, save, onRestart }: CardProps & { onRestart: (start: string) => Promise<void> }) {
   const [start, setStart] = useState(data.program.start);
   if (data.program_started) {
+    const tomorrow = toKey(new Date(fromKey(data.today).getTime() + 86_400_000));
+    const restart = () =>
+      Alert.alert(
+        "Restart counting from tomorrow?",
+        `Every day before ${day(tomorrow)} becomes practice: its misses, and what they cost, stop counting. Your weigh-ins, food and workouts are kept.`,
+        [
+          { text: "Keep counting", style: "cancel" },
+          { text: "Restart", style: "destructive", onPress: () => onRestart(tomorrow) },
+        ],
+      );
     return (
       <Card title="Program">
         <Text style={s.body}>Started on {day(data.program.start)}. Every day since then counts, so the start date can no longer be moved.</Text>
+        {!data.maintenance && (
+          <Tap style={s.ghost} onPress={restart}>
+            <Text style={s.ghostText}>Restart counting from tomorrow</Text>
+          </Tap>
+        )}
       </Card>
     );
   }
@@ -565,6 +599,54 @@ function ProgramCard({ data, save }: CardProps) {
         <TextInput style={s.input} value={start} onChangeText={setStart} placeholder="2026-12-10" placeholderTextColor={c.dim} />
       </View>
     </Card>
+  );
+}
+
+/**
+ * The training plan: which weekdays sessions fall on, and every session in its order. Sessions
+ * are read here; the days can be changed. The plan itself lives in the backend (plan.ts).
+ */
+function TrainingCard({ data, save }: CardProps) {
+  const t = data.training;
+  const [days, setDays] = useState<number[]>(t.days);
+  const toggle = (n: number) => setDays(days.includes(n) ? days.filter((d) => d !== n) : [...days, n].sort());
+  const byKey = new Map(t.sessions.map((x) => [x.key, x]));
+  const listed = [
+    ...t.order.map((key, i) => ({ key, heading: `${i + 1} of ${t.order.length}` })),
+    ...t.optional.map((key) => ({ key, heading: "Optional, any day" })),
+    { key: "rest", heading: "Every other day" },
+  ];
+  return (
+    <>
+      <Card
+        title="Training days"
+        hint={`Sessions are laid onto these days in order. ${t.order.length} sessions, so pick about ${t.order.length} days. A skipped session moves to the next one of these days.`}
+        onSave={() => (days.length ? save("training", { ...t, days }, "Training days saved.") : Alert.alert("Pick at least one day."))}
+      >
+        <View style={s.chips}>
+          {[1, 2, 3, 4, 5, 6, 0].map((n) => (
+            <Tap key={n} style={[s.chip, days.includes(n) && s.chipOn]} onPress={() => toggle(n)} accessibilityRole="checkbox" accessibilityState={{ checked: days.includes(n) }}>
+              <Text style={[s.chipText, days.includes(n) && s.chipTextOn]}>{WEEKDAYS[n].slice(0, 3)}</Text>
+            </Tap>
+          ))}
+        </View>
+      </Card>
+      {listed.map(({ key, heading }) => {
+        const session = byKey.get(key);
+        if (!session) return null;
+        return (
+          <Card key={key} title={session.title} hint={`${heading}. About ${session.minutes} minutes.`}>
+            {session.exercises.map((e, i) => (
+              <Text key={i} style={s.body}>
+                {e.name}: {e.sets > 1 ? `${e.sets} x ` : ""}
+                {e.target}
+                {e.note ? <Text style={s.dim}>{`. ${e.note}`}</Text> : null}
+              </Text>
+            ))}
+          </Card>
+        );
+      })}
+    </>
   );
 }
 
@@ -651,6 +733,11 @@ const s = StyleSheet.create({
   item: { gap: 8, paddingBottom: 12, borderBottomColor: c.line, borderBottomWidth: StyleSheet.hairlineWidth },
   remove: { color: c.dim, fontSize: 26, paddingHorizontal: 8, fontFamily: f.regular },
   pending: { backgroundColor: c.bg, borderRadius: 12, padding: 12, gap: 8 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  chip: { borderColor: c.line, borderWidth: 1, borderRadius: 12, minWidth: 52, minHeight: 44, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
+  chipOn: { backgroundColor: c.accent, borderColor: c.accent },
+  chipText: { color: c.text, fontSize: 15, fontFamily: f.semi },
+  chipTextOn: { color: c.accentInk },
   button: { backgroundColor: c.accent, borderRadius: 12, paddingHorizontal: 18, minHeight: 48, alignItems: "center", justifyContent: "center" },
   buttonText: { color: c.accentInk, fontSize: 16, fontFamily: f.bold },
   ghost: { borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, minHeight: 44, alignItems: "center", justifyContent: "center", alignSelf: "flex-start" },

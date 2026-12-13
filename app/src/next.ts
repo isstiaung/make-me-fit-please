@@ -11,14 +11,21 @@ export function nextStep(day: Day, now: Date): NextStep {
   const hour = now.getHours() + now.getMinutes() / 60;
   if (day.day_type) return { text: "Day kept", detail: TYPE_LABEL[day.day_type], go: "home" };
   if (day.reopened_note) return { text: "Close again", detail: "This day was reopened. See why below", go: "home", focus: "close" };
-  if (day.weight_kg == null) return { text: "Weigh in", detail: "Then your plan for today is written", go: "home", focus: "weigh_in" };
-  if (!day.brief) return { text: "Get your plan", detail: "Say where you are training today", go: "train" };
+  if (day.weight_kg == null) {
+    return { text: "Weigh in", detail: day.brief ? `Then today: ${day.brief.session.title}` : "Start with the scale", go: "home", focus: "weigh_in" };
+  }
+  if (!day.brief) return { text: "See your plan", detail: "Today's session is on Train", go: "train" };
   const p = day.session_progress;
-  const train: NextStep = {
-    text: day.workout.status === "active" ? "Keep training" : "Train",
-    detail: `${day.brief.session.title}, ${p.done} of ${p.planned} sets done`,
-    go: "train",
-  };
+  const rest = day.plan?.is_rest === true;
+  const train: NextStep = rest
+    ? { text: "Walk", detail: "Rest day, 30 minutes or your step target", go: "train" }
+    : {
+        text: day.workout.status === "active" ? "Keep training" : "Train",
+        detail: `${day.brief.session.title}, ${p.done} of ${p.planned} sets done`,
+        go: "train",
+      };
+  // A rest day's walk is done once ticked, whether or not a workout was started for it.
+  if (rest && p.done >= p.planned) day = { ...day, workout: { ...day.workout, status: "finished" } };
   if (day.workout.status === "active") return train;
   if (hour < 12 && day.workout.status === "planned") return train;
   const left = day.targets.protein_g - day.totals.protein_g;

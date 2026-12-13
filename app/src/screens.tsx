@@ -13,6 +13,7 @@ import {
   FromWatch,
   StillOpen,
   BriefCard,
+  PlanAhead,
   Checklist,
   CloseDay,
   Entries,
@@ -261,7 +262,7 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
                 value={day.brief ? p.done : null}
                 target={Math.max(p.planned, 1)}
                 display={day.brief ? `${p.done} / ${p.planned} sets` : "No plan"}
-                caption={day.brief ? day.brief.session.title : isToday ? "Weigh in, then pick where you are training" : undefined}
+                caption={day.brief ? day.brief.session.title : undefined}
                 onPress={() => go("train")}
               />
               <View style={h.rule} />
@@ -340,6 +341,7 @@ export function TrainScreen() {
               <Text style={s.body}>No session was planned on this day.</Text>
             </View>
           )}
+          {isToday && day.plan && <PlanAhead day={day} />}
         </>
       )}
     </DayScreen>
