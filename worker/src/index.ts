@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { writeNote, type Brief } from "./brief";
-import { ahead, choices, firstPlan, position, roundOf, atPosition, REST, sessionByKey, type PlanRecord } from "./plan";
+import { ahead, choices, firstPlan, position, roundOf, atPosition, REST, sessionAt, sessionByKey, type PlanRecord } from "./plan";
 import { aimFor } from "./progression";
 import { estimateFood, RefusedError, type FoodImage } from "./claude";
 import { carriedKcal, suggestedToday } from "./budget";
@@ -349,8 +349,11 @@ async function planRecords(db: D1Database, cfg: Config, before: string): Promise
   });
 }
 
-/** A session from the plan, as stored in a day's brief. */
-const sessionCopy = (s: PlannedSession): Brief["session"] => ({ title: s.title, place: s.place, minutes: s.minutes, exercises: s.exercises.map((e) => ({ ...e })) });
+/** A session from the plan as stored in a day's brief: as it is done in `block`, with that block's ramp applied. */
+function sessionCopy(s: PlannedSession, block: number): Brief["session"] {
+  const at = sessionAt(s, block);
+  return { title: at.title, place: at.place, minutes: at.minutes, exercises: at.exercises };
+}
 
 /**
  * Gives today its plan the first time it is opened: the next session in the order on a
@@ -365,10 +368,11 @@ async function ensurePlan(db: D1Database, date: string): Promise<void> {
   if (closed) return;
   const cfg = await Config.load(db);
   const training = cfg.get("training", date);
-  const key = firstPlan(training, date, position(training, await planRecords(db, cfg, date), date));
+  const n = position(training, await planRecords(db, cfg, date), date);
+  const key = firstPlan(training, date, n);
   const session = sessionByKey(training, key);
   if (!session) return;
-  const body: Brief = { key, session: sessionCopy(session), opening: "", focus: "", protein_plan: "" };
+  const body: Brief = { key, session: sessionCopy(session, roundOf(training, n)), opening: "", focus: "", protein_plan: "" };
   // OR IGNORE: two requests opening the day at once give it one plan.
   await db.prepare("INSERT OR IGNORE INTO brief (date, body) VALUES (?, ?)").bind(date, JSON.stringify(body)).run();
   await applyActivities(db, date, todayKey());
@@ -581,16 +585,18 @@ async function loadDay(db: D1Database, date: string) {
       is_rest: planKey === REST,
       /** The next session in the order, still to be done. */
       next: { key: atPosition(training, placeInOrder), title: sessionByKey(training, atPosition(training, placeInOrder))?.title ?? "" },
-      /** Sessions done so far, and which time round the order this is. */
+      /** Sessions done so far, and which block (one time through the order) this is. */
       done_count: placeInOrder,
       round: roundOf(training, placeInOrder),
       order_length: training.order.length,
+      /** "Block 1, week A" for a session from the order; null for rest or an optional session. */
+      label: planKey != null && planKey === atPosition(training, placeInOrder)
+        ? `Block ${roundOf(training, placeInOrder)}${sessionByKey(training, planKey)?.week ? `, week ${sessionByKey(training, planKey)!.week}` : ""}`
+        : null,
       /** What this day's plan can be changed to, with names. */
       choices: choices(training, placeInOrder, planKey).map((key) => ({ key, title: sessionByKey(training, key)!.title, optional: training.optional.includes(key) })),
       ahead: ahead(training, date, placeInOrder, planKey),
       days: training.days,
-      /** Every session in the plan, so the days ahead can be opened to see their exercises. */
-      sessions: training.sessions,
     },
     session_progress: progress,
     weight_avg_7d: avg,
@@ -938,8 +944,9 @@ app.post("/v1/day/:date/plan", async (c) => {
   if (!day.plan.choices.some((choice) => choice.key === body.key)) return c.json({ error: "That session is not one of today's choices." }, 409);
   const cfg = await Config.load(c.env.DB);
   const session = sessionByKey(cfg.get("training", date), body.key)!;
+  const block = day.plan.round;
   const note = day.brief ? { opening: day.brief.opening, focus: day.brief.focus, protein_plan: day.brief.protein_plan } : { opening: "", focus: "", protein_plan: "" };
-  const next: Brief = { ...note, key: body.key, session: sessionCopy(session) };
+  const next: Brief = { ...note, key: body.key, session: sessionCopy(session, block) };
   await c.env.DB.batch([
     c.env.DB.prepare(
       "INSERT INTO brief (date, body) VALUES (?, ?) ON CONFLICT (date) DO UPDATE SET body = excluded.body, created_at = datetime('now')",

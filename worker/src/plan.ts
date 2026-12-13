@@ -2,7 +2,7 @@
 // training day (Settings, Training) and stays first in line until it is done. Skipping a day
 // moves everything back by one training day; training on a rest day pulls everything forward.
 // Pure, so it is tested without a database.
-import type { PlannedSession, Training } from "./config";
+import type { PlannedExercise, PlannedSession, Training } from "./config";
 import { addDays } from "./streak";
 
 export const REST = "rest";
@@ -28,7 +28,7 @@ export function position(training: Training, records: PlanRecord[], date: string
 /** The session at a position in the order; the order repeats. */
 export const atPosition = (training: Training, n: number): string => training.order[n % training.order.length];
 
-/** Which time round the order a position is in, from 1. */
+/** Which block (one time through the order) a position is in, from 1. */
 export const roundOf = (training: Training, n: number): number => Math.floor(n / training.order.length) + 1;
 
 /** The plan a day gets when it is first opened: the next session on a training day, rest otherwise. */
@@ -36,7 +36,30 @@ export function firstPlan(training: Training, date: string, n: number): string {
   return isTrainingDay(training, date) ? atPosition(training, n) : REST;
 }
 
-export type AheadDay = { date: string; key: string; title: string; place: PlannedSession["place"]; minutes: number; round: number | null };
+/** A ramp's value for a block: entry 0 is block 1, and the last entry holds after that. */
+const pick = <T>(steps: T[] | undefined, block: number): T | undefined => (steps?.length ? steps[Math.min(block, steps.length) - 1] : undefined);
+
+/** An exercise as it is done in a block, with its ramp applied and removed. */
+export function exerciseAt(e: PlannedExercise, block: number): Omit<PlannedExercise, "ramp"> {
+  const { ramp, ...rest } = e;
+  return { ...rest, sets: pick(ramp?.sets, block) ?? e.sets, target: pick(ramp?.target, block) ?? e.target };
+}
+
+/** A session as it is done in a block. */
+export const sessionAt = (s: PlannedSession, block: number) => ({ ...s, exercises: s.exercises.map((e) => exerciseAt(e, block)) });
+
+export type AheadDay = {
+  date: string;
+  key: string;
+  title: string;
+  place: PlannedSession["place"];
+  minutes: number;
+  /** The block it falls in; null on a rest day. */
+  round: number | null;
+  week: string | null;
+  /** What it will be, with that block's ramp applied. */
+  exercises: Omit<PlannedExercise, "ramp">[];
+};
 
 /**
  * The days after `date`, each with the session it will get if nothing changes. `todayKey` is
@@ -51,13 +74,16 @@ export function ahead(training: Training, date: string, n: number, todayKey: str
     const training_day = isTrainingDay(training, d);
     const key = training_day ? atPosition(training, next) : REST;
     const session = sessionByKey(training, key);
+    const block = roundOf(training, next);
     out.push({
       date: d,
       key,
       title: session?.title ?? key,
       place: session?.place ?? "anywhere",
       minutes: session?.minutes ?? 0,
-      round: training_day ? roundOf(training, next) : null,
+      round: training_day ? block : null,
+      week: training_day ? (session?.week ?? null) : null,
+      exercises: session ? sessionAt(session, block).exercises : [],
     });
     if (training_day) next++;
   }
@@ -85,6 +111,7 @@ export function trainingProblem(t: Training): string | null {
   for (const s of t.sessions) {
     if (typeof s.title !== "string" || !s.title.trim() || s.title.length > 60) return "Every session needs a name up to 60 characters.";
     if (!["gym", "home", "park", "anywhere"].includes(s.place)) return `${s.title}: the place must be gym, home, park or anywhere.`;
+    if (s.week != null && (typeof s.week !== "string" || s.week.length > 10)) return `${s.title}: the week must be a short label.`;
     if (!Number.isInteger(s.minutes) || s.minutes < 5 || s.minutes > 180) return `${s.title}: minutes must be 5 to 180.`;
     if (!Array.isArray(s.exercises) || !s.exercises.length || s.exercises.length > 15) return `${s.title}: needs 1 to 15 exercises.`;
     for (const e of s.exercises) {
@@ -94,7 +121,11 @@ export function trainingProblem(t: Training): string | null {
         typeof e.target === "string" && e.target.length <= 60 &&
         typeof e.note === "string" && e.note.length <= 200 &&
         Number.isInteger(e.rest_seconds) && e.rest_seconds >= 0 && e.rest_seconds <= 600 &&
-        (e.add_kg == null || (typeof e.add_kg === "number" && e.add_kg > 0 && e.add_kg <= 20));
+        (e.add_kg == null || (typeof e.add_kg === "number" && e.add_kg > 0 && e.add_kg <= 20)) &&
+        (e.ramp == null ||
+          (typeof e.ramp === "object" &&
+            (e.ramp.sets == null || (Array.isArray(e.ramp.sets) && e.ramp.sets.length <= 12 && e.ramp.sets.every((n) => Number.isInteger(n) && n >= 1 && n <= 10))) &&
+            (e.ramp.target == null || (Array.isArray(e.ramp.target) && e.ramp.target.length <= 12 && e.ramp.target.every((t) => typeof t === "string" && t.length <= 60)))));
       if (!ok) return `${s.title}: every exercise needs a name, 1 to 10 sets, a target and a rest of up to 10 minutes.`;
     }
   }

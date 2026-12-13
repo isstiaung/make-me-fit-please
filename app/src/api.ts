@@ -24,8 +24,17 @@ export type ChecklistItem = {
 
 export type DayType = "full" | "light" | "floor";
 
-export type PlannedExercise = { name: string; sets: number; target: string; note: string; rest_seconds?: number; add_kg?: number };
-export type PlannedSession = { key: string; title: string; place: "gym" | "home" | "park" | "anywhere"; minutes: number; exercises: PlannedExercise[] };
+/** `ramp` steps sets or the target up block by block; entry 0 is block 1 and the last holds after. */
+export type PlannedExercise = {
+  name: string;
+  sets: number;
+  target: string;
+  note: string;
+  rest_seconds?: number;
+  add_kg?: number;
+  ramp?: { sets?: number[]; target?: string[] };
+};
+export type PlannedSession = { key: string; title: string; place: "gym" | "home" | "park" | "anywhere"; minutes: number; week?: string; exercises: PlannedExercise[] };
 
 /**
  * A day's plan: the session from the training plan and the coach's note, which is empty until
@@ -52,12 +61,15 @@ export type DayPlan = {
   is_rest: boolean;
   next: { key: string; title: string };
   done_count: number;
+  /** The block: one time through the order. Ramps step up each block. */
   round: number;
   order_length: number;
+  /** "Block 1, week A" when today's plan is the next session in the order; null otherwise. */
+  label: string | null;
   choices: { key: string; title: string; optional: boolean }[];
-  ahead: { date: string; key: string; title: string; place: PlannedSession["place"]; minutes: number; round: number | null }[];
+  /** The days ahead, each as it will be in its block. `round` and `week` are null on a rest day. */
+  ahead: { date: string; key: string; title: string; place: PlannedSession["place"]; minutes: number; round: number | null; week: string | null; exercises: PlannedExercise[] }[];
   days: number[];
-  sessions: PlannedSession[];
 };
 export type Aim = { reps: number | null; weight_kg: number | null; text: string };
 export type Training = { days: number[]; order: string[]; optional: string[]; sessions: PlannedSession[] };

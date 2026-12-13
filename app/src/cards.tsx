@@ -199,7 +199,7 @@ export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: D
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>
-        {plan.is_rest ? "Today" : fromOrder ? `Round ${plan.round}, session ${(plan.done_count % plan.order_length) + 1} of ${plan.order_length}` : "Today"}
+        {plan.label ?? "Today"}
       </Text>
       {!!b.opening && <Text style={s.body}>{b.opening}</Text>}
       {note.busy && (
@@ -272,12 +272,15 @@ export function PlanAhead({ day }: { day: Day }) {
     <View style={s.card}>
       <Text style={s.cardTitle}>Coming up</Text>
       <Text style={s.dim}>Sessions keep their order. Skip one and the rest move back a training day; train on a rest day and they move forward.</Text>
-      {days.map((d) => {
-        const session = day.plan.sessions.find((x) => x.key === d.key);
+      {days.map((d, i) => {
         const rest = d.round == null;
         const isOpen = open === d.date;
+        // A new block steps up: the first training day of one gets a marker.
+        const lastRound = days.slice(0, i).map((x) => x.round).filter((r) => r != null).at(-1) ?? day.plan.round;
+        const newBlock = !rest && d.round !== lastRound;
         return (
           <View key={d.date}>
+            {newBlock && <Text style={s.blockMark}>Block {d.round} starts: more sets and longer runs</Text>}
             <Tap style={s.aheadRow} onPress={() => setOpen(isOpen ? null : d.date)} accessibilityState={{ expanded: isOpen }}>
               <View style={s.aheadDate}>
                 <Text style={[s.aheadDay, rest && s.aheadRest]}>{dayName(d.date).slice(0, 3)}</Text>
@@ -286,14 +289,14 @@ export function PlanAhead({ day }: { day: Day }) {
               <View style={s.flex}>
                 <Text style={[s.aheadTitle, rest && s.aheadRest]}>{d.title}</Text>
                 <Text style={s.dim}>
-                  {rest ? "30 minutes, or your step target" : `${PLACE[d.place]}, about ${d.minutes} minutes`}
+                  {rest ? "30 minutes, or your step target" : `${d.week ? `Week ${d.week}, ` : ""}${PLACE[d.place].toLowerCase()}, about ${d.minutes} minutes`}
                 </Text>
               </View>
               <Icon name={isOpen ? "chevron-up" : "chevron-down"} size={20} color={c.dim} />
             </Tap>
-            {isOpen && session && (
+            {isOpen && (
               <View style={s.aheadList}>
-                {session.exercises.map((e, i) => (
+                {d.exercises.map((e, i) => (
                   <Text key={i} style={s.body}>
                     {e.name}: {e.sets > 1 ? `${e.sets} x ` : ""}
                     {e.target}
@@ -826,6 +829,7 @@ export const s = StyleSheet.create({
   aheadDay: { color: c.text, fontSize: 15, fontFamily: f.bold },
   aheadTitle: { color: c.text, fontSize: 16, fontFamily: f.semi },
   aheadRest: { color: c.dim },
+  blockMark: { color: c.accent, fontSize: 14, fontFamily: f.semi, paddingTop: 12 },
   aheadList: { gap: 6, paddingLeft: 54, paddingBottom: 12 },
   swapChip: {
     borderColor: c.line,
