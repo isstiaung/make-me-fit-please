@@ -102,6 +102,7 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
         title: s.title.trim(),
         place: s.place,
         minutes: s.minutes,
+        ...(s.week ? { week: s.week.trim() } : {}),
         exercises: s.exercises.map((e) => ({
           name: e.name.trim(),
           sets: e.sets,
@@ -109,6 +110,7 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
           rest_seconds: e.rest_seconds,
           note: e.note.trim(),
           ...(e.add_kg ? { add_kg: e.add_kg } : {}),
+          ...(e.ramp ? { ramp: { ...(e.ramp.sets ? { sets: e.ramp.sets } : {}), ...(e.ramp.target ? { target: e.ramp.target } : {}) } } : {}),
         })),
       })),
     };

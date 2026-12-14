@@ -612,7 +612,7 @@ function TrainingCard({ data, save }: CardProps) {
   const toggle = (n: number) => setDays(days.includes(n) ? days.filter((d) => d !== n) : [...days, n].sort());
   const byKey = new Map(t.sessions.map((x) => [x.key, x]));
   const listed = [
-    ...t.order.map((key, i) => ({ key, heading: `${i + 1} of ${t.order.length}` })),
+    ...t.order.map((key, i) => ({ key, heading: `${byKey.get(key)?.week ? `Week ${byKey.get(key)!.week}, ` : ""}session ${i + 1} of ${t.order.length}` })),
     ...t.optional.map((key) => ({ key, heading: "Optional, any day" })),
     { key: "rest", heading: "Every other day" },
   ];
@@ -620,7 +620,7 @@ function TrainingCard({ data, save }: CardProps) {
     <>
       <Card
         title="Training days"
-        hint={`Sessions are laid onto these days in order. ${t.order.length} sessions, so pick about ${t.order.length} days. A skipped session moves to the next one of these days.`}
+        hint={`Sessions are laid onto these days in order, so with ${Math.round(t.order.length / 2)} days a week the A and B weeks alternate. One time through all ${t.order.length} is a block; each block steps up. A skipped session moves to the next one of these days.`}
         onSave={() => (days.length ? save("training", { ...t, days }, "Training days saved.") : Alert.alert("Pick at least one day."))}
       >
         <View style={s.chips}>
@@ -641,6 +641,8 @@ function TrainingCard({ data, save }: CardProps) {
                 {e.name}: {e.sets > 1 ? `${e.sets} x ` : ""}
                 {e.target}
                 {e.note ? <Text style={s.dim}>{`. ${e.note}`}</Text> : null}
+                {e.ramp?.sets ? <Text style={s.dim}>{`. Sets by block: ${e.ramp.sets.join(", ")}`}</Text> : null}
+                {e.ramp?.target ? <Text style={s.dim}>{`. By block: ${e.ramp.target.join("; ")}`}</Text> : null}
               </Text>
             ))}
           </Card>
