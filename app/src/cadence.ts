@@ -1,10 +1,13 @@
 // When reminders ring. Each reminder rings once at its own time. After that, everything still
-// open is gathered into one nudge on the hour and half hour, until it is all done or 23:00
-// comes. One buzz however much is open. Pure, so it is tested without a phone.
+// open is gathered into one nudge every two hours, until it is all done or 23:00 comes. A
+// nudge makes a sound only when something new has joined its list; one that repeats the last
+// list arrives silently. Pure, so it is tested without a phone.
 //
 
-/** Minutes between rings of any reminder that is still unanswered. */
+/** Minutes between the wake-up alarm's rings during its loud hours, and how long "Later" waits. */
 export const EVERY_MINUTES = 30;
+/** Minutes between "still to do" nudges. Every 30 minutes was too often (13 Dec 2026). */
+export const NUDGE_EVERY_MINUTES = 120;
 /** Nothing rings after this hour. */
 export const QUIET_HOUR = 23;
 /**
@@ -72,19 +75,26 @@ export type OpenItem = {
   link: unknown;
 };
 
-/** One "still to do" nudge: when it rings, what it lists, and where a tap on it leads. */
-export type Nudge = { at: number; labels: string[]; link: unknown };
+/**
+ * One "still to do" nudge: when it rings, what it lists, and where a tap on it leads. `quiet`
+ * when everything on it was already on the nudge before, which is still in the shade unless
+ * it was swiped away: it then arrives without sound or a pop-up.
+ */
+export type Nudge = { at: number; labels: string[]; link: unknown; quiet: boolean };
 
 /**
- * The nudges for a day: one on every hour and half hour, up to 23:00, at which something whose
- * own reminder has already rung is still open. Items are listed in the order given, and a tap
- * leads to the first. An empty day gives none.
+ * The nudges for a day: one every two hours on the even hour, up to 23:00, at which something
+ * whose own reminder has already rung is still open. Items are listed in the order given, and
+ * a tap leads to the first. An empty day gives none.
  */
 export function nudges(items: OpenItem[]): Nudge[] {
   const out: Nudge[] = [];
-  for (let at = 0; at <= QUIET_HOUR * 60; at += EVERY_MINUTES) {
+  for (let at = 0; at <= QUIET_HOUR * 60; at += NUDGE_EVERY_MINUTES) {
     const open = items.filter((i) => !i.done && i.from < at && (i.ownUntil == null || at > i.ownUntil));
-    if (open.length) out.push({ at, labels: open.map((i) => i.label), link: open[0].link });
+    if (!open.length) continue;
+    const before = out.at(-1)?.labels ?? [];
+    const labels = open.map((i) => i.label);
+    out.push({ at, labels, link: open[0].link, quiet: labels.every((l) => before.includes(l)) });
   }
   return out;
 }

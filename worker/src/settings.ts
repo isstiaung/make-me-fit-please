@@ -12,7 +12,9 @@ import {
   type Program,
   type Reminders,
   type Rules,
+  type Training,
 } from "./config";
+import { trainingProblem } from "./plan";
 
 type Env = { DB: D1Database };
 type Deps = { todayKey: () => string };
@@ -88,6 +90,29 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
       ? { ...current, start: v.start }
       : "The start date must be a real date, today or later.";
   },
+  training: (v: Training) => {
+    const problem = trainingProblem(v);
+    if (problem) return problem;
+    return {
+      days: [...new Set(v.days)].sort(),
+      order: v.order,
+      optional: v.optional,
+      sessions: v.sessions.map((s) => ({
+        key: s.key,
+        title: s.title.trim(),
+        place: s.place,
+        minutes: s.minutes,
+        exercises: s.exercises.map((e) => ({
+          name: e.name.trim(),
+          sets: e.sets,
+          target: e.target.trim(),
+          rest_seconds: e.rest_seconds,
+          note: e.note.trim(),
+          ...(e.add_kg ? { add_kg: e.add_kg } : {}),
+        })),
+      })),
+    };
+  },
 
 };
 
@@ -131,6 +156,7 @@ async function snapshot(db: D1Database, today: string) {
     habits: cfg.get("habits", today),
     supplements: cfg.get("supplements", today),
     reminders: cfg.get("reminders", today),
+    training: cfg.get("training", today),
     program,
     program_started: today >= program.start,
     phase: programPhase(today, program.start, program.maintenance_from),
@@ -239,6 +265,27 @@ export function settingsRoutes(deps: Deps) {
       db.prepare("UPDATE target_set SET kcal = ?, reason = ?, source = 'maintenance' WHERE effective_from > ?").bind(kcal, reason, tomorrow),
     ]);
     return c.json(await snapshot(db, today));
+  });
+
+  // Starts counting again from a later date, once the program has started. Every day before
+  // the new start becomes practice: its misses and what they cost no longer count. The
+  // start can only move forward, to a date from today to two weeks ahead.
+  app.post("/settings/restart", async (c) => {
+    const body = await c.req.json<{ start?: unknown }>().catch(() => null);
+    const today = deps.todayKey();
+    const cfg = await Config.load(c.env.DB);
+    const program = cfg.get("program", today);
+    if (today < program.start) return c.json({ error: "Counting has not started yet; change the start date instead." }, 409);
+    if (!validDate(body?.start) || body.start < today || body.start > addDays(today, 14)) {
+      return c.json({ error: "The new start must be a date from today to two weeks ahead." }, 400);
+    }
+    if (program.maintenance_from) return c.json({ error: "Counting cannot be restarted during maintenance." }, 409);
+    await c.env.DB.prepare(
+      "INSERT INTO config (key, effective_from, body) VALUES ('program', ?, ?) ON CONFLICT (key, effective_from) DO UPDATE SET body = excluded.body, updated_at = datetime('now')",
+    )
+      .bind(today, JSON.stringify({ ...program, start: body.start }))
+      .run();
+    return c.json(await snapshot(c.env.DB, today));
   });
 
   app.put("/settings/:key", async (c) => {

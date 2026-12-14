@@ -1,31 +1,20 @@
 import type { Day } from "./api";
 
 /**
- * Where the morning brief is in its life.
+ * Where a day's plan card is in its life.
  *
- * hidden          a past day that never had a brief
- * needs_weigh_in  today, no weight yet: the brief waits for the scale
- * needs_place     weighed in: asking gym, home or park
- * writing         the coach is writing the first brief
- * ready           brief shown, session can be ticked off or swapped
- * swapping        the coach is rewriting the session
- * final           brief shown read-only: a past day, or today once it is closed
+ * hidden    a past day that never had a plan
+ * loading   today, before its plan has arrived (the backend gives today its plan when it is opened)
+ * ready     today's plan, which can be ticked off or changed
+ * changing  today's plan is being changed (skipped, swapped for the gym, trained on a rest day)
+ * final     read-only: a past day, or today once it is closed
+ *
+ * The session never waits for the weigh-in. The coach's note does, and fills in by itself.
  */
-export type BriefPhase =
-  | "hidden"
-  | "needs_weigh_in"
-  | "needs_place"
-  | "writing"
-  | "ready"
-  | "swapping"
-  | "final";
+export type BriefPhase = "hidden" | "loading" | "ready" | "changing" | "final";
 
 export function briefPhase(day: Day, isToday: boolean, busy: boolean): BriefPhase {
-  if (!day.brief) {
-    if (!isToday) return "hidden";
-    if (busy) return "writing";
-    return day.weight_kg == null ? "needs_weigh_in" : "needs_place";
-  }
-  if (busy) return "swapping";
-  return isToday && !day.day_type ? "ready" : "final";
+  if (!day.brief) return isToday ? "loading" : "hidden";
+  if (!isToday || day.day_type || day.locked) return "final";
+  return busy ? "changing" : "ready";
 }

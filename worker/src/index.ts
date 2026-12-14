@@ -1,12 +1,14 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
-import { writeBrief, type Brief } from "./brief";
+import { writeNote, type Brief } from "./brief";
+import { ahead, choices, firstPlan, position, roundOf, atPosition, REST, sessionByKey, type PlanRecord } from "./plan";
+import { aimFor } from "./progression";
 import { estimateFood, RefusedError, type FoodImage } from "./claude";
 import { carriedKcal, suggestedToday } from "./budget";
-import { Config, profileText, type Rules } from "./config";
+import { Config, profileText, type PlannedSession, type Rules } from "./config";
 import { renderPage, type PageDay } from "./page";
-import { hevyRoutes, pastLifts } from "./hevy";
+import { hevyRoutes } from "./hevy";
 import { renderTestsPage, TEST_KEYS } from "./checklist";
 import { daySupplements, dosesLine, supplementRoutes, SUPPLEMENTS_SINCE } from "./supplements";
 import { applyActivities, historyRoutes } from "./history";
@@ -327,6 +329,51 @@ function coachFailure(error: unknown): { error: string; status: 422 | 429 | 502 
   return null;
 }
 
+/**
+ * Every day that had a plan from the training plan, and whether its session was done: closed
+ * as full, or enough sets ticked for a full day under that day's rules. Feeds plan.ts.
+ */
+async function planRecords(db: D1Database, cfg: Config, before: string): Promise<PlanRecord[]> {
+  const [briefs, counts, types] = await db.batch([
+    db.prepare("SELECT date, body FROM brief WHERE date < ?").bind(before),
+    db.prepare("SELECT date, COUNT(*) AS n FROM session_set WHERE date < ? GROUP BY date").bind(before),
+    db.prepare("SELECT date, day_type FROM day WHERE date < ? AND day_type IS NOT NULL").bind(before),
+  ]);
+  const setsOn = new Map((counts.results as { date: string; n: number }[]).map((r) => [r.date, r.n]));
+  const typeOn = new Map((types.results as { date: string; day_type: string }[]).map((r) => [r.date, r.day_type]));
+  return (briefs.results as { date: string; body: string }[]).map((r) => {
+    const b = JSON.parse(r.body) as Brief;
+    const planned = b.session.exercises.reduce((n, e) => n + e.sets, 0);
+    const done = typeOn.get(r.date) === "full" || (planned > 0 && (setsOn.get(r.date) ?? 0) >= setsNeededForFull(planned, cfg.get("rules", r.date)));
+    return { date: r.date, key: b.key ?? null, done };
+  });
+}
+
+/** A session from the plan, as stored in a day's brief. */
+const sessionCopy = (s: PlannedSession): Brief["session"] => ({ title: s.title, place: s.place, minutes: s.minutes, exercises: s.exercises.map((e) => ({ ...e })) });
+
+/**
+ * Gives today its plan the first time it is opened: the next session in the order on a
+ * training day, the rest-day walk otherwise. A day that already has a plan, or is closed, is
+ * left alone. Only today: the days ahead are a forecast until they arrive.
+ */
+async function ensurePlan(db: D1Database, date: string): Promise<void> {
+  if (date !== todayKey()) return;
+  const existing = await db.prepare("SELECT 1 AS x FROM brief WHERE date = ?").bind(date).first();
+  if (existing) return;
+  const closed = await db.prepare("SELECT day_type FROM day WHERE date = ? AND day_type IS NOT NULL").bind(date).first();
+  if (closed) return;
+  const cfg = await Config.load(db);
+  const training = cfg.get("training", date);
+  const key = firstPlan(training, date, position(training, await planRecords(db, cfg, date), date));
+  const session = sessionByKey(training, key);
+  if (!session) return;
+  const body: Brief = { key, session: sessionCopy(session), opening: "", focus: "", protein_plan: "" };
+  // OR IGNORE: two requests opening the day at once give it one plan.
+  await db.prepare("INSERT OR IGNORE INTO brief (date, body) VALUES (?, ?)").bind(date, JSON.stringify(body)).run();
+  await applyActivities(db, date, todayKey());
+}
+
 async function loadDay(db: D1Database, date: string) {
   const cfg = await Config.load(db);
   const program = cfg.get("program", todayKey());
@@ -424,6 +471,10 @@ async function loadDay(db: D1Database, date: string) {
   };
   const standingNow = standing(typeMap, date, programStart);
   const progress = sessionProgress(parsedBrief, setRows, rules);
+  // Where the training plan stands on this day, and the two weeks after it.
+  const training = cfg.get("training", date);
+  const placeInOrder = position(training, await planRecords(db, cfg, date), date);
+  const planKey = parsedBrief?.key ?? null;
 
   // Calories are budgeted across the week (Monday to Sunday): a big day is absorbed by the
   // days that remain, so one meal out is never a failure on its own.
@@ -521,6 +572,26 @@ async function loadDay(db: D1Database, date: string) {
     },
     /** Aligned with the brief's exercises: the last time each was logged here, or null. */
     previous: (parsedBrief?.session.exercises ?? []).map((e) => previousBy.get(e.name) ?? null),
+    /** Aligned with the brief's exercises: what to aim for today, from last time (progression.ts), or null. */
+    aims: (parsedBrief?.session.exercises ?? []).map((e) => aimFor(e, previousBy.get(e.name) ?? null)),
+    /** The training plan around this day. See plan.ts. */
+    plan: {
+      /** This day's plan: a session key, "rest", or null for a plan from before the training plan. */
+      key: planKey,
+      is_rest: planKey === REST,
+      /** The next session in the order, still to be done. */
+      next: { key: atPosition(training, placeInOrder), title: sessionByKey(training, atPosition(training, placeInOrder))?.title ?? "" },
+      /** Sessions done so far, and which time round the order this is. */
+      done_count: placeInOrder,
+      round: roundOf(training, placeInOrder),
+      order_length: training.order.length,
+      /** What this day's plan can be changed to, with names. */
+      choices: choices(training, placeInOrder, planKey).map((key) => ({ key, title: sessionByKey(training, key)!.title, optional: training.optional.includes(key) })),
+      ahead: ahead(training, date, placeInOrder, planKey),
+      days: training.days,
+      /** Every session in the plan, so the days ahead can be opened to see their exercises. */
+      sessions: training.sessions,
+    },
     session_progress: progress,
     weight_avg_7d: avg,
     weight_days_in_avg: recent.length,
@@ -546,6 +617,7 @@ async function loadDay(db: D1Database, date: string) {
 app.get("/v1/day/:date", async (c) => {
   const date = c.req.param("date");
   if (!validDate(date)) return c.json({ error: "bad date" }, 400);
+  await ensurePlan(c.env.DB, date);
   return c.json(await loadDay(c.env.DB, date));
 });
 
@@ -693,24 +765,17 @@ app.post("/v1/day/:date/log", async (c) => {
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const weekday = (date: string) => WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()];
 
-// Writes the morning brief once per day. Pass { refresh: true } to rewrite it.
+// Writes the coach's note for the day (opening, focus, protein) once. Pass { refresh: true } to
+// write it again. The session is the plan's and is never touched here.
 app.post("/v1/day/:date/brief", async (c) => {
   const date = c.req.param("date");
-  const body = await c.req
-    .json<{ refresh?: boolean; place?: "gym" | "home" | "park"; short?: boolean }>()
-    .catch(() => ({}) as { refresh?: boolean; place?: "gym" | "home" | "park"; short?: boolean });
-  if (body.place && !["gym", "home", "park"].includes(body.place)) {
-    return c.json({ error: "place must be gym, home or park" }, 400);
-  }
+  const body = await c.req.json<{ refresh?: boolean }>().catch(() => ({}) as { refresh?: boolean });
+  if (!validDate(date)) return c.json({ error: "bad date" }, 400);
+  if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
+  await ensurePlan(c.env.DB, date);
   const today = await loadDay(c.env.DB, date);
-  const swap =
-    body.place || body.short
-      ? { place: body.place, short: body.short, rewrite: today.brief != null }
-      : undefined;
-  if (today.brief && !body.refresh && !swap) return c.json(today);
-  if (today.day_type) {
-    return c.json({ error: "This day is already closed. Reopen it before changing the plan." }, 409);
-  }
+  if (!today.brief) return c.json({ error: "There is no plan for this day." }, 409);
+  if (today.brief.opening && !body.refresh) return c.json(today);
   if (!c.env.ANTHROPIC_API_KEY && !c.env.ANTHROPIC_AUTH_TOKEN) {
     return c.json({ error: "coach is not configured" }, 503);
   }
@@ -816,9 +881,10 @@ app.post("/v1/day/:date/brief", async (c) => {
   }
 
   const briefCfg = await Config.load(c.env.DB);
-  let brief: Brief;
+  const session = today.brief.session;
+  let note;
   try {
-    brief = await writeBrief(
+    note = await writeNote(
       { apiKey: c.env.ANTHROPIC_API_KEY, authToken: c.env.ANTHROPIC_AUTH_TOKEN },
       {
         date,
@@ -834,8 +900,11 @@ app.post("/v1/day/:date/brief", async (c) => {
         misses_before_today: today.standing.misses_before_today,
         floors_this_week: today.standing.floors_this_week,
         streak: today.standing.streak,
-        swap,
-        past_training: await pastLifts(c.env.DB),
+        session_today: {
+          title: session.title,
+          exercises: session.exercises.map((e, i) => `${e.name}: ${e.sets} x ${e.target}${today.aims[i] ? ` (${today.aims[i]!.text})` : ""}`),
+        },
+        coming_up: today.plan.ahead.slice(0, 4).map((d) => `${weekday(d.date)}: ${d.title}`),
         history,
       },
     );
@@ -845,14 +914,39 @@ app.post("/v1/day/:date/brief", async (c) => {
     return c.json({ error: failure.error }, failure.status);
   }
 
-  // Logged sets point at positions in the old plan, so a new plan starts clean.
+  // Read again just before writing, so a plan changed while the coach was writing keeps its session.
+  const current = await c.env.DB.prepare("SELECT body FROM brief WHERE date = ?").bind(date).first<{ body: string }>();
+  if (!current) return c.json(await loadDay(c.env.DB, date));
+  const merged: Brief = { ...(JSON.parse(current.body) as Brief), ...note };
+  await c.env.DB.prepare("UPDATE brief SET body = ? WHERE date = ?").bind(JSON.stringify(merged), date).run();
+  return c.json(await loadDay(c.env.DB, date));
+});
+
+// Changes a day's plan: to the next session in the order (training on a rest day), to rest
+// (skipping today's session, which moves to the next training day), or to an optional session.
+// Sets already ticked belong to the old session, so they are cleared.
+app.post("/v1/day/:date/plan", async (c) => {
+  const date = c.req.param("date");
+  if (!validDate(date)) return c.json({ error: "bad date" }, 400);
+  if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
+  const body = await c.req.json<{ key?: unknown }>().catch(() => null);
+  await ensurePlan(c.env.DB, date);
+  const day = await loadDay(c.env.DB, date);
+  if (day.day_type) return c.json({ error: "This day is already closed. Reopen it before changing the plan." }, 409);
+  if (typeof body?.key !== "string") return c.json({ error: "Say which session." }, 400);
+  if (body.key === day.plan.key) return c.json(day);
+  if (!day.plan.choices.some((choice) => choice.key === body.key)) return c.json({ error: "That session is not one of today's choices." }, 409);
+  const cfg = await Config.load(c.env.DB);
+  const session = sessionByKey(cfg.get("training", date), body.key)!;
+  const note = day.brief ? { opening: day.brief.opening, focus: day.brief.focus, protein_plan: day.brief.protein_plan } : { opening: "", focus: "", protein_plan: "" };
+  const next: Brief = { ...note, key: body.key, session: sessionCopy(session) };
   await c.env.DB.batch([
     c.env.DB.prepare(
       "INSERT INTO brief (date, body) VALUES (?, ?) ON CONFLICT (date) DO UPDATE SET body = excluded.body, created_at = datetime('now')",
-    ).bind(date, JSON.stringify(brief)),
+    ).bind(date, JSON.stringify(next)),
     c.env.DB.prepare("DELETE FROM session_set WHERE date = ?").bind(date),
     c.env.DB.prepare("UPDATE day SET session_started_at = NULL, session_finished_at = NULL WHERE date = ?").bind(date),
-    // The ticks are gone, so what the watch recorded today may tick the new plan.
+    // The ticks are gone, so what the watch recorded may tick the new plan.
     c.env.DB.prepare("UPDATE activity SET applied = 0 WHERE date = ?").bind(date),
   ]);
   await applyActivities(c.env.DB, date, todayKey());

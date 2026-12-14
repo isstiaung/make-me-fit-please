@@ -2,35 +2,27 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { RefusedError, type Credentials, makeClient } from "./claude";
 
-export const BriefSchema = z.object({
-  session: z.object({
-    title: z.string().describe("e.g. 'Heavy strength A', 'Bodyweight pull and core', 'Easy run'"),
-    place: z.enum(["gym", "home", "park", "anywhere"]),
-    minutes: z.number().int(),
-    exercises: z.array(
-      z.object({
-        name: z.string().describe("Exercise name only, e.g. 'Back squat' or 'Warm-up: easy bike'"),
-        sets: z.number().int().describe("Number of sets the person ticks off. Use 1 for a warm-up, run or walk"),
-        target: z.string().describe("Per-set target, e.g. '6 reps', '30 sec', '20 min easy'"),
-        rest_seconds: z
-          .number()
-          .int()
-          .describe("Rest after each set, in seconds. About 120 to 180 for heavy lifts, 60 to 90 for accessories and abs, 0 for a warm-up, run or walk"),
-        note: z
-          .string()
-          .describe("Load or form cue in a few words, e.g. 'a weight you could lift 9 times'. Empty if none"),
-      }),
-    ),
-  }),
-  protein_plan: z
-    .string()
-    .describe("One or two sentences on how to hit today's protein target with their usual foods"),
-  focus: z.string().describe("The single most important thing today, one sentence"),
+/** What the coach writes each morning. The session itself comes from the plan (plan.ts), never from the coach. */
+export const NoteSchema = z.object({
   opening: z
     .string()
     .describe("One or two sentences reacting to yesterday and this morning's numbers"),
+  focus: z.string().describe("The single most important thing today, one sentence"),
+  protein_plan: z
+    .string()
+    .describe("One or two sentences on how to hit today's protein target with their usual foods"),
 });
-export type Brief = z.infer<typeof BriefSchema>;
+export type Note = z.infer<typeof NoteSchema>;
+
+/**
+ * A day's plan as stored: the session (copied from the training plan when the day was first
+ * opened, or chosen instead) and the coach's note, empty until it is written. Plans from before
+ * the training plan have no key and were written whole by the coach.
+ */
+export type Brief = Note & {
+  key?: string;
+  session: { title: string; place: "gym" | "home" | "park" | "anywhere"; minutes: number; exercises: { name: string; sets: number; target: string; rest_seconds: number; note: string; add_kg?: number }[] };
+};
 
 const SYSTEM = `(These instructions were written about one person, and are removed.)`;
 
@@ -53,10 +45,10 @@ export type BriefContext = {
   misses_before_today: number;
   floors_this_week: number;
   streak: number;
-  /** Set when the person asks for a different session than the one first written. */
-  swap?: { place?: "gym" | "home" | "park"; short?: boolean; rewrite: boolean };
-  /** Per-exercise history imported from their old training log, or null if none. */
-  past_training?: unknown | null;
+  /** Today's session from the plan, with what to aim for on each exercise. */
+  session_today: { title: string; exercises: string[] };
+  /** The next few days of the plan, as "Tuesday: Easy run". */
+  coming_up: string[];
   history: {
     date: string;
     weekday: string;
@@ -82,20 +74,7 @@ export type BriefContext = {
   }[];
 };
 
-function swapNote(swap: BriefContext["swap"]): string {
-  if (!swap) return "";
-  const parts = [
-    swap.place ? `the person is training at ${swap.place === "gym" ? "the gym" : swap.place === "home" ? "home" : "the park"} today` : null,
-    swap.short ? "the person has only 30 minutes" : null,
-  ].filter(Boolean);
-  if (!parts.length) return "";
-  if (!swap.rewrite) {
-    return `\n\nThe person has told you that ${parts.join(" and ")}. Plan the session for that.`;
-  }
-  return `\n\nThe person has asked you to rewrite today's session because ${parts.join(" and ")}. Write a session that fits that, as demanding as the circumstances allow. Say in the opening what you changed.`;
-}
-
-export async function writeBrief(creds: Credentials, ctx: BriefContext): Promise<Brief> {
+export async function writeNote(creds: Credentials, ctx: BriefContext): Promise<Note> {
   const client = makeClient(creds);
   const response = await client.messages.parse({
     model: "claude-opus-5-5",
@@ -104,7 +83,7 @@ export async function writeBrief(creds: Credentials, ctx: BriefContext): Promise
     messages: [
       {
         role: "user",
-        content: `Write today's brief.\n\n<today>\n${JSON.stringify(
+        content: `Write today's note.\n\n<today>\n${JSON.stringify(
           {
             date: ctx.date,
             weekday: ctx.weekday,
@@ -116,6 +95,8 @@ export async function writeBrief(creds: Credentials, ctx: BriefContext): Promise
             ...(ctx.watch_today.length ? { already_done_today_from_watch: ctx.watch_today } : {}),
             ...(ctx.maintenance ? { maintenance: ctx.maintenance } : {}),
             calories_this_week: ctx.week_budget,
+            todays_session: ctx.session_today,
+            coming_up: ctx.coming_up,
             streak_days: ctx.streak,
             consecutive_misses_before_today: ctx.misses_before_today,
             emergency_floors_used_this_week: ctx.floors_this_week,
@@ -124,17 +105,13 @@ export async function writeBrief(creds: Credentials, ctx: BriefContext): Promise
           1,
         )}\n</today>\n\n<last_7_days>\n${
           ctx.history.length ? JSON.stringify(ctx.history, null, 1) : "No history yet. This is their first day."
-        }\n</last_7_days>${
-          ctx.past_training
-            ? `\n\n<past_training_log>\n${JSON.stringify(ctx.past_training, null, 1)}\n</past_training_log>`
-            : ""
-        }${swapNote(ctx.swap)}`,
+        }\n</last_7_days>`,
       },
     ],
-    output_config: { effort: "medium", format: zodOutputFormat(BriefSchema) },
+    output_config: { effort: "medium", format: zodOutputFormat(NoteSchema) },
   });
-  if (response.stop_reason === "refusal") throw new RefusedError("The coach declined to write the brief.");
-  if (!response.parsed_output) throw new Error(`No brief (stop_reason: ${response.stop_reason})`);
+  if (response.stop_reason === "refusal") throw new RefusedError("The coach declined to write the note.");
+  if (!response.parsed_output) throw new Error(`No note (stop_reason: ${response.stop_reason})`);
   return response.parsed_output;
 }
 

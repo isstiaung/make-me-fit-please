@@ -1,0 +1,102 @@
+// The training plan as a queue. Sessions come in a fixed order; each is planned on the next
+// training day (Settings, Training) and stays first in line until it is done. Skipping a day
+// moves everything back by one training day; training on a rest day pulls everything forward.
+// Pure, so it is tested without a database.
+import type { PlannedSession, Training } from "./config";
+import { addDays } from "./streak";
+
+export const REST = "rest";
+
+/** What one past day's plan was, and whether it was done. */
+export type PlanRecord = { date: string; key: string | null; done: boolean };
+
+const weekdayOf = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
+export const isTrainingDay = (training: Training, date: string) => training.days.includes(weekdayOf(date));
+
+export function sessionByKey(training: Training, key: string): PlannedSession | null {
+  return training.sessions.find((s) => s.key === key) ?? null;
+}
+
+/**
+ * How far through the order the person is: the number of sessions from the order done before `date`.
+ * Optional sessions, rest days and plans from before the queue (no key) do not count.
+ */
+export function position(training: Training, records: PlanRecord[], date: string): number {
+  return records.filter((r) => r.date < date && r.done && r.key != null && training.order.includes(r.key)).length;
+}
+
+/** The session at a position in the order; the order repeats. */
+export const atPosition = (training: Training, n: number): string => training.order[n % training.order.length];
+
+/** Which time round the order a position is in, from 1. */
+export const roundOf = (training: Training, n: number): number => Math.floor(n / training.order.length) + 1;
+
+/** The plan a day gets when it is first opened: the next session on a training day, rest otherwise. */
+export function firstPlan(training: Training, date: string, n: number): string {
+  return isTrainingDay(training, date) ? atPosition(training, n) : REST;
+}
+
+export type AheadDay = { date: string; key: string; title: string; place: PlannedSession["place"]; minutes: number; round: number | null };
+
+/**
+ * The days after `date`, each with the session it will get if nothing changes. `todayKey` is
+ * the plan already on `date`: when it is the next session in the order, the days after start
+ * from the one after it, on the expectation that today's gets done.
+ */
+export function ahead(training: Training, date: string, n: number, todayKey: string | null, days = 14): AheadDay[] {
+  let next = todayKey != null && todayKey === atPosition(training, n) ? n + 1 : n;
+  const out: AheadDay[] = [];
+  for (let i = 1; i <= days; i++) {
+    const d = addDays(date, i);
+    const training_day = isTrainingDay(training, d);
+    const key = training_day ? atPosition(training, next) : REST;
+    const session = sessionByKey(training, key);
+    out.push({
+      date: d,
+      key,
+      title: session?.title ?? key,
+      place: session?.place ?? "anywhere",
+      minutes: session?.minutes ?? 0,
+      round: training_day ? roundOf(training, next) : null,
+    });
+    if (training_day) next++;
+  }
+  return out;
+}
+
+/**
+ * What a day's plan can be changed to: the next session in the order (when the day has
+ * something else), rest (when it has a session), and each optional session.
+ */
+export function choices(training: Training, n: number, current: string | null): string[] {
+  const next = atPosition(training, n);
+  return [next, REST, ...training.optional].filter((key, i, all) => key !== current && all.indexOf(key) === i && sessionByKey(training, key));
+}
+
+/** Checks a plan saved in Settings; returns a sentence saying what is wrong, or null. */
+export function trainingProblem(t: Training): string | null {
+  if (!Array.isArray(t?.days) || !t.days.length || t.days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) return "Pick at least one training day.";
+  if (!Array.isArray(t.sessions) || !t.sessions.length || t.sessions.length > 20) return "The plan needs 1 to 20 sessions.";
+  const keys = new Set(t.sessions.map((s) => s?.key));
+  if (keys.size !== t.sessions.length) return "Every session needs its own key.";
+  if (!keys.has(REST)) return "The plan needs a rest-day session.";
+  if (!Array.isArray(t.order) || !t.order.length || t.order.some((k) => !keys.has(k) || k === REST)) return "The order must list sessions from the plan, and not the rest day.";
+  if (!Array.isArray(t.optional) || t.optional.some((k) => !keys.has(k) || k === REST)) return "Optional sessions must come from the plan.";
+  for (const s of t.sessions) {
+    if (typeof s.title !== "string" || !s.title.trim() || s.title.length > 60) return "Every session needs a name up to 60 characters.";
+    if (!["gym", "home", "park", "anywhere"].includes(s.place)) return `${s.title}: the place must be gym, home, park or anywhere.`;
+    if (!Number.isInteger(s.minutes) || s.minutes < 5 || s.minutes > 180) return `${s.title}: minutes must be 5 to 180.`;
+    if (!Array.isArray(s.exercises) || !s.exercises.length || s.exercises.length > 15) return `${s.title}: needs 1 to 15 exercises.`;
+    for (const e of s.exercises) {
+      const ok =
+        typeof e?.name === "string" && e.name.trim() && e.name.length <= 60 &&
+        Number.isInteger(e.sets) && e.sets >= 1 && e.sets <= 10 &&
+        typeof e.target === "string" && e.target.length <= 60 &&
+        typeof e.note === "string" && e.note.length <= 200 &&
+        Number.isInteger(e.rest_seconds) && e.rest_seconds >= 0 && e.rest_seconds <= 600 &&
+        (e.add_kg == null || (typeof e.add_kg === "number" && e.add_kg > 0 && e.add_kg <= 20));
+      if (!ok) return `${s.title}: every exercise needs a name, 1 to 10 sets, a target and a rest of up to 10 minutes.`;
+    }
+  }
+  return null;
+}
