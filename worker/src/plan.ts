@@ -3,7 +3,9 @@
 // moves everything back by one training day; training on a rest day pulls everything forward.
 // Pure, so it is tested without a database.
 import type { PlannedExercise, PlannedSession, Training } from "./config";
+import { KINDS } from "./library";
 import { addDays } from "./streak";
+import { SET_TYPES } from "./workouts";
 
 export const REST = "rest";
 
@@ -18,11 +20,17 @@ export function sessionByKey(training: Training, key: string): PlannedSession | 
 }
 
 /**
- * How far through the order the person is: the number of sessions from the order done before `date`.
- * Optional sessions, rest days and plans from before the queue (no key) do not count.
+ * How far through the order the person is: the number of sessions from the order done, in turn, before
+ * `date`. Only the session that was next counts; another routine done instead (even one from
+ * the order) leaves the order where it was. Rest days and plans from before the queue (no key)
+ * do not count.
  */
 export function position(training: Training, records: PlanRecord[], date: string): number {
-  return records.filter((r) => r.date < date && r.done && r.key != null && training.order.includes(r.key)).length;
+  let n = 0;
+  for (const r of [...records].sort((a, b) => a.date.localeCompare(b.date))) {
+    if (r.date < date && r.done && r.key != null && r.key === atPosition(training, n)) n++;
+  }
+  return n;
 }
 
 /** The session at a position in the order; the order repeats. */
@@ -102,7 +110,7 @@ export function choices(training: Training, n: number, current: string | null): 
 /** Checks a plan saved in Settings; returns a sentence saying what is wrong, or null. */
 export function trainingProblem(t: Training): string | null {
   if (!Array.isArray(t?.days) || !t.days.length || t.days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) return "Pick at least one training day.";
-  if (!Array.isArray(t.sessions) || !t.sessions.length || t.sessions.length > 20) return "The plan needs 1 to 20 sessions.";
+  if (!Array.isArray(t.sessions) || !t.sessions.length || t.sessions.length > 40) return "The plan needs 1 to 40 routines.";
   const keys = new Set(t.sessions.map((s) => s?.key));
   if (keys.size !== t.sessions.length) return "Every session needs its own key.";
   if (!keys.has(REST)) return "The plan needs a rest-day session.";
@@ -113,20 +121,23 @@ export function trainingProblem(t: Training): string | null {
     if (!["gym", "home", "park", "anywhere"].includes(s.place)) return `${s.title}: the place must be gym, home, park or anywhere.`;
     if (s.week != null && (typeof s.week !== "string" || s.week.length > 10)) return `${s.title}: the week must be a short label.`;
     if (!Number.isInteger(s.minutes) || s.minutes < 5 || s.minutes > 180) return `${s.title}: minutes must be 5 to 180.`;
-    if (!Array.isArray(s.exercises) || !s.exercises.length || s.exercises.length > 15) return `${s.title}: needs 1 to 15 exercises.`;
+    if (!Array.isArray(s.exercises) || !s.exercises.length || s.exercises.length > 20) return `${s.title}: needs 1 to 20 exercises.`;
     for (const e of s.exercises) {
       const ok =
         typeof e?.name === "string" && e.name.trim() && e.name.length <= 60 &&
-        Number.isInteger(e.sets) && e.sets >= 1 && e.sets <= 10 &&
+        Number.isInteger(e.sets) && e.sets >= 1 && e.sets <= 15 &&
+        (e.id == null || (typeof e.id === "string" && e.id.length <= 80)) &&
+        (e.kind == null || KINDS.includes(e.kind)) &&
+        (e.types == null || (Array.isArray(e.types) && e.types.length <= 15 && e.types.every((x) => SET_TYPES.includes(x)))) &&
         typeof e.target === "string" && e.target.length <= 60 &&
         typeof e.note === "string" && e.note.length <= 200 &&
         Number.isInteger(e.rest_seconds) && e.rest_seconds >= 0 && e.rest_seconds <= 600 &&
         (e.add_kg == null || (typeof e.add_kg === "number" && e.add_kg > 0 && e.add_kg <= 20)) &&
         (e.ramp == null ||
           (typeof e.ramp === "object" &&
-            (e.ramp.sets == null || (Array.isArray(e.ramp.sets) && e.ramp.sets.length <= 12 && e.ramp.sets.every((n) => Number.isInteger(n) && n >= 1 && n <= 10))) &&
+            (e.ramp.sets == null || (Array.isArray(e.ramp.sets) && e.ramp.sets.length <= 12 && e.ramp.sets.every((n) => Number.isInteger(n) && n >= 1 && n <= 15))) &&
             (e.ramp.target == null || (Array.isArray(e.ramp.target) && e.ramp.target.length <= 12 && e.ramp.target.every((t) => typeof t === "string" && t.length <= 60)))));
-      if (!ok) return `${s.title}: every exercise needs a name, 1 to 10 sets, a target and a rest of up to 10 minutes.`;
+      if (!ok) return `${s.title}: every exercise needs a name, 1 to 15 sets, a target and a rest of up to 10 minutes.`;
     }
   }
   return null;

@@ -1,6 +1,7 @@
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { RefusedError, type Credentials, makeClient } from "./claude";
+import type { SessionExercise } from "./workouts";
 
 /** What the coach writes each morning. The session itself comes from the plan (plan.ts), never from the coach. */
 export const NoteSchema = z.object({
@@ -21,8 +22,17 @@ export type Note = z.infer<typeof NoteSchema>;
  */
 export type Brief = Note & {
   key?: string;
-  session: { title: string; place: "gym" | "home" | "park" | "anywhere"; minutes: number; exercises: { name: string; sets: number; target: string; rest_seconds: number; note: string; add_kg?: number }[] };
+  /**
+   * The sets the plan asked for, fixed when the plan was set, so changing the workout while
+   * doing it never changes what a full day needs. Missing on older plans, where
+   * the session's own sets are the count.
+   */
+  planned_sets?: number;
+  session: { title: string; place: "gym" | "home" | "park" | "anywhere"; minutes: number; exercises: SessionExercise[] };
 };
+
+/** The sets a day's plan asks for, for the full-day rule. */
+export const plannedSets = (b: Brief): number => b.planned_sets ?? b.session.exercises.reduce((n, e) => n + e.sets, 0);
 
 const SYSTEM = `(These instructions were written about one person, and are removed.)`;
 

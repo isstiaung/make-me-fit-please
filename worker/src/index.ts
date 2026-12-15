@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
-import { writeNote, type Brief } from "./brief";
+import { plannedSets, writeNote, type Brief } from "./brief";
 import { ahead, choices, firstPlan, position, roundOf, atPosition, REST, sessionAt, sessionByKey, type PlanRecord } from "./plan";
 import { aimFor } from "./progression";
 import { estimateFood, RefusedError, type FoodImage } from "./claude";
@@ -12,6 +12,8 @@ import { hevyRoutes } from "./hevy";
 import { renderTestsPage, TEST_KEYS } from "./checklist";
 import { daySupplements, dosesLine, supplementRoutes, SUPPLEMENTS_SINCE } from "./supplements";
 import { applyActivities, historyRoutes } from "./history";
+import { workoutRoutes } from "./workoutRoutes";
+import { resolveId } from "./library";
 import { doorState, guessesLeft, passValue, PIN_MAX_WRONG, type DoorState, PIN_COOKIE, PIN_REMEMBER_DAYS, PIN_WINDOW_MINUTES, readCookie, renderPinPage, sameText } from "./pin";
 import { maintenanceState } from "./maintenance";
 import { profileRoutes } from "./profile";
@@ -225,7 +227,7 @@ app.get("/r/:token", async (c) => {
     db.prepare("SELECT date, weight_kg, day_type FROM day WHERE date >= ?").bind(from),
     db.prepare("SELECT date, SUM(protein_g) AS protein_g FROM food_entry WHERE date >= ? GROUP BY date").bind(from),
     db.prepare("SELECT date, body FROM brief WHERE date >= ?").bind(from),
-    db.prepare("SELECT date, COUNT(*) AS n FROM session_set WHERE date >= ? GROUP BY date").bind(from),
+    db.prepare("SELECT date, COUNT(*) AS n FROM session_set WHERE date >= ? AND set_type IS NOT 'warmup' GROUP BY date").bind(from),
     db.prepare("SELECT effective_from, protein_g FROM target_set ORDER BY effective_from"),
     db.prepare("SELECT weight_kg FROM day WHERE weight_kg IS NOT NULL ORDER BY date LIMIT 1"),
     db.prepare("SELECT date, key FROM habit_tick WHERE date >= ?").bind(from),
@@ -255,7 +257,7 @@ app.get("/r/:token", async (c) => {
       protein_g: Math.round(foodBy.get(d) ?? 0),
       protein_target: targetFor(d),
       sets_done: setsBy.get(d) ?? 0,
-      sets_planned: brief ? brief.session.exercises.reduce((n, e) => n + e.sets, 0) : 0,
+      sets_planned: brief ? plannedSets(brief) : 0,
       session: brief?.session.title ?? null,
       habits_done: habitsDone.get(d) ?? 0,
       habits_total: cfg.get("habits", d).length,
@@ -297,7 +299,16 @@ app.use("/v1/day/:date/*", async (c, next) => {
   await next();
 });
 
-type SetRow = { exercise_idx: number; set_idx: number; reps: number | null; weight_kg: number | null };
+type SetRow = {
+  exercise_idx: number;
+  set_idx: number;
+  reps: number | null;
+  weight_kg: number | null;
+  set_type: string | null;
+  seconds: number | null;
+  distance_m: number | null;
+  took_seconds: number | null;
+};
 
 // Days are judged in the user's timezone. A day can be closed or changed until the end of the next day.
 const TIME_ZONE = "Asia/Kolkata";
@@ -306,10 +317,15 @@ const TIME_ZONE = "Asia/Kolkata";
 const dateKey = (at: Date): string => new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }).format(at);
 const todayKey = (): string => dateKey(new Date());
 
+/**
+ * Sets toward a full day: every ticked set of the plan's workout except warm-ups, against the
+ * sets the plan asked for. Swapping or adding exercises mid-workout still counts; removing some
+ * means making the sets up elsewhere.
+ */
 function sessionProgress(brief: Brief | null, rows: SetRow[], rules: Rules) {
-  const planned = brief ? brief.session.exercises.reduce((n, e) => n + e.sets, 0) : 0;
+  const planned = brief ? plannedSets(brief) : 0;
   const done = brief
-    ? rows.filter((r) => r.set_idx < (brief.session.exercises[r.exercise_idx]?.sets ?? 0)).length
+    ? rows.filter((r) => r.set_type !== "warmup" && r.set_idx < (brief.session.exercises[r.exercise_idx]?.sets ?? 0)).length
     : 0;
   return { done, planned, needed_for_full: setsNeededForFull(planned, rules) };
 }
@@ -336,14 +352,14 @@ function coachFailure(error: unknown): { error: string; status: 422 | 429 | 502 
 async function planRecords(db: D1Database, cfg: Config, before: string): Promise<PlanRecord[]> {
   const [briefs, counts, types] = await db.batch([
     db.prepare("SELECT date, body FROM brief WHERE date < ?").bind(before),
-    db.prepare("SELECT date, COUNT(*) AS n FROM session_set WHERE date < ? GROUP BY date").bind(before),
+    db.prepare("SELECT date, COUNT(*) AS n FROM session_set WHERE date < ? AND set_type IS NOT 'warmup' GROUP BY date").bind(before),
     db.prepare("SELECT date, day_type FROM day WHERE date < ? AND day_type IS NOT NULL").bind(before),
   ]);
   const setsOn = new Map((counts.results as { date: string; n: number }[]).map((r) => [r.date, r.n]));
   const typeOn = new Map((types.results as { date: string; day_type: string }[]).map((r) => [r.date, r.day_type]));
   return (briefs.results as { date: string; body: string }[]).map((r) => {
     const b = JSON.parse(r.body) as Brief;
-    const planned = b.session.exercises.reduce((n, e) => n + e.sets, 0);
+    const planned = plannedSets(b);
     const done = typeOn.get(r.date) === "full" || (planned > 0 && (setsOn.get(r.date) ?? 0) >= setsNeededForFull(planned, cfg.get("rules", r.date)));
     return { date: r.date, key: b.key ?? null, done };
   });
@@ -372,7 +388,8 @@ async function ensurePlan(db: D1Database, date: string): Promise<void> {
   const key = firstPlan(training, date, n);
   const session = sessionByKey(training, key);
   if (!session) return;
-  const body: Brief = { key, session: sessionCopy(session, roundOf(training, n)), opening: "", focus: "", protein_plan: "" };
+  const copy = sessionCopy(session, roundOf(training, n));
+  const body: Brief = { key, session: copy, planned_sets: copy.exercises.reduce((sum, e) => sum + e.sets, 0), opening: "", focus: "", protein_plan: "" };
   // OR IGNORE: two requests opening the day at once give it one plan.
   await db.prepare("INSERT OR IGNORE INTO brief (date, body) VALUES (?, ?)").bind(date, JSON.stringify(body)).run();
   await applyActivities(db, date, todayKey());
@@ -404,7 +421,7 @@ async function loadDay(db: D1Database, date: string) {
     db.prepare("SELECT date, day_type FROM day WHERE day_type IS NOT NULL AND date <= ? AND date >= ?").bind(addDays(weekStart(date), 6), programStart),
     db.prepare("SELECT body FROM brief WHERE date = ?").bind(date),
     db
-      .prepare("SELECT exercise_idx, set_idx, reps, weight_kg FROM session_set WHERE date = ? ORDER BY exercise_idx, set_idx")
+      .prepare("SELECT exercise_idx, set_idx, reps, weight_kg, set_type, seconds, distance_m, took_seconds FROM session_set WHERE date = ? ORDER BY exercise_idx, set_idx")
       .bind(date),
     db.prepare("SELECT key FROM habit_tick WHERE date = ?").bind(date),
     db.prepare("SELECT date, SUM(kcal) AS kcal FROM food_entry WHERE date >= ? AND date <= ? GROUP BY date").bind(monday, sunday),
@@ -417,6 +434,13 @@ async function loadDay(db: D1Database, date: string) {
   const doseRows = await db.prepare("SELECT moment, supplement, status FROM supplement_dose WHERE date = ?").bind(date).all<{ moment: string; supplement: string; status: string }>();
   const skipRows = await db.prepare("SELECT thing FROM skip WHERE date = ?").bind(date).all<{ thing: string }>();
   const skippedThings = new Set(skipRows.results.map((r) => r.thing));
+  const extraRows = await db
+    .prepare(
+      `SELECT w.id, w.title, w.started_at, w.finished_at, (SELECT COUNT(*) FROM extra_set s WHERE s.workout_id = w.id) AS sets
+       FROM extra_workout w WHERE w.date = ? ORDER BY w.created_at`,
+    )
+    .bind(date)
+    .all<{ id: string; title: string; started_at: string | null; finished_at: string | null; sets: number }>();
   const dayActivities = await db
     .prepare("SELECT id, type, title, started_at, minutes, distance_m FROM activity WHERE date = ? ORDER BY started_at")
     .bind(date)
@@ -446,7 +470,11 @@ async function loadDay(db: D1Database, date: string) {
     (types.results as { date: string; day_type: DayType }[]).map((r) => [r.date, r.day_type]),
   );
   const briefRow = brief.results[0] as { body: string } | undefined;
-  const parsedBrief = briefRow ? (JSON.parse(briefRow.body) as Brief) : null;
+  const storedBrief = briefRow ? (JSON.parse(briefRow.body) as Brief) : null;
+  // Each exercise named with its library entry, so the app can show its photo (older plans name them only).
+  const parsedBrief = storedBrief
+    ? { ...storedBrief, session: { ...storedBrief.session, exercises: storedBrief.session.exercises.map((e) => ({ ...e, id: resolveId(e.name, e.id) })) } }
+    : null;
   const setRows = sets.results as SetRow[];
   // What the person did the last time the person logged each of today's exercises in this app.
   const names = [...new Set((parsedBrief?.session.exercises ?? []).map((e) => e.name))];
@@ -599,6 +627,8 @@ async function loadDay(db: D1Database, date: string) {
       days: training.days,
     },
     session_progress: progress,
+    /** Workouts done besides the plan. They never count toward closing the day. */
+    extras: extraRows.results.map((w) => ({ id: w.id, title: w.title, sets: w.sets, status: w.finished_at ? "finished" : w.started_at ? "active" : "planned" })),
     weight_avg_7d: avg,
     weight_days_in_avg: recent.length,
     /** What the watch recorded on this day: runs, walks, games. */
@@ -880,7 +910,7 @@ app.post("/v1/day/:date/brief", async (c) => {
       sleep_hours: dayBy.get(d)?.sleep_hours ?? null,
       lights_out: dayBy.get(d)?.lights_out ?? null,
       sets_done: setsBy.get(d)?.length ?? 0,
-      sets_planned: briefBy.get(d)?.session.exercises.reduce((n, e) => n + e.sets, 0) ?? 0,
+      sets_planned: briefBy.get(d) ? plannedSets(briefBy.get(d)!) : 0,
       logged: describe(setsBy.get(d) ?? []),
       from_watch: describeWatched(d),
     });
@@ -941,12 +971,15 @@ app.post("/v1/day/:date/plan", async (c) => {
   if (day.day_type) return c.json({ error: "This day is already closed. Reopen it before changing the plan." }, 409);
   if (typeof body?.key !== "string") return c.json({ error: "Say which session." }, 400);
   if (body.key === day.plan.key) return c.json(day);
-  if (!day.plan.choices.some((choice) => choice.key === body.key)) return c.json({ error: "That session is not one of today's choices." }, 409);
   const cfg = await Config.load(c.env.DB);
+  // Today's choices, or any routine in the library done instead (it does not move the order).
+  const isRoutine = body.key !== REST && sessionByKey(cfg.get("training", date), body.key) != null;
+  if (!day.plan.choices.some((choice) => choice.key === body.key) && !isRoutine) return c.json({ error: "That session is not one of today's choices." }, 409);
   const session = sessionByKey(cfg.get("training", date), body.key)!;
   const block = day.plan.round;
   const note = day.brief ? { opening: day.brief.opening, focus: day.brief.focus, protein_plan: day.brief.protein_plan } : { opening: "", focus: "", protein_plan: "" };
-  const next: Brief = { ...note, key: body.key, session: sessionCopy(session, block) };
+  const copy = sessionCopy(session, block);
+  const next: Brief = { ...note, key: body.key, session: copy, planned_sets: copy.exercises.reduce((sum, e) => sum + e.sets, 0) };
   await c.env.DB.batch([
     c.env.DB.prepare(
       "INSERT INTO brief (date, body) VALUES (?, ?) ON CONFLICT (date) DO UPDATE SET body = excluded.body, created_at = datetime('now')",
@@ -1228,6 +1261,7 @@ app.route("/v1", settingsRoutes({ todayKey }));
 app.route("/v1", profileRoutes({ todayKey }));
 app.route("/v1", supplementRoutes({ todayKey }));
 app.route("/v1", historyRoutes({ dateOf: dateKey, today: todayKey }));
+app.route("/v1", workoutRoutes({ todayKey, loadDay, reopenIfUnearned, ensurePlan }));
 app.route("/v1", progressRoutes({ todayKey, coachFailure }));
 
 export default app;

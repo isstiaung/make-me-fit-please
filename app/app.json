@@ -87,7 +87,8 @@
           "enforceContrast": false,
           "barStyle": "light"
         }
-      ]
+      ],
+      "expo-image"
     ]
   }
 }

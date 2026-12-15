@@ -48,6 +48,14 @@ export function adjustRest(bySeconds: number) {
   emit();
 }
 
+/** Changes what the rest says comes next, keeping its time. */
+export function relabelRest(label: string) {
+  if (!rest || rest.label === label) return;
+  rest = { ...rest, label };
+  arm();
+  emit();
+}
+
 export function stopRest() {
   rest = null;
   arm();

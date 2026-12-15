@@ -9,7 +9,10 @@ export type Tab = "home" | "train" | "eat" | "progress" | "you";
  * workouts   every past workout; opens over a tab
  * exercises  every exercise on record; opens over a tab
  * workout    one workout, set by set; returns to whatever opened it
- * exercise   one exercise over time; returns to whatever opened it
+ * exercise   one exercise: photos, muscles, how to, and its history; returns to whatever opened it
+ * player     the workout being done, full screen; closing it minimises it to a bar over the tabs
+ * routine    one routine to edit, or a new one (key null); returns to whatever opened it
+ * analytics  sets per muscle and weekly training; opens over a tab
  */
 export type Screen =
   | { name: "tabs"; tab: Tab }
@@ -17,7 +20,10 @@ export type Screen =
   | { name: "workouts"; from: Tab }
   | { name: "exercises"; from: Tab }
   | { name: "workout"; id: string; back: Screen }
-  | { name: "exercise"; exercise: string; back: Screen };
+  | { name: "exercise"; exercise: string; id?: string | null; back: Screen }
+  | { name: "player"; date: string; wid: string; back: Screen }
+  | { name: "routine"; key: string | null; back: Screen }
+  | { name: "analytics"; from: Tab };
 
 export type SettingsSection = "targets" | "goal" | "program" | "training" | "checklist" | "habits" | "supplements" | "reminders" | "coach" | "rules" | "backup";
 
@@ -26,7 +32,7 @@ export const START: Screen = { name: "tabs", tab: "home" };
 /** The tab underneath whatever is open. */
 export function tabOf(screen: Screen): Tab {
   if (screen.name === "tabs") return screen.tab;
-  if (screen.name === "workout" || screen.name === "exercise") return tabOf(screen.back);
+  if (screen.name === "workout" || screen.name === "exercise" || screen.name === "player" || screen.name === "routine") return tabOf(screen.back);
   return screen.from;
 }
 
@@ -42,7 +48,12 @@ export const openWorkouts = (screen: Screen): Screen => ({ name: "workouts", fro
 export const openExercises = (screen: Screen): Screen => ({ name: "exercises", from: tabOf(screen) });
 /** A workout and an exercise link to each other, so each remembers where it was opened from. */
 export const openWorkout = (screen: Screen, id: string): Screen => ({ name: "workout", id, back: screen });
-export const openExercise = (screen: Screen, exercise: string): Screen => ({ name: "exercise", exercise, back: screen });
+export const openExercise = (screen: Screen, exercise: string, id: string | null = null): Screen => ({ name: "exercise", exercise, id, back: screen });
+/** The workout screen. Opening it again from itself (a second tap) changes nothing. */
+export const openPlayer = (screen: Screen, date: string, wid: string): Screen =>
+  screen.name === "player" ? screen : { name: "player", date, wid, back: screen };
+export const openRoutine = (screen: Screen, key: string | null): Screen => ({ name: "routine", key, back: screen });
+export const openAnalytics = (screen: Screen): Screen => ({ name: "analytics", from: tabOf(screen) });
 
 /**
  * Android's back button, and every on-screen back arrow: a workout or exercise returns to what
@@ -50,7 +61,7 @@ export const openExercise = (screen: Screen, exercise: string): Screen => ({ nam
  * hands the press back to Android (null), which leaves the app.
  */
 export function back(screen: Screen): Screen | null {
-  if (screen.name === "workout" || screen.name === "exercise") return screen.back;
+  if (screen.name === "workout" || screen.name === "exercise" || screen.name === "player" || screen.name === "routine") return screen.back;
   if (screen.name === "settings" && screen.section) return { name: "settings", from: screen.from };
   if (screen.name !== "tabs") return { name: "tabs", tab: screen.from };
   if (screen.tab !== "home") return START;

@@ -3,6 +3,9 @@ const APP_TOKEN = process.env.EXPO_PUBLIC_APP_TOKEN ?? "";
 
 export const isConfigured = Boolean(API_URL && APP_TOKEN);
 
+/** A library exercise's photo: 0 is the start position, 1 the end. Served as a public static file. */
+export const exerciseImage = (id: string, n: 0 | 1) => `${API_URL}/exercises/${encodeURIComponent(id)}/${n}.jpg`;
+
 export type FoodEntry = {
   id: number;
   description: string;
@@ -33,8 +36,98 @@ export type PlannedExercise = {
   rest_seconds?: number;
   add_kg?: number;
   ramp?: { sets?: number[]; target?: string[] };
+  /** The library exercise; older plans match by name. */
+  id?: string | null;
+  kind?: ExerciseKind;
+  types?: SetType[];
 };
-export type PlannedSession = { key: string; title: string; place: "gym" | "home" | "park" | "anywhere"; minutes: number; week?: string; exercises: PlannedExercise[] };
+
+export type Muscle =
+  | "chest" | "shoulders" | "triceps" | "biceps" | "forearms" | "lats" | "middle_back" | "traps" | "lower_back"
+  | "abdominals" | "glutes" | "quadriceps" | "hamstrings" | "calves" | "adductors" | "abductors" | "neck";
+export type Equipment = "dumbbell" | "barbell" | "kettlebell" | "band" | "bench" | "pullup_bar" | "machine" | "cable" | "ball" | "other";
+/** weight_reps: kg and reps. reps: bodyweight. duration: a hold, timed. cardio: time and distance. */
+export type ExerciseKind = "weight_reps" | "reps" | "duration" | "cardio";
+export type SetType = "normal" | "warmup" | "drop" | "failure";
+export type Place = "gym" | "home" | "park" | "anywhere";
+export type Kit = Record<Place, Equipment[]>;
+export type LibraryExercise = {
+  id: string;
+  name: string;
+  kind: ExerciseKind;
+  equipment: Equipment[];
+  primary: Muscle[];
+  secondary: Muscle[];
+  category: string;
+  level: string;
+  mechanic: "compound" | "isolation" | null;
+  instructions: string[];
+  /** 2 when it has start and end photos. */
+  images: number;
+  custom?: boolean;
+};
+
+export type LoggedSet = {
+  exercise_idx: number;
+  set_idx: number;
+  exercise_name: string;
+  exercise_id: string | null;
+  set_type: SetType;
+  reps: number | null;
+  weight_kg: number | null;
+  seconds: number | null;
+  distance_m: number | null;
+  took_seconds: number | null;
+};
+export type WorkoutExercise = PlannedExercise & {
+  rest_seconds: number;
+  id: string | null;
+  kind: ExerciseKind;
+  info: { id: string; primary: Muscle[]; secondary: Muscle[]; equipment: Equipment[]; images: number } | null;
+};
+export type PastSet = WorkoutSet & { set_type?: SetType };
+/** A workout as the workout screen shows it. Built by the backend (workoutRoutes.ts). */
+export type LiveWorkout = {
+  /** "plan" for the day's planned session, or an extra workout's id. */
+  id: string;
+  date: string;
+  title: string;
+  place: Place;
+  is_plan: boolean;
+  routine_key: string | null;
+  routine_title: string | null;
+  changed_from_routine: boolean;
+  status: "planned" | "active" | "finished";
+  locked: boolean;
+  started_at: string | null;
+  finished_at: string | null;
+  elapsed_seconds: number;
+  exercises: WorkoutExercise[];
+  sets: LoggedSet[];
+  /** Aligned with exercises: the last time each was done, here or in Hevy. */
+  previous: ({ date: string; sets: PastSet[] } | null)[];
+  aims: (Aim | null)[];
+  progress: { done: number; planned: number; needed_for_full: number } | null;
+};
+export type NewExercise = { name: string; id?: string | null; kind?: ExerciseKind; sets?: number; target?: string; rest_seconds?: number; note?: string };
+export type WorkoutOp =
+  | { op: "set"; exercise: number; set: number; done: boolean; reps?: number | null; weight_kg?: number | null; seconds?: number | null; distance_m?: number | null; took_seconds?: number | null }
+  | { op: "add_set"; exercise: number }
+  | { op: "remove_set"; exercise: number; set: number }
+  | { op: "set_type"; exercise: number; set: number; type: SetType }
+  | { op: "add_exercise"; exercise: NewExercise; at?: number }
+  | { op: "remove_exercise"; exercise: number }
+  | { op: "replace_exercise"; exercise: number; with: NewExercise }
+  | { op: "move_exercise"; exercise: number; to: number }
+  | { op: "rest"; exercise: number; seconds: number }
+  | { op: "note"; exercise: number; note: string };
+export type WorkoutReply = { day: Day; workout: LiveWorkout | null };
+export type Analytics = {
+  weeks: { week_start: string; workouts: number; sets: number; volume_kg: number; minutes: number; muscles: Record<Muscle, number> }[];
+  last_7_days: Record<Muscle, number>;
+  last_30_days: Record<Muscle, number>;
+};
+export type PlannedSession = { key: string; title: string; place: Place; minutes: number; week?: string; exercises: PlannedExercise[] };
 
 /**
  * A day's plan: the session from the training plan and the coach's note, which is empty until
@@ -133,6 +226,8 @@ export type Day = {
   brief: Brief | null;
   session_sets: { exercise_idx: number; set_idx: number; reps: number | null; weight_kg: number | null }[];
   session_progress: { done: number; planned: number; needed_for_full: number };
+  /** Workouts done besides the plan. They never count toward closing the day. */
+  extras: { id: string; title: string; sets: number; status: "planned" | "active" | "finished" }[];
   /** elapsed_seconds is measured by the backend at the moment it answered. */
   workout: { status: "planned" | "active" | "finished"; started_at: string | null; finished_at: string | null; elapsed_seconds: number };
   /** Aligned with the brief's exercises: the last time each was logged in this app. */
@@ -258,6 +353,9 @@ export type Settings = {
   checklist: ChecklistDef[];
   reminders: Reminders;
   training: Training;
+  kit: Kit;
+  /** Exercises in each routine that need equipment its place lacks, keyed by routine. */
+  kit_flags: Record<string, { index: number; name: string; missing: string[] }[]>;
   program: { start: string; maintenance_from: string | null; maintenance_hold_kg: number | null };
   program_started: boolean;
   phase: ProgramPhase;
@@ -286,7 +384,7 @@ export type ProfileData = {
   recent: WorkoutSummary[];
 };
 
-export type WorkoutSummary = { id: string; date: string; title: string; exercises: number; sets: number; volume_kg: number; source: "hevy" | "app" | "watch" };
+export type WorkoutSummary = { id: string; date: string; title: string; exercises: number; sets: number; volume_kg: number; source: "hevy" | "app" | "extra" | "watch" };
 /** A set that beat the best the person had ever done for that exercise. */
 export type RecordEvent = { exercise: string; date: string; workout_id: string; set: WorkoutSet; previous: WorkoutSet };
 export type Recap = {
@@ -309,14 +407,14 @@ export type Recap = {
 };
 export type WatchActivity = { id: string; type: string; title?: string; started_at: string; ended_at: string; distance_m: number | null; source?: string };
 export type WorkoutSet = { weight_kg: number | null; reps: number | null; seconds: number | null; distance_m?: number | null };
-export type Workout = Omit<WorkoutSummary, "exercises"> & { exercises: { name: string; sets: WorkoutSet[] }[]; records: RecordEvent[] };
-export type ExerciseSummary = { name: string; sessions: number; last_done: string };
+export type Workout = Omit<WorkoutSummary, "exercises"> & { exercises: { name: string; id?: string | null; sets: PastSet[] }[]; records: RecordEvent[]; minutes?: number | null };
+export type ExerciseSummary = { name: string; id: string | null; sessions: number; last_done: string };
 export type ExerciseSeries = {
   name: string;
   /** What the exercise is charted by: load when it is ever loaded, otherwise reps, otherwise time. */
   measure: "weight_kg" | "reps" | "seconds";
   /** One per session, oldest first: the best set of that session. */
-  points: { date: string; workout_id: string; weight_kg: number | null; reps: number | null; seconds: number | null; sets: number; volume_kg: number }[];
+  points: { date: string; workout_id: string; weight_kg: number | null; reps: number | null; seconds: number | null; sets: number; volume_kg: number; e1rm_kg: number | null }[];
 };
 
 export type CalendarMonth = {
@@ -343,13 +441,29 @@ export const api = {
   recap: () => request<Recap>("/v1/recap"),
   syncActivities: (activities: WatchActivity[]) =>
     request<{ saved: number; added: number; ignored: number; ticked: number }>("/v1/activities", { method: "PUT", body: JSON.stringify({ activities }) }),
-  exercise: (name: string) => request<ExerciseSeries>(`/v1/exercise?name=${encodeURIComponent(name)}`),
+  exercise: (name: string, id?: string | null) =>
+    request<ExerciseSeries>(`/v1/exercise?name=${encodeURIComponent(name)}${id ? `&id=${encodeURIComponent(id)}` : ""}`),
+  library: () => request<{ exercises: LibraryExercise[]; kit: Kit }>("/v1/library"),
+  addCustomExercise: (body: { name: string; kind: ExerciseKind; equipment: Equipment[]; primary: Muscle[]; secondary: Muscle[] }) =>
+    request<{ exercise: LibraryExercise }>("/v1/library/custom", { method: "POST", body: JSON.stringify(body) }),
+  analytics: (weeks = 12) => request<Analytics>(`/v1/analytics?weeks=${weeks}`),
+  /** A workout on a day: "plan" for the day's plan, or an extra workout's id. */
+  liveWorkout: (date: string, wid: string) => request<LiveWorkout>(`/v1/day/${date}/workouts/${wid}`),
+  workoutOp: (date: string, wid: string, op: WorkoutOp) =>
+    request<WorkoutReply>(`/v1/day/${date}/workouts/${wid}/op`, { method: "POST", body: JSON.stringify(op) }),
+  workoutAction: (date: string, wid: string, action: "start" | "finish") =>
+    request<WorkoutReply>(`/v1/day/${date}/workouts/${wid}/${action}`, { method: "POST" }),
+  discardWorkout: (date: string, wid: string) => request<WorkoutReply>(`/v1/day/${date}/workouts/${wid}`, { method: "DELETE" }),
+  /** An extra workout, from a routine or empty (key null). It starts at once. */
+  startExtra: (date: string, key: string | null) => request<WorkoutReply>(`/v1/day/${date}/extras`, { method: "POST", body: JSON.stringify({ key }) }),
+  saveRoutine: (date: string, wid: string, body: { mode: "update" } | { mode: "new"; title: string }) =>
+    request<WorkoutReply & { key: string }>(`/v1/day/${date}/workouts/${wid}/routine`, { method: "POST", body: JSON.stringify(body) }),
   settings: () => request<Settings>("/v1/settings"),
   setMaintenance: (on: boolean) => request<Settings>("/v1/settings/maintenance", { method: "POST", body: JSON.stringify({ on }) }),
   editEntry: (id: number, body: { description?: string; kcal?: number; protein_g?: number }) =>
     request<Day>(`/v1/food/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   exportAll: () => request<Record<string, unknown>>("/v1/export"),
-  saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "habits" | "supplements" | "reminders" | "rules" | "program" | "training", body: unknown) =>
+  saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "habits" | "supplements" | "reminders" | "rules" | "program" | "training" | "kit", body: unknown) =>
     request<Settings>(`/v1/settings/${key}`, { method: "PUT", body: JSON.stringify(body) }),
   cancelRuleChange: () => request<Settings>("/v1/settings/rules/pending", { method: "DELETE" }),
   progress: () => request<Progress>("/v1/progress"),
