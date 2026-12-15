@@ -12,6 +12,13 @@ export const c = {
   dim: "#A7ABD3",
   /** Marigold: the one accent. Kept days, progress, primary actions. */
   accent: "#FFB81C",
+  /** Marigold at two lower strengths, for the shading of the muscle map. */
+  accentFaint: "#6B5520",
+  accentMid: "#B5861E",
+  /** Dims the screen behind a sheet. */
+  scrim: "rgba(5, 6, 20, 0.6)",
+  /** Behind exercise photos, filling the sides of a photo narrower than its frame. */
+  plate: "#1A1F52",
   /** Text on marigold. */
   accentInk: "#2B1B00",
   /** Coral: misses, over target, errors. */

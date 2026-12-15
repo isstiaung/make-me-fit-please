@@ -27,7 +27,7 @@ import type { Tab } from "./nav";
 import { skippable } from "./notifications";
 import { useAction } from "./useAction";
 import { Icon, Meter, Tap } from "./ui";
-import { Workout } from "./Workout";
+import { TodayWorkout, type TrainLinks } from "./TrainTab";
 
 export function Restart({ day }: { day: Day }) {
   if (day.day_type || day.standing.misses_before_today < 2) return null;
@@ -150,8 +150,8 @@ const short = (title: string) => title.split(":")[0].trim();
  * Today's plan, from the training plan: the session to do, ways to change it (skip it, train on
  * a rest day, do the optional gym session instead) and the coach's note once it is written.
  */
-export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: Day) => void }) {
-  const { day, isToday, onLoaded } = props;
+export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: Day) => void; links: TrainLinks }) {
+  const { day, isToday, onLoaded, links } = props;
   // Changing the plan. A workout that fails to save reports here too.
   const { busy, error: failed, run: runAction, fail: setFailed } = useAction();
   // The coach's note, asked for once the weigh-in is in.
@@ -180,7 +180,7 @@ export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: D
   const plan = day.plan;
   const choose = (key: string) => {
     const go = () => runAction(async () => onLoaded(await api.choosePlan(day.date, key)));
-    if (day.session_progress.done === 0) return go();
+    if (day.session_progress.done === 0 && day.workout.status === "planned") return go();
     Alert.alert("Change today's plan?", "The sets you have ticked off today will be cleared.", [
       { text: "Keep this one", style: "cancel" },
       { text: "Change", style: "destructive", onPress: go },
@@ -209,7 +209,7 @@ export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: D
         </View>
       )}
       <View style={s.session}>
-        <Workout day={day} onChange={onLoaded} onError={setFailed} />
+        <TodayWorkout day={day} links={links} onError={setFailed} />
       </View>
       {plan.is_rest && (
         <Text style={s.dim}>

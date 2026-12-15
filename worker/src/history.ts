@@ -2,23 +2,83 @@
 // logged in this app.
 import { Hono } from "hono";
 import type { Brief } from "./brief";
+import { exerciseById, loadCustoms, resolveId, type Customs } from "./library";
+import { keyOf } from "./names";
 import { recordEvents } from "./records";
 import { isLocked, validDate } from "./status";
+import type { SessionExercise, SetType } from "./workouts";
+
+export { keyOf };
 
 type Env = { DB: D1Database };
-type StoredSet = { weight_kg: number | null; reps: number | null; seconds: number | null; distance_m?: number | null };
-export type HistoryExercise = { name: string; sets: StoredSet[] };
-/** hevy: imported. app: sets ticked here. watch: a run, walk or game recorded by their watch. */
-export type HistoryWorkout = { id: string; date: string; title: string; source: "hevy" | "app" | "watch"; exercises: HistoryExercise[] };
+export type StoredSet = {
+  weight_kg: number | null;
+  reps: number | null;
+  seconds: number | null;
+  distance_m?: number | null;
+  /** Missing on imported sets and older ones, which count as normal sets. */
+  set_type?: SetType;
+  took_seconds?: number | null;
+};
+/** `id` is the library exercise it stands for, when known (see library.ts). */
+export type HistoryExercise = { name: string; id?: string | null; sets: StoredSet[] };
+/** hevy: imported. app: the day's planned session. extra: an extra workout here. watch: a run, walk or game recorded by their watch. */
+export type HistoryWorkout = {
+  id: string;
+  date: string;
+  title: string;
+  source: "hevy" | "app" | "extra" | "watch";
+  exercises: HistoryExercise[];
+  /** Minutes from start to finish, when the app timed it. */
+  minutes?: number | null;
+};
+
+type SetDbRow = {
+  exercise_idx: number;
+  set_idx: number;
+  exercise_name: string;
+  exercise_id: string | null;
+  set_type: SetType | null;
+  reps: number | null;
+  weight_kg: number | null;
+  seconds: number | null;
+  distance_m: number | null;
+  took_seconds: number | null;
+};
+const SET_COLUMNS = "exercise_idx, set_idx, exercise_name, exercise_id, set_type, reps, weight_kg, seconds, distance_m, took_seconds";
+
+const minutesBetween = (start: string | null, end: string | null) =>
+  start && end ? Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 60_000)) : null;
+
+/** A workout's sets grouped into exercises in the order they were done. */
+function groupSets(rows: SetDbRow[]): HistoryExercise[] {
+  const byIdx = new Map<number, HistoryExercise>();
+  for (const r of [...rows].sort((a, b) => a.exercise_idx - b.exercise_idx || a.set_idx - b.set_idx)) {
+    const e = byIdx.get(r.exercise_idx) ?? { name: r.exercise_name, id: r.exercise_id, sets: [] };
+    e.sets.push({
+      weight_kg: r.weight_kg,
+      reps: r.reps,
+      seconds: r.seconds,
+      distance_m: r.distance_m,
+      set_type: r.set_type ?? "normal",
+      took_seconds: r.took_seconds,
+    });
+    byIdx.set(r.exercise_idx, e);
+  }
+  return [...byIdx.values()];
+}
 
 /** Every workout on record with its sets, oldest first. */
 export async function loadWorkouts(db: D1Database): Promise<HistoryWorkout[]> {
-  const [hevy, sets, briefs, activities] = await db.batch([
+  const [hevy, sets, briefs, activities, extras, extraSets, days] = await db.batch([
     // The import has no time of day, so two workouts on one date keep the order they were stored in.
     db.prepare("SELECT id, date, title, exercises FROM hevy_workout ORDER BY date, rowid"),
-    db.prepare("SELECT date, exercise_idx, set_idx, exercise_name, reps, weight_kg FROM session_set ORDER BY date, exercise_idx, set_idx"),
+    db.prepare(`SELECT date, ${SET_COLUMNS} FROM session_set ORDER BY date, exercise_idx, set_idx`),
     db.prepare("SELECT date, body FROM brief"),
     db.prepare("SELECT id, date, title, minutes, distance_m FROM activity ORDER BY started_at"),
+    db.prepare("SELECT id, date, title, started_at, finished_at FROM extra_workout ORDER BY date, created_at"),
+    db.prepare(`SELECT workout_id, ${SET_COLUMNS} FROM extra_set`),
+    db.prepare("SELECT date, session_started_at, session_finished_at FROM day WHERE session_started_at IS NOT NULL"),
   ]);
   const out: HistoryWorkout[] = [];
   for (const a of activities.results as { id: string; date: string; title: string; minutes: number; distance_m: number | null }[]) {
@@ -28,6 +88,7 @@ export async function loadWorkouts(db: D1Database): Promise<HistoryWorkout[]> {
       title: a.title,
       source: "watch",
       exercises: [{ name: a.title, sets: [{ weight_kg: null, reps: null, seconds: Math.round(a.minutes * 60), distance_m: a.distance_m }] }],
+      minutes: Math.round(a.minutes),
     });
   }
   for (const row of hevy.results as { id: string; date: string; title: string | null; exercises: string }[]) {
@@ -42,25 +103,55 @@ export async function loadWorkouts(db: D1Database): Promise<HistoryWorkout[]> {
   const titleBy = new Map(
     (briefs.results as { date: string; body: string }[]).map((r) => [r.date, (JSON.parse(r.body) as Brief).session.title]),
   );
-  const byDate = new Map<string, Map<string, StoredSet[]>>();
-  for (const r of sets.results as { date: string; exercise_name: string; reps: number | null; weight_kg: number | null }[]) {
-    const day = byDate.get(r.date) ?? new Map<string, StoredSet[]>();
-    day.set(r.exercise_name, [...(day.get(r.exercise_name) ?? []), { weight_kg: r.weight_kg, reps: r.reps, seconds: null }]);
-    byDate.set(r.date, day);
+  const timedBy = new Map(
+    (days.results as { date: string; session_started_at: string; session_finished_at: string | null }[]).map((r) => [r.date, minutesBetween(r.session_started_at, r.session_finished_at)]),
+  );
+  const byDate = new Map<string, SetDbRow[]>();
+  for (const r of sets.results as (SetDbRow & { date: string })[]) byDate.set(r.date, [...(byDate.get(r.date) ?? []), r]);
+  for (const [date, rows] of byDate) {
+    out.push({ id: `app:${date}`, date, title: titleBy.get(date) ?? "Session", source: "app", exercises: groupSets(rows), minutes: timedBy.get(date) ?? null });
   }
-  for (const [date, day] of byDate) {
-    out.push({
-      id: `app:${date}`,
-      date,
-      title: titleBy.get(date) ?? "Session",
-      source: "app",
-      exercises: [...day].map(([name, s]) => ({ name, sets: s })),
-    });
+  const extraRows = new Map<string, SetDbRow[]>();
+  for (const r of extraSets.results as (SetDbRow & { workout_id: string })[]) extraRows.set(r.workout_id, [...(extraRows.get(r.workout_id) ?? []), r]);
+  for (const w of extras.results as { id: string; date: string; title: string; started_at: string | null; finished_at: string | null }[]) {
+    const rows = extraRows.get(w.id);
+    if (!rows?.length) continue;
+    out.push({ id: `extra:${w.id}`, date: w.date, title: w.title, source: "extra", exercises: groupSets(rows), minutes: minutesBetween(w.started_at, w.finished_at) });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export const volumeOf = (sets: StoredSet[]) => sets.reduce((kg, s) => kg + (s.weight_kg ?? 0) * (s.reps ?? 0), 0);
+/**
+ * The one name an exercise goes by in history, so "Push Up" from Hevy and "Push-ups" logged
+ * here are the same exercise: its library id when known, else its folded name.
+ */
+export const identityOf = (e: { name: string; id?: string | null }, customs?: Customs): string => resolveId(e.name, e.id, customs) ?? `name:${keyOf(e.name)}`;
+
+/** Sets that count for bests and charts: warm-up sets do not. */
+export const working = <T extends { set_type?: SetType }>(sets: T[]) => sets.filter((s) => s.set_type !== "warmup");
+
+/**
+ * What the person did the last time the person did each exercise, before `before` (a workout id to leave out
+ * and a date not to look past): the date and its working sets, or null. Looked up by identity,
+ * so Hevy history counts.
+ */
+export function lastTimes(workouts: HistoryWorkout[], exercises: Pick<SessionExercise, "name" | "id">[], date: string, skipId: string, customs?: Customs) {
+  const wanted = exercises.map((e) => identityOf(e, customs));
+  const found = new Map<string, { date: string; sets: StoredSet[] }>();
+  for (let i = workouts.length - 1; i >= 0 && found.size < new Set(wanted).size; i--) {
+    const w = workouts[i];
+    if (w.date > date || w.id === skipId || w.source === "watch") continue;
+    for (const e of w.exercises) {
+      const key = identityOf(e, customs);
+      if (!wanted.includes(key) || found.has(key)) continue;
+      const sets = w.exercises.filter((x) => identityOf(x, customs) === key).flatMap((x) => x.sets);
+      found.set(key, { date: w.date, sets });
+    }
+  }
+  return wanted.map((key) => found.get(key) ?? null);
+}
+
+export const volumeOf = (sets: StoredSet[]) => working(sets).reduce((kg, s) => kg + (s.weight_kg ?? 0) * (s.reps ?? 0), 0);
 
 /** One line about a workout, for lists, the calendar and lifetime totals. */
 export function summarise(w: HistoryWorkout) {
@@ -69,21 +160,31 @@ export function summarise(w: HistoryWorkout) {
 }
 export type WorkoutSummary = ReturnType<typeof summarise>;
 
+/**
+ * The heaviest single the person could likely lift, from their best loaded set (Epley: weight x (1 + reps / 30)).
+ * Only sets of 1 to 12 reps are used; higher reps say little about a single. Null when none are loaded.
+ */
+export function bestOneRepMax(sets: StoredSet[]): number | null {
+  const estimates = working(sets)
+    .filter((s) => s.weight_kg && s.reps && s.reps >= 1 && s.reps <= 12)
+    .map((s) => (s.reps === 1 ? s.weight_kg! : s.weight_kg! * (1 + s.reps! / 30)));
+  return estimates.length ? Math.round(Math.max(...estimates) * 10) / 10 : null;
+}
+
 /** The set that counts as the best of a session: heaviest, then most reps, then longest. */
 export function bestSet(sets: StoredSet[]): StoredSet | null {
   const score = (s: StoredSet) => (s.weight_kg ?? 0) * 1000 + (s.reps ?? 0) + (s.seconds ?? 0) / 1000;
   return sets.length ? [...sets].sort((a, b) => score(b) - score(a))[0] : null;
 }
 
-/** Hevy and the coach name the same lift differently in case and spacing only often enough to be worth folding. */
-export const keyOf = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
 
 /** One exercise over time: a point per session it appeared in. */
-export function exerciseSeries(workouts: HistoryWorkout[], name: string) {
-  const wanted = keyOf(name);
+export function exerciseSeries(workouts: HistoryWorkout[], name: string, id?: string | null, customs?: Customs) {
+  const wanted = identityOf({ name, id }, customs);
   const points = [];
   for (const w of workouts) {
-    const sets = w.exercises.filter((e) => keyOf(e.name) === wanted).flatMap((e) => e.sets);
+    if (w.source === "watch") continue;
+    const sets = working(w.exercises.filter((e) => identityOf(e, customs) === wanted).flatMap((e) => e.sets));
     const best = bestSet(sets);
     if (!best) continue;
     points.push({
@@ -94,6 +195,7 @@ export function exerciseSeries(workouts: HistoryWorkout[], name: string) {
       seconds: best.seconds,
       sets: sets.length,
       volume_kg: Math.round(volumeOf(sets)),
+      e1rm_kg: bestOneRepMax(sets),
     });
   }
   // Charted by load when the exercise is ever loaded, otherwise by reps, otherwise by time.
@@ -262,36 +364,40 @@ export function historyRoutes(deps: { dateOf: (at: Date) => string; today: () =>
     const workout = all.find((w) => w.id === c.req.param("id"));
     if (!workout) return c.json({ error: "No such workout." }, 404);
     const { sets, volume_kg } = summarise(workout);
-    return c.json({ ...workout, sets, volume_kg, records: recordEvents(all).filter((r) => r.workout_id === workout.id) });
+    return c.json({ ...workout, sets, volume_kg, records: recordEvents(all, await loadCustoms(c.env.DB)).filter((r) => r.workout_id === workout.id) });
   });
 
-  // Every exercise on record, most-trained first.
+  // Every exercise on record, most-trained first, with the library entry it stands for.
   app.get("/exercises", async (c) => {
-    const by = new Map<string, { name: string; sessions: number; last_done: string }>();
+    const customs = await loadCustoms(c.env.DB);
+    const by = new Map<string, { name: string; id: string | null; sessions: number; last_done: string }>();
     for (const w of await loadWorkouts(c.env.DB)) {
       if (w.source === "watch") continue;
-      for (const key of new Set(w.exercises.map((e) => keyOf(e.name)))) {
-        const name = w.exercises.find((e) => keyOf(e.name) === key)!.name;
-        const entry = by.get(key) ?? { name, sessions: 0, last_done: w.date };
+      for (const key of new Set(w.exercises.map((e) => identityOf(e, customs)))) {
+        const entry = by.get(key) ?? { name: w.exercises.find((e) => identityOf(e, customs) === key)!.name, id: key.startsWith("name:") ? null : key, sessions: 0, last_done: w.date };
         entry.sessions++;
         entry.last_done = w.date;
+        // The latest name the person used for it.
+        entry.name = w.exercises.find((e) => identityOf(e, customs) === key)!.name;
         by.set(key, entry);
       }
     }
-    return c.json({ exercises: [...by.values()].sort((a, b) => b.sessions - a.sessions) });
+    return c.json({ exercises: [...by.values()].map((e) => ({ ...e, name: exerciseById(e.id, customs)?.name ?? e.name })).sort((a, b) => b.sessions - a.sessions) });
   });
 
   // The latest personal records, newest first, and how many there have been in all.
   app.get("/records", async (c) => {
-    const events = recordEvents(await loadWorkouts(c.env.DB));
+    const events = recordEvents(await loadWorkouts(c.env.DB), await loadCustoms(c.env.DB));
     return c.json({ total: events.length, records: events.slice(-30).reverse() });
   });
 
+  // One exercise over time, by library id or by name.
   app.get("/exercise", async (c) => {
-    const name = c.req.query("name")?.trim();
-    if (!name) return c.json({ error: "name is required" }, 400);
-    const series = exerciseSeries(await loadWorkouts(c.env.DB), name);
-    if (!series.points.length) return c.json({ error: "No sessions recorded for that exercise." }, 404);
+    const name = c.req.query("name")?.trim() ?? "";
+    const id = c.req.query("id")?.trim() || null;
+    if (!name && !id) return c.json({ error: "name or id is required" }, 400);
+    const customs = await loadCustoms(c.env.DB);
+    const series = exerciseSeries(await loadWorkouts(c.env.DB), name || exerciseById(id, customs)?.name || "", id, customs);
     return c.json(series);
   });
 

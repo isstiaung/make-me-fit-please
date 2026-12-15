@@ -33,6 +33,7 @@ import { MinimumDay } from "./MinimumDay";
 import type { Tab } from "./nav";
 import { guessMoment, guessSupplement } from "./supplements";
 import { SupplementsCard } from "./SupplementsCard";
+import { Extras, Routines, TrainLinksCard, useRunningFromDay, type TrainLinks } from "./TrainTab";
 import { nextStep } from "./next";
 import { c, f } from "./theme";
 import { Icon, IconButton, Meter, WeekStrip, Tap } from "./ui";
@@ -329,22 +330,32 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
   );
 }
 
-export function TrainScreen() {
+export function TrainScreen(links: TrainLinks) {
   const { isToday, setDay } = useDay();
   return (
     <DayScreen title="Train">
-      {(day) => (
-        <>
-          <BriefCard day={day} isToday={isToday} onLoaded={setDay} />
-          {!day.brief && !isToday && (
-            <View style={s.card}>
-              <Text style={s.body}>No session was planned on this day.</Text>
-            </View>
-          )}
-          {isToday && day.plan && <PlanAhead day={day} />}
-        </>
-      )}
+      {(day) => <TrainDay day={day} isToday={isToday} setDay={setDay} links={links} />}
     </DayScreen>
+  );
+}
+
+function TrainDay({ day, isToday, setDay, links }: { day: Day; isToday: boolean; setDay: (d: Day) => void; links: TrainLinks }) {
+  const [error, setError] = useState<string | null>(null);
+  useRunningFromDay(day, isToday);
+  return (
+    <>
+      <BriefCard day={day} isToday={isToday} onLoaded={setDay} links={links} />
+      {!day.brief && !isToday && (
+        <View style={s.card}>
+          <Text style={s.body}>No session was planned on this day.</Text>
+        </View>
+      )}
+      <Extras day={day} links={links} />
+      <TrainLinksCard links={links} />
+      {error && <Text style={s.warnText}>{error}</Text>}
+      {!day.locked && <Routines day={day} links={links} onError={setError} />}
+      {isToday && day.plan && <PlanAhead day={day} />}
+    </>
   );
 }
 

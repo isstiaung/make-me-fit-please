@@ -12,8 +12,10 @@ import {
   type Program,
   type Reminders,
   type Rules,
+  type Kit,
   type Training,
 } from "./config";
+import { EQUIPMENT, EQUIPMENT_NAME, exerciseById, loadCustoms, missingKit, resolveId, type Customs } from "./library";
 import { trainingProblem } from "./plan";
 
 type Env = { DB: D1Database };
@@ -90,6 +92,12 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
       ? { ...current, start: v.start }
       : "The start date must be a real date, today or later.";
   },
+  kit: (v: Kit) => {
+    const places = ["home", "gym", "park", "anywhere"] as const;
+    const ok = (list: unknown) => Array.isArray(list) && list.length <= EQUIPMENT.length && list.every((x) => EQUIPMENT.includes(x));
+    if (!v || typeof v !== "object" || !places.every((p) => ok(v[p]))) return "Pick equipment from the list for each place.";
+    return Object.fromEntries(places.map((p) => [p, [...new Set(v[p])]])) as Kit;
+  },
   training: (v: Training) => {
     const problem = trainingProblem(v);
     if (problem) return problem;
@@ -110,6 +118,9 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
           rest_seconds: e.rest_seconds,
           note: e.note.trim(),
           ...(e.add_kg ? { add_kg: e.add_kg } : {}),
+          ...(e.id ? { id: e.id } : {}),
+          ...(e.kind ? { kind: e.kind } : {}),
+          ...(e.types?.some((t) => t !== "normal") ? { types: e.types } : {}),
           ...(e.ramp ? { ramp: { ...(e.ramp.sets ? { sets: e.ramp.sets } : {}), ...(e.ramp.target ? { target: e.ramp.target } : {}) } } : {}),
         })),
       })),
@@ -159,6 +170,9 @@ async function snapshot(db: D1Database, today: string) {
     supplements: cfg.get("supplements", today),
     reminders: cfg.get("reminders", today),
     training: cfg.get("training", today),
+    kit: cfg.get("kit", today),
+    /** Exercises in each routine that need something its place does not have, keyed by routine. */
+    kit_flags: kitFlags(cfg.get("training", today), cfg.get("kit", today), await loadCustoms(db)),
     program,
     program_started: today >= program.start,
     phase: programPhase(today, program.start, program.maintenance_from),
@@ -174,6 +188,22 @@ async function snapshot(db: D1Database, today: string) {
     rules_change_from: nextMonday(today),
   };
 }
+
+/** For each routine, the exercises that need equipment its place lacks. */
+export function kitFlags(training: Training, kit: Kit, customs: Customs): Record<string, { index: number; name: string; missing: string[] }[]> {
+  const out: Record<string, { index: number; name: string; missing: string[] }[]> = {};
+  for (const s of training.sessions) {
+    const flags = s.exercises.flatMap((e, index) => {
+      const missing = missingKit(exerciseById(resolveId(e.name, e.id, customs), customs), kit[s.place] ?? []);
+      return missing.length ? [{ index, name: e.name, missing: missing.map((m) => EQUIPMENT_NAME[m]) }] : [];
+    });
+    if (flags.length) out[s.key] = flags;
+  }
+  return out;
+}
+
+/** Cleans a training plan as Settings would save it. Used by routes that save a routine from a workout. */
+export const cleanTraining = (v: Training) => VALIDATE.training(v, "", v);
 
 export function settingsRoutes(deps: Deps) {
   const app = new Hono<{ Bindings: Env }>();

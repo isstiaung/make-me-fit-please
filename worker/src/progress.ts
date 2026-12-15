@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import type { Brief } from "./brief";
+import { plannedSets, type Brief } from "./brief";
 import { Config, profileText } from "./config";
 import { loadWorkouts, summarise, type HistoryWorkout } from "./history";
 import { goalReached, maintenanceState } from "./maintenance";
@@ -228,7 +228,7 @@ export function progressRoutes(deps: Deps) {
       db.prepare("SELECT date, weight_kg, day_type, steps, sleep_hours, lights_out FROM day WHERE date >= ?").bind(from),
       db.prepare("SELECT date, SUM(kcal) AS kcal, SUM(protein_g) AS protein_g FROM food_entry WHERE date >= ? GROUP BY date").bind(from),
       db.prepare("SELECT date, body FROM brief WHERE date >= ?").bind(from),
-      db.prepare("SELECT date, COUNT(*) AS n FROM session_set WHERE date >= ? GROUP BY date").bind(from),
+      db.prepare("SELECT date, COUNT(*) AS n FROM session_set WHERE date >= ? AND set_type IS NOT 'warmup' GROUP BY date").bind(from),
     ]);
     const dayBy = new Map(
       (days.results as {
@@ -262,7 +262,7 @@ export function progressRoutes(deps: Deps) {
         protein_logged_g: Math.round(foodBy.get(d)?.protein_g ?? 0),
         session: brief?.session.title ?? null,
         sets_done: setsBy.get(d) ?? 0,
-        sets_planned: brief ? brief.session.exercises.reduce((n, e) => n + e.sets, 0) : 0,
+        sets_planned: brief ? plannedSets(brief) : 0,
       });
     }
     // What next week's targets are judged against: the latest targets before the Monday this

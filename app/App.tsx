@@ -22,8 +22,11 @@ import { ProgressScreen } from "./src/Progress";
 import {
   back,
   closeSettings,
+  openAnalytics,
   openExercise,
   openExercises,
+  openPlayer,
+  openRoutine,
   openSettings,
   openSettingsSection,
   openTab,
@@ -38,6 +41,9 @@ import { EatScreen, HomeScreen, TrainScreen } from "./src/screens";
 import { SettingsScreen } from "./src/Settings";
 import { c, f } from "./src/theme";
 import { RestBar } from "./src/Workout";
+import { AnalyticsScreen } from "./src/Analytics";
+import { PlayerScreen, WorkoutBar } from "./src/Player";
+import { RoutineScreen } from "./src/Routines";
 import { Icon, type IconName, Tap } from "./src/ui";
 
 export default function App() {
@@ -105,7 +111,14 @@ function Tabs() {
   const history = {
     onBack: goBack,
     openWorkout: (id: string) => setScreen(openWorkout(screen, id)),
-    openExercise: (name: string) => setScreen(openExercise(screen, name)),
+    openExercise: (name: string, id?: string | null) => setScreen(openExercise(screen, name, id ?? null)),
+  };
+  /** What the Train tab and the workout screen open. */
+  const train = {
+    openPlayer: (date: string, wid: string) => setScreen(openPlayer(screen, date, wid)),
+    openRoutine: (key: string | null) => setScreen(openRoutine(screen, key)),
+    openLibrary: () => setScreen(openExercises(screen)),
+    openAnalytics: () => setScreen(openAnalytics(screen)),
   };
 
   // Back closes whatever is open over the tabs, then returns to Home, and only then leaves the app.
@@ -122,7 +135,10 @@ function Tabs() {
   if (screen.name !== "tabs") {
     return (
       // Keyed by what is shown, so opening another workout or exercise starts from the top.
-      <View key={JSON.stringify(screen.name === "workout" ? screen.id : screen.name === "exercise" ? screen.exercise : screen.name)} style={[s.flex, { paddingBottom: typing ? 0 : insets.bottom }]}>
+      <View
+        key={JSON.stringify(screen.name === "workout" ? screen.id : screen.name === "exercise" ? [screen.exercise, screen.id] : screen.name === "player" ? [screen.date, screen.wid] : screen.name === "routine" ? ["routine", screen.key] : screen.name)}
+        style={[s.flex, { paddingBottom: typing ? 0 : insets.bottom }]}
+      >
         {screen.name === "settings" && (
           <SettingsScreen
             section={screen.section ?? null}
@@ -134,7 +150,10 @@ function Tabs() {
         {screen.name === "workouts" && <WorkoutsScreen {...history} />}
         {screen.name === "exercises" && <ExercisesScreen {...history} />}
         {screen.name === "workout" && <WorkoutScreen id={screen.id} {...history} />}
-        {screen.name === "exercise" && <ExerciseScreen exercise={screen.exercise} {...history} />}
+        {screen.name === "exercise" && <ExerciseScreen exercise={screen.exercise} id={screen.id ?? null} {...history} />}
+        {screen.name === "player" && <PlayerScreen date={screen.date} wid={screen.wid} onClose={goBack} openExercise={history.openExercise} />}
+        {screen.name === "routine" && <RoutineScreen routineKey={screen.key} onBack={goBack} />}
+        {screen.name === "analytics" && <AnalyticsScreen onBack={goBack} openExercise={history.openExercise} />}
       </View>
     );
   }
@@ -146,7 +165,7 @@ function Tabs() {
         <HomeScreen go={setTab} openSettings={() => setScreen(openSettings(screen))} />
       </View>
       <View style={[s.flex, tab !== "train" && s.hidden]}>
-        <TrainScreen />
+        <TrainScreen {...train} />
       </View>
       <View style={[s.flex, tab !== "eat" && s.hidden]}>
         <EatScreen />
@@ -164,6 +183,8 @@ function Tabs() {
           openExercise={history.openExercise}
         />
       )}
+      {/* A running workout, minimised: tap to go back to it. */}
+      <WorkoutBar onOpen={train.openPlayer} />
       {/* The rest timer sits above the tab bar on every tab, so a rest is never lost by looking elsewhere. */}
       <RestBar />
       {/* Hidden while typing, so the space above the keyboard goes to what is being typed into. */}

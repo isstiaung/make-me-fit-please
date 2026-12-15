@@ -1,6 +1,7 @@
 // Personal records: a set that beats the best the person has ever done for that exercise, across the
 // imported history and what is logged here. Pure, so it is tested without a database.
-import { bestSet, keyOf, type HistoryWorkout } from "./history";
+import { bestSet, identityOf, working, type HistoryWorkout } from "./history";
+import type { Customs } from "./library";
 
 type SetLike = { weight_kg: number | null; reps: number | null; seconds: number | null };
 /** The longest effort that still counts as a hold. */
@@ -42,18 +43,21 @@ const counts = (s: SetLike, kind: SetKind) => setKind(s) === kind && (kind !== "
  * records once weight is added. The first set of a kind sets its mark and is not itself a
  * record; neither is a session that only matches the mark.
  */
-export function recordEvents(workouts: HistoryWorkout[]): RecordEvent[] {
+export function recordEvents(workouts: HistoryWorkout[], customs?: Customs): RecordEvent[] {
   const best = new Map<string, SetLike>();
   const events: RecordEvent[] = [];
   for (const w of workouts) {
     // A run or a game from the watch has no sets to beat.
     if (w.source === "watch") continue;
-    // Sets of the same exercise entered twice in one workout are judged together.
+    // Sets of the same exercise entered twice in one workout are judged together, and the same
+    // exercise under another name (Hevy's "Push Up", "Push-ups" here) is one exercise. Warm-up
+    // sets never count.
     const byExercise = new Map<string, { name: string; sets: SetLike[] }>();
     for (const e of w.exercises) {
-      const entry = byExercise.get(keyOf(e.name)) ?? { name: e.name, sets: [] };
-      entry.sets.push(...e.sets.map((s) => ({ weight_kg: s.weight_kg, reps: s.reps, seconds: s.seconds })));
-      byExercise.set(keyOf(e.name), entry);
+      const key = identityOf(e, customs);
+      const entry = byExercise.get(key) ?? { name: e.name, sets: [] };
+      entry.sets.push(...working(e.sets).map((s) => ({ weight_kg: s.weight_kg, reps: s.reps, seconds: s.seconds })));
+      byExercise.set(key, entry);
     }
     for (const [key, { name, sets }] of byExercise) {
       for (const kind of KINDS) {

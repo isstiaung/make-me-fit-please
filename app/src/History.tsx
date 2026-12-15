@@ -4,6 +4,9 @@ import { useMemo, useState, type ReactNode } from "react";
 import { FlatList, ScrollView, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, type ExerciseSeries, type WorkoutSummary } from "./api";
 import { describeMeasure, describeSet, plot } from "./chart";
+import { BodyMap, ExercisePhotos, MuscleChips } from "./ExerciseBits";
+import { EQUIPMENT_NAME, KIND_NAME, useLibrary } from "./exerciseLibrary";
+import { ExerciseList } from "./ExercisePicker";
 import { fromKey } from "./dates";
 import { c, f } from "./theme";
 import { Icon, IconButton, LoadNotice, Tap } from "./ui";
@@ -16,7 +19,7 @@ const monthTitle = (key: string) => fromKey(`${key}-01`).toLocaleDateString(unde
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 const volume = (kg: number) => (kg >= 1000 ? `${(kg / 1000).toFixed(1)} t` : kg > 0 ? `${kg.toLocaleString()} kg` : "");
 
-type Nav = { onBack: () => void; openWorkout: (id: string) => void; openExercise: (name: string) => void };
+type Nav = { onBack: () => void; openWorkout: (id: string) => void; openExercise: (name: string, id?: string | null) => void };
 
 function Header({ title, onBack, children }: { title: string; onBack: () => void; children?: ReactNode }) {
   return (
@@ -111,7 +114,7 @@ export function WorkoutScreen({ id, onBack, openExercise }: { id: string } & Pic
               {data.source === "watch" ? (
                 <Text style={s.strong}>{exercise.name}</Text>
               ) : (
-                <Tap style={s.cardHead} onPress={() => openExercise(exercise.name)} accessibilityRole="button" accessibilityLabel={`${exercise.name}, see progress`}>
+                <Tap style={s.cardHead} onPress={() => openExercise(exercise.name, exercise.id ?? null)} accessibilityRole="button" accessibilityLabel={`${exercise.name}, see progress`}>
                   <Text style={[s.strong, s.flex]}>{exercise.name}</Text>
                   <Icon name="chart-line" size={20} color={c.dim} />
                 </Tap>
@@ -147,57 +150,20 @@ function Stat({ value, label }: { value: string; label: string }) {
   );
 }
 
-/** Every exercise on record, most trained first, with a box to find one by name. */
+/** The exercise library: search and filter every exercise, and open one for its photos, muscles and history. */
 export function ExercisesScreen({ onBack, openExercise }: Pick<Nav, "onBack" | "openExercise">) {
-  const { state, data, reload } = useLoad(api.exercises);
-  const [query, setQuery] = useState("");
-  const wanted = query.trim().toLowerCase();
-  const shown = useMemo(
-    () => (data?.exercises ?? []).filter((e) => !wanted || e.name.toLowerCase().includes(wanted)),
-    [data, wanted],
-  );
   return (
-    <FlatList
-      data={shown}
-      keyExtractor={(e) => e.name}
-      contentContainerStyle={s.list}
-      keyboardShouldPersistTaps="handled"
-      initialNumToRender={16}
-      ListHeaderComponent={
-        <Header title="Exercises" onBack={onBack}>
-          <LoadNotice state={state} onRetry={reload} />
-          {data && (
-            <TextInput
-              style={s.input}
-              value={query}
-              onChangeText={setQuery}
-              placeholder={`Find one of ${data.exercises.length}`}
-              placeholderTextColor={c.dim}
-              autoCorrect={false}
-              returnKeyType="search"
-            />
-          )}
-          {data && wanted && !shown.length ? <Text style={s.body}>No exercise on record with that name.</Text> : null}
-        </Header>
-      }
-      renderItem={({ item }) => (
-        <Tap style={s.row} onPress={() => openExercise(item.name)} accessibilityRole="button">
-          <View style={s.flex}>
-            <Text style={s.strong} numberOfLines={1}>
-              {item.name}
-            </Text>
-            <Text style={s.dim}>
-              {plural(item.sessions, "session")}, last on {shortDate(item.last_done)}
-            </Text>
-          </View>
-          <Icon name="chevron-right" size={20} color={c.dim} />
-        </Tap>
-      )}
-    />
+    <View style={s.flex}>
+      <ExerciseList
+        place="home"
+        onPick={(e) => openExercise(e.name, e.id)}
+        header={<Header title="Exercises" onBack={onBack} />}
+      />
+    </View>
   );
 }
 
-const SOURCE = { hevy: "Imported from Hevy.", app: "Logged in this app.", watch: "Recorded by your watch." } as const;
+const SOURCE = { hevy: "Imported from Hevy.", app: "Logged in this app.", extra: "An extra workout, logged in this app.", watch: "Recorded by your watch." } as const;
 
 const CHART_HEIGHT = 132;
 const TITLE = { weight_kg: "Heaviest set of each session", reps: "Most reps in a set, each session", seconds: "Longest effort of each session" } as const;
@@ -248,8 +214,11 @@ function LineChart({ series, bestAt }: { series: ExerciseSeries; bestAt: number 
 }
 
 /** One exercise over time: the best set ever, the line of every session, and each session below it. */
-export function ExerciseScreen({ exercise, onBack, openWorkout }: { exercise: string } & Pick<Nav, "onBack" | "openWorkout">) {
-  const { state, data, reload } = useLoad(() => api.exercise(exercise), exercise);
+export function ExerciseScreen({ exercise, id, onBack, openWorkout }: { exercise: string; id: string | null } & Pick<Nav, "onBack" | "openWorkout">) {
+  const { state, data, reload } = useLoad(() => api.exercise(exercise, id), `${exercise}|${id}`);
+  const lib = useLibrary();
+  const entry = id ? lib.byId.get(id) : lib.exercises.find((e) => e.name.toLowerCase() === exercise.toLowerCase());
+  const [howTo, setHowTo] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const points = data?.points ?? [];
   // The best set ever: the most of what the exercise is measured by, then the most reps at that, and the first time it was done.
@@ -261,9 +230,34 @@ export function ExerciseScreen({ exercise, onBack, openWorkout }: { exercise: st
   const listed = showAll ? newestFirst : newestFirst.slice(0, 12);
   return (
     <ScrollView contentContainerStyle={s.scroll}>
-      <Header title={data?.name ?? exercise} onBack={onBack}>
+      <Header title={entry?.name ?? data?.name ?? exercise} onBack={onBack}>
         <LoadNotice state={state} onRetry={reload} />
       </Header>
+      {entry && (
+        <View style={s.card}>
+          <ExercisePhotos id={entry.id} images={entry.images} height={230} />
+          <MuscleChips primary={entry.primary} secondary={entry.secondary} />
+          <BodyMap levels={Object.fromEntries([...entry.secondary.map((m) => [m, 1]), ...entry.primary.map((m) => [m, 3])])} scale={0.5} />
+          <Text style={s.dim}>
+            {KIND_NAME[entry.kind]}
+            {entry.equipment.length ? `. Needs ${entry.equipment.map((e) => EQUIPMENT_NAME[e].toLowerCase()).join(", ")}` : ". Needs nothing"}
+            {entry.level ? `. ${entry.level[0].toUpperCase()}${entry.level.slice(1)}` : ""}.
+          </Text>
+          {entry.instructions.length > 0 && (
+            <Tap style={s.cardHead} onPress={() => setHowTo(!howTo)} accessibilityState={{ expanded: howTo }}>
+              <Text style={[s.strong, s.flex]}>How to do it</Text>
+              <Icon name={howTo ? "chevron-up" : "chevron-down"} size={20} color={c.dim} />
+            </Tap>
+          )}
+          {howTo &&
+            entry.instructions.map((line, n) => (
+              <Text key={n} style={s.body}>
+                {n + 1}. {line}
+              </Text>
+            ))}
+        </View>
+      )}
+      {data && !points.length && <Text style={s.body}>You haven't done this one yet. Add it to a workout or a routine and it will show here.</Text>}
       {data && best && last && (
         <>
           <View style={s.lead}>
@@ -285,6 +279,19 @@ export function ExerciseScreen({ exercise, onBack, openWorkout }: { exercise: st
               <Text style={s.dim}>Latest</Text>
             </View>
           </View>
+          {points.filter((p) => p.e1rm_kg).length > 1 && (
+            <View style={s.card}>
+              <Text style={s.cardTitle}>Estimated one-rep max</Text>
+              <Text style={s.dim}>The heaviest single your best set suggests, from sets of 12 reps or fewer.</Text>
+              <LineChart
+                series={{ ...data, measure: "weight_kg", points: points.filter((p) => p.e1rm_kg).map((p) => ({ ...p, weight_kg: p.e1rm_kg })) }}
+                bestAt={(() => {
+                  const list = points.filter((p) => p.e1rm_kg);
+                  return list.indexOf([...list].sort((x, y) => (y.e1rm_kg ?? 0) - (x.e1rm_kg ?? 0))[0]);
+                })()}
+              />
+            </View>
+          )}
           <View style={s.card}>
             <Text style={s.cardTitle}>Sessions</Text>
             {listed.map((p, n) => (
