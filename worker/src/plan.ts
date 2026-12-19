@@ -108,9 +108,12 @@ export function choices(training: Training, n: number, current: string | null): 
 }
 
 /** Checks a plan saved in Settings; returns a sentence saying what is wrong, or null. */
+/** Routines the plan can hold: the plan's own, the person's own, and those copied from Hevy. */
+export const MAX_ROUTINES = 80;
+
 export function trainingProblem(t: Training): string | null {
   if (!Array.isArray(t?.days) || !t.days.length || t.days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) return "Pick at least one training day.";
-  if (!Array.isArray(t.sessions) || !t.sessions.length || t.sessions.length > 40) return "The plan needs 1 to 40 routines.";
+  if (!Array.isArray(t.sessions) || !t.sessions.length || t.sessions.length > MAX_ROUTINES) return `The plan needs 1 to ${MAX_ROUTINES} routines.`;
   const keys = new Set(t.sessions.map((s) => s?.key));
   if (keys.size !== t.sessions.length) return "Every session needs its own key.";
   if (!keys.has(REST)) return "The plan needs a rest-day session.";

@@ -174,7 +174,7 @@ export function Routines({ day, links, onError }: { day: Day; links: TrainLinks;
       const lines = [
         r.added.length ? `Added ${r.added.length}: ${r.added.join(", ")}.` : "",
         r.updated.length ? `Updated ${r.updated.length}: ${r.updated.join(", ")}.` : "",
-        r.skipped.length ? `No room for ${r.skipped.length} (40 routines at most): ${r.skipped.join(", ")}.` : "",
+        r.skipped.length ? `No room for ${r.skipped.length} (80 routines at most): ${r.skipped.join(", ")}.` : "",
       ].filter(Boolean);
       Alert.alert(r.found ? "Routines from Hevy" : "No routines in Hevy", lines.join("\n\n") || "Hevy has no routines to bring over.");
     });
