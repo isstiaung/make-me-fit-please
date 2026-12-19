@@ -4,11 +4,11 @@ import type { ReminderId } from "./api";
 import type { Tab } from "./nav";
 
 /** A card a screen can scroll to. */
-export type Focus = "weigh_in" | "supplements" | "close" | "checklist" | "log";
+export type Focus = "weigh_in" | "supplements" | "close" | "checklist" | "log" | "fast";
 export type Link = { tab: Tab; focus?: Focus };
 
 const TABS: Tab[] = ["home", "train", "eat", "progress", "you"];
-const FOCI: Focus[] = ["weigh_in", "supplements", "close", "checklist", "log"];
+const FOCI: Focus[] = ["weigh_in", "supplements", "close", "checklist", "log", "fast"];
 
 /** Each reminder opens the place its job is done. */
 export const REMINDER_LINK: Record<ReminderId, Link> = {
@@ -21,6 +21,8 @@ export const REMINDER_LINK: Record<ReminderId, Link> = {
   sunday: { tab: "progress" },
 };
 export const SUPPLEMENT_LINK: Link = { tab: "home", focus: "supplements" };
+/** The fast's goal alarm opens the fasting timer. */
+export const FAST_LINK: Link = { tab: "eat", focus: "fast" };
 
 type RawContent = { data?: unknown; dataString?: unknown } | null | undefined;
 

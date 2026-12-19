@@ -11,6 +11,7 @@ import { fromKey } from "./dates";
 import { c, f } from "./theme";
 import { Icon, IconButton, LoadNotice, Tap } from "./ui";
 import { useLoad } from "./useLoad";
+import { ShareWorkoutButton } from "./WorkoutShare";
 
 const longDate = (key: string) => fromKey(key).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 const dayDate = (key: string) => fromKey(key).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
@@ -109,6 +110,7 @@ export function WorkoutScreen({ id, onBack, openExercise }: { id: string } & Pic
             <Stat value={String(data.sets)} label={data.sets === 1 ? "set" : "sets"} />
             {data.volume_kg > 0 && <Stat value={volume(data.volume_kg)} label="lifted" />}
           </View>
+          {data.sets > 0 && <ShareWorkoutButton workout={data} />}
           {data.exercises.map((exercise, n) => (
             <View key={`${exercise.name}-${n}`} style={s.card}>
               {data.source === "watch" ? (

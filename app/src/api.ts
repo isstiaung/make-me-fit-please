@@ -200,6 +200,8 @@ export type Day = {
   /** Why a day that had been closed is open again. Null once it is closed. */
   reopened_note: string | null;
   steps: number | null;
+  /** The fast running now, whichever day this is. Never part of closing the day. */
+  fast: { id: number; started_at: string; goal_hours: number } | null;
   sleep_hours: number | null;
   lights_out: string | null;
   program_start: string;
@@ -431,6 +433,16 @@ export type CalendarMonth = {
   }[];
 };
 
+/** A fast the person timed: started and ended by hand, with its own goal. */
+export type Fast = { id: number; started_at: string; ended_at: string | null; goal_hours: number; hours: number };
+export type Fasting = {
+  current: Fast | null;
+  recent: (Fast & { reached: boolean })[];
+  next_goal: number;
+  week: { fasts: number; reached: number; average_hours: number | null };
+  longest_hours: number | null;
+};
+
 export const api = {
   profile: () => request<ProfileData>("/v1/profile"),
   calendar: (month: string) => request<CalendarMonth>(`/v1/calendar/${month}`),
@@ -458,9 +470,19 @@ export const api = {
   startExtra: (date: string, key: string | null) => request<WorkoutReply>(`/v1/day/${date}/extras`, { method: "POST", body: JSON.stringify({ key }) }),
   saveRoutine: (date: string, wid: string, body: { mode: "update" } | { mode: "new"; title: string }) =>
     request<WorkoutReply & { key: string }>(`/v1/day/${date}/workouts/${wid}/routine`, { method: "POST", body: JSON.stringify(body) }),
+  /** Copies their Hevy routines into their own routines; one imported before is updated. */
+  importHevyRoutines: () =>
+    request<{ found: number; added: string[]; updated: string[]; skipped: string[] }>("/v1/hevy/routines/import", { method: "POST" }),
+  fasting: () => request<Fasting>("/v1/fasts"),
+  startFast: (goal_hours: number, started_at?: string) =>
+    request<Fasting>("/v1/fasts", { method: "POST", body: JSON.stringify({ goal_hours, ...(started_at ? { started_at } : {}) }) }),
+  endFast: (id: number) => request<Fasting>(`/v1/fasts/${id}/end`, { method: "POST", body: "{}" }),
+  editFast: (id: number, body: { started_at?: string; ended_at?: string; goal_hours?: number }) =>
+    request<Fasting>(`/v1/fasts/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteFast: (id: number) => request<Fasting>(`/v1/fasts/${id}`, { method: "DELETE" }),
   settings: () => request<Settings>("/v1/settings"),
   setMaintenance: (on: boolean) => request<Settings>("/v1/settings/maintenance", { method: "POST", body: JSON.stringify({ on }) }),
-  editEntry: (id: number, body: { description?: string; kcal?: number; protein_g?: number }) =>
+  editEntry: (id: number, body: { description?: string; quantity?: string | null; kcal?: number; protein_g?: number }) =>
     request<Day>(`/v1/food/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   exportAll: () => request<Record<string, unknown>>("/v1/export"),
   saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "habits" | "supplements" | "reminders" | "rules" | "program" | "training" | "kit", body: unknown) =>

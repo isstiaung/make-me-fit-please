@@ -18,6 +18,7 @@ import { routinesChanged } from "./TrainTab";
 import { Icon, IconButton, Tap } from "./ui";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
+import { ShareWorkoutButton } from "./WorkoutShare";
 
 type Props = { date: string; wid: string; onClose: () => void; openExercise: (name: string, id: string | null) => void };
 type Draft = { kg?: string; reps?: string; sec?: string; km?: string };
@@ -779,6 +780,7 @@ function Summary({ w, elapsed, onClose, onResume, error }: { w: LiveWorkout; ela
             : `${w.progress.done} of the ${w.progress.needed_for_full} sets a full day needs.`}
         </Text>
       )}
+      {records.data && records.data.sets > 0 && <ShareWorkoutButton workout={records.data} elapsedMinutes={elapsed > 0 ? Math.round(elapsed / 60) : null} />}
       {!!records.data?.records.length && (
         <View style={s.card}>
           {records.data.records.map((r) => (

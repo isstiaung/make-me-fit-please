@@ -714,86 +714,127 @@ export function LogBox(props: {
   );
 }
 
-export function Entries(props: {
-  day: Day;
-  onDelete: (id: number) => void;
-  onEdit: (id: number, body: { kcal: number; protein_g: number }) => void;
-}) {
+type EntryEdit = { description: string; quantity: string | null; kcal: number; protein_g: number };
+type EntryForm = { id: number; name: string; quantity: string; protein: string; kcal: string };
+
+export function Entries(props: { day: Day; onDelete: (id: number) => void; onEdit: (id: number, body: EntryEdit) => void }) {
   const { day, onDelete } = props;
-  const [editing, setEditing] = useState<{ id: number; kcal: string; protein: string } | null>(null);
+  const [editing, setEditing] = useState<EntryForm | null>(null);
   const entries = day.entries.filter((e) => e.source !== "checklist");
   if (!entries.length) return null;
+  const set = (k: keyof Omit<EntryForm, "id">) => (v: string) => editing && setEditing({ ...editing, [k]: v });
   const save = () => {
     if (!editing) return;
     const kcal = Number(editing.kcal);
     const protein = Number(editing.protein.replace(",", "."));
-    if (!(kcal >= 0 && kcal < 5000) || !(protein >= 0 && protein < 300)) {
-      Alert.alert("Check the numbers", "Calories and protein need to be plain numbers.");
-      return;
+    const name = editing.name.trim();
+    if (!name) return Alert.alert("Name it", "The entry needs a name.");
+    if (!editing.kcal.trim() || !editing.protein.trim() || !(kcal >= 0 && kcal <= 5000) || !(protein >= 0 && protein <= 300)) {
+      return Alert.alert("Check the numbers", "Protein needs to be 0 to 300g and calories 0 to 5,000.");
     }
-    props.onEdit(editing.id, { kcal: Math.round(kcal), protein_g: protein });
+    props.onEdit(editing.id, { description: name, quantity: editing.quantity.trim() || null, kcal: Math.round(kcal), protein_g: protein });
     setEditing(null);
   };
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>Logged</Text>
-      <Text style={s.dim}>Tap the numbers on an entry to correct the estimate.</Text>
-      {entries.map((e) => (
-        <View key={e.id} style={s.entry}>
-          <View style={s.flex}>
-            <Text style={s.entryName}>{e.description}</Text>
-            {e.quantity && <Text style={s.dim}>{e.quantity}</Text>}
-          </View>
-          {editing?.id === e.id ? (
+      {!day.locked && <Text style={s.dim}>Tap an entry to change its name, amount or numbers.</Text>}
+      {entries.map((e) =>
+        editing?.id === e.id ? (
+          <View key={e.id} style={[s.entryEdit, s.habitRule]}>
+            <TextInput
+              style={s.input}
+              value={editing.name}
+              onChangeText={set("name")}
+              placeholder="What it was"
+              placeholderTextColor={c.dim}
+              maxLength={120}
+              accessibilityLabel="Name"
+            />
+            <TextInput
+              style={s.input}
+              value={editing.quantity}
+              onChangeText={set("quantity")}
+              placeholder="How much, e.g. 2 rotis"
+              placeholderTextColor={c.dim}
+              maxLength={60}
+              accessibilityLabel="Quantity"
+            />
             <View style={s.row}>
-              <TextInput
-                style={s.setInput}
-                value={editing.protein}
-                onChangeText={(protein) => setEditing({ ...editing, protein })}
-                keyboardType="decimal-pad"
-                placeholder="g"
-                placeholderTextColor={c.dim}
-                accessibilityLabel="Protein in grams"
-              />
-              <TextInput
-                style={s.setInput}
-                value={editing.kcal}
-                onChangeText={(kcal) => setEditing({ ...editing, kcal })}
-                keyboardType="number-pad"
-                placeholder="kcal"
-                placeholderTextColor={c.dim}
-                accessibilityLabel="Calories"
-              />
-              <Tap style={s.swapChip} onPress={save}>
-                <Text style={s.chipText}>Save</Text>
+              <View style={s.flex}>
+                <Text style={s.dim}>Protein, g</Text>
+                <TextInput
+                  style={s.input}
+                  value={editing.protein}
+                  onChangeText={set("protein")}
+                  keyboardType="decimal-pad"
+                  accessibilityLabel="Protein in grams"
+                />
+              </View>
+              <View style={s.flex}>
+                <Text style={s.dim}>Calories</Text>
+                <TextInput
+                  style={s.input}
+                  value={editing.kcal}
+                  onChangeText={set("kcal")}
+                  keyboardType="number-pad"
+                  returnKeyType="done"
+                  onSubmitEditing={save}
+                  accessibilityLabel="Calories"
+                />
+              </View>
+            </View>
+            <View style={s.row}>
+              <Tap style={[s.button, s.buttonGhost, s.flex]} onPress={() => setEditing(null)}>
+                <Text style={s.buttonGhostText}>Cancel</Text>
+              </Tap>
+              <Tap style={[s.button, s.flex]} onPress={save}>
+                <Text style={s.buttonText}>Save</Text>
               </Tap>
             </View>
-          ) : (
+          </View>
+        ) : (
+          <View key={e.id} style={s.entry}>
             <Tap
-              style={s.right}
-              hitSlop={8}
+              style={[s.flex, s.row]}
               disabled={day.locked}
-              onPress={() => setEditing({ id: e.id, kcal: String(e.kcal), protein: String(Math.round(e.protein_g)) })}
-              accessibilityLabel={`Correct ${e.description}`}
+              onPress={() =>
+                setEditing({
+                  id: e.id,
+                  name: e.description,
+                  quantity: e.quantity ?? "",
+                  protein: String(Math.round(e.protein_g * 10) / 10),
+                  kcal: String(e.kcal),
+                })
+              }
+              accessibilityRole="button"
+              accessibilityLabel={`Edit ${e.description}`}
             >
-              <Text style={s.entryName}>{Math.round(e.protein_g)}g</Text>
-              <Text style={s.dim}>{e.kcal} kcal</Text>
+              <View style={s.flex}>
+                <Text style={s.entryName}>{e.description}</Text>
+                {e.quantity && <Text style={s.dim}>{e.quantity}</Text>}
+              </View>
+              <View style={s.right}>
+                <Text style={s.entryName}>{Math.round(e.protein_g)}g</Text>
+                <Text style={s.dim}>{e.kcal} kcal</Text>
+              </View>
             </Tap>
-          )}
-          <Tap
-            hitSlop={10}
-            disabled={day.locked}
-            onPress={() =>
-              Alert.alert("Remove entry?", e.description, [
-                { text: "Keep", style: "cancel" },
-                { text: "Remove", style: "destructive", onPress: () => onDelete(e.id) },
-              ])
-            }
-          >
-            <Text style={s.remove}>×</Text>
-          </Tap>
-        </View>
-      ))}
+            <Tap
+              hitSlop={10}
+              disabled={day.locked}
+              accessibilityLabel={`Remove ${e.description}`}
+              onPress={() =>
+                Alert.alert("Remove entry?", e.description, [
+                  { text: "Keep", style: "cancel" },
+                  { text: "Remove", style: "destructive", onPress: () => onDelete(e.id) },
+                ])
+              }
+            >
+              <Text style={s.remove}>×</Text>
+            </Tap>
+          </View>
+        ),
+      )}
     </View>
   );
 }
@@ -976,6 +1017,7 @@ export const s = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   entryName: { color: c.text, fontSize: 15, fontFamily: f.semi },
+  entryEdit: { gap: 10, paddingTop: 12 },
   remove: { color: c.dim, fontSize: 24, paddingLeft: 4, fontFamily: f.regular },
   error: { backgroundColor: c.warnBg, borderRadius: 12, padding: 14, gap: 2 },
   errorText: { color: c.warn, fontSize: 14, fontFamily: f.semi },

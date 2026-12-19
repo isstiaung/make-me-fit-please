@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { trainingAnalytics } from "./analytics";
 import type { Brief } from "./brief";
 import { Config, type PlannedExercise, type PlannedSession, type Training } from "./config";
+import { fetchHevyRoutines, routineFromHevy } from "./hevy";
 import { lastTimes, loadWorkouts, working, type StoredSet } from "./history";
 import {
   EQUIPMENT,
@@ -24,7 +25,7 @@ import { cleanTraining } from "./settings";
 import { isLocked, validDate } from "./status";
 import { applyOp, differsFromRoutine, infoOf, type LoggedSet, type NewExercise, type Op, type SessionExercise, type WorkoutState } from "./workouts";
 
-type Env = { DB: D1Database };
+type Env = { DB: D1Database; HEVY_API_KEY?: string };
 // The day as the app sees it; the workout routes hand it back so the rest of the screen keeps up.
 type DayView = { plan: { round: number }; session_progress: { done: number; planned: number; needed_for_full: number } } & Record<string, unknown>;
 type Deps = {
@@ -375,6 +376,49 @@ export function workoutRoutes(deps: Deps) {
       .bind(today, JSON.stringify(cleaned))
       .run();
     return c.json({ key, ...(await respond(c.env.DB, date, wid, false)) });
+  });
+
+  // Copies their Hevy routines into their own routines. A routine imported before is updated in
+  // place (its key comes from Hevy's id); one deleted in Hevy stays here. Never touches the order.
+  app.post("/hevy/routines/import", async (c) => {
+    if (!c.env.HEVY_API_KEY) return c.json({ error: "No Hevy key is set." }, 503);
+    let found: Awaited<ReturnType<typeof fetchHevyRoutines>>;
+    try {
+      found = await fetchHevyRoutines(c.env.HEVY_API_KEY);
+    } catch (e) {
+      return c.json({ error: `Hevy did not answer: ${(e as Error).message}` }, 502);
+    }
+    const today = deps.todayKey();
+    const cfg = await Config.load(c.env.DB);
+    const training = cfg.get("training", today);
+    const sessions = [...training.sessions];
+    const added: string[] = [];
+    const updated: string[] = [];
+    const skipped: string[] = [];
+    for (const { routine, folder } of found) {
+      const r = routineFromHevy(routine, folder);
+      if (!r) continue;
+      const at = sessions.findIndex((s) => s.key === r.key);
+      if (at >= 0) {
+        sessions[at] = r;
+        updated.push(r.title);
+      } else if (sessions.length < 40) {
+        sessions.push(r);
+        added.push(r.title);
+      } else {
+        skipped.push(r.title);
+      }
+    }
+    if (added.length || updated.length) {
+      const cleaned = cleanTraining({ ...training, sessions });
+      if (typeof cleaned === "string") return c.json({ error: cleaned }, 400);
+      await c.env.DB.prepare(
+        "INSERT INTO config (key, effective_from, body) VALUES ('training', ?, ?) ON CONFLICT (key, effective_from) DO UPDATE SET body = excluded.body, updated_at = datetime('now')",
+      )
+        .bind(today, JSON.stringify(cleaned))
+        .run();
+    }
+    return c.json({ found: found.length, added, updated, skipped });
   });
 
   // The whole library with their own exercises, and what the person has at each place.

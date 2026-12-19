@@ -119,6 +119,7 @@ function Tabs() {
     openRoutine: (key: string | null) => setScreen(openRoutine(screen, key)),
     openLibrary: () => setScreen(openExercises(screen)),
     openAnalytics: () => setScreen(openAnalytics(screen)),
+    openWorkouts: () => setScreen(openWorkouts(screen)),
   };
 
   // Back closes whatever is open over the tabs, then returns to Home, and only then leaves the app.

@@ -8,6 +8,7 @@ import { estimateFood, RefusedError, type FoodImage } from "./claude";
 import { carriedKcal, suggestedToday } from "./budget";
 import { Config, profileText, type PlannedSession, type Rules } from "./config";
 import { renderPage, type PageDay } from "./page";
+import { fastingRoutes, runningFast } from "./fasting";
 import { hevyRoutes } from "./hevy";
 import { renderTestsPage, TEST_KEYS } from "./checklist";
 import { daySupplements, dosesLine, supplementRoutes, SUPPLEMENTS_SINCE } from "./supplements";
@@ -434,6 +435,7 @@ async function loadDay(db: D1Database, date: string) {
   const doseRows = await db.prepare("SELECT moment, supplement, status FROM supplement_dose WHERE date = ?").bind(date).all<{ moment: string; supplement: string; status: string }>();
   const skipRows = await db.prepare("SELECT thing FROM skip WHERE date = ?").bind(date).all<{ thing: string }>();
   const skippedThings = new Set(skipRows.results.map((r) => r.thing));
+  const fast = await runningFast(db);
   const extraRows = await db
     .prepare(
       `SELECT w.id, w.title, w.started_at, w.finished_at, (SELECT COUNT(*) FROM extra_set s WHERE s.workout_id = w.id) AS sets
@@ -578,6 +580,8 @@ async function loadDay(db: D1Database, date: string) {
     /** Why a day that had been closed is open again, until it is closed once more. */
     reopened_note: dayRow?.day_type ? null : (dayRow?.reopened_note ?? null),
     steps: dayRow?.steps ?? null,
+    /** The fast running now, whichever day this is, so the app can keep its goal reminder. Never part of closing. */
+    fast,
     sleep_hours: dayRow?.sleep_hours ?? null,
     lights_out: dayRow?.lights_out ?? null,
     program_start: programStart,
@@ -1150,19 +1154,33 @@ app.post("/v1/day/:date/checklist/:key", async (c) => {
 
 app.patch("/v1/food/:id", async (c) => {
   const id = Number(c.req.param("id"));
-  const body = await c.req.json<{ description?: string; kcal?: number; protein_g?: number }>().catch(() => null);
+  const body = await c.req
+    .json<{ description?: string; quantity?: string | null; kcal?: number; protein_g?: number }>()
+    .catch(() => null);
   const inRange = (v: unknown, max: number) => v === undefined || (typeof v === "number" && v >= 0 && v <= max);
   if (!body || typeof body !== "object" || !inRange(body.kcal, 5000) || !inRange(body.protein_g, 300)) {
     return c.json({ error: "Calories must be 0 to 5,000 and protein 0 to 300g." }, 400);
   }
+  const description = body.description === undefined ? undefined : typeof body.description === "string" ? body.description.trim() : null;
+  if (description !== undefined && (!description || description.length > 120)) {
+    return c.json({ error: "The name needs 1 to 120 characters." }, 400);
+  }
+  const quantity =
+    body.quantity === undefined ? undefined : body.quantity === null ? null : typeof body.quantity === "string" ? body.quantity.trim() : false;
+  if (quantity === false || (typeof quantity === "string" && quantity.length > 60)) {
+    return c.json({ error: "The quantity can be up to 60 characters." }, 400);
+  }
   const row = await c.env.DB.prepare("SELECT * FROM food_entry WHERE id = ?").bind(id).first<FoodRow>();
   if (!row) return c.json({ error: "not found" }, 404);
   if (isLocked(row.date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
-  await c.env.DB.prepare("UPDATE food_entry SET description = ?, kcal = ?, protein_g = ? WHERE id = ?")
+  // A checklist tick carries the checklist's own numbers; it is changed by editing the checklist.
+  if (row.source === "checklist") return c.json({ error: "A checklist tick cannot be edited. Untick it, or log the food instead." }, 409);
+  await c.env.DB.prepare("UPDATE food_entry SET description = ?, quantity = ?, kcal = ?, protein_g = ? WHERE id = ?")
     .bind(
-      body.description ?? row.description,
+      description ?? row.description,
+      quantity === undefined ? row.quantity : quantity || null,
       Math.round(body.kcal ?? row.kcal),
-      body.protein_g ?? row.protein_g,
+      body.protein_g === undefined ? row.protein_g : Math.round(body.protein_g * 10) / 10,
       id,
     )
     .run();
@@ -1190,7 +1208,7 @@ app.get("/v1/weights", async (c) => {
 
 app.route("/v1", hevyRoutes);
 // Every table that holds their data. Export writes them all; restore replaces them all.
-const BACKUP_TABLES = ["day", "food_entry", "habit_tick", "brief", "session_set", "measurement", "benchmark", "review", "target_set", "stake_settlement", "config", "summary", "hevy_workout", "activity", "supplement_dose", "skip"];
+const BACKUP_TABLES = ["day", "food_entry", "habit_tick", "brief", "session_set", "measurement", "benchmark", "review", "target_set", "stake_settlement", "config", "summary", "hevy_workout", "activity", "supplement_dose", "skip", "extra_workout", "extra_set", "custom_exercise", "fast"];
 
 // Everything on record, as one JSON file, for backup. Photos are not included: they never leave the phone.
 app.get("/v1/export", async (c) => {
@@ -1262,6 +1280,7 @@ app.route("/v1", profileRoutes({ todayKey }));
 app.route("/v1", supplementRoutes({ todayKey }));
 app.route("/v1", historyRoutes({ dateOf: dateKey, today: todayKey }));
 app.route("/v1", workoutRoutes({ todayKey, loadDay, reopenIfUnearned, ensurePlan }));
+app.route("/v1", fastingRoutes({ now: () => Date.now() }));
 app.route("/v1", progressRoutes({ todayKey, coachFailure }));
 
 export default app;
