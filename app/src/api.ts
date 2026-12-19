@@ -318,6 +318,8 @@ export type Progress = {
 
 export type Rules = {
   protein_share: number;
+  /** Protein in grams a full or light day needs; when set it replaces the share. */
+  protein_floor_g?: number | null;
   set_share: number;
   floor_ticks: number;
   max_floors_per_week: number;

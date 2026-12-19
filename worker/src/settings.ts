@@ -31,6 +31,7 @@ const text = (v: unknown, max: number): v is string => typeof v === "string" && 
 const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEFAULTS)[K]) => (typeof DEFAULTS)[K] | string } = {
   rules: (v: Rules) =>
     between(v?.protein_share, 0.5, 1) &&
+    (v.protein_floor_g == null || between(v.protein_floor_g, 40, 200)) &&
     between(v?.set_share, 0.5, 1) &&
     between(v?.floor_ticks, 1, 6) &&
     between(v?.max_floors_per_week, 0, 4) &&
@@ -38,13 +39,14 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
     between(v?.stake_weekly_cap_inr, v.stake_second_miss_inr, 50000)
       ? {
           protein_share: v.protein_share,
+          ...(v.protein_floor_g != null ? { protein_floor_g: Math.round(v.protein_floor_g) } : {}),
           set_share: v.set_share,
           floor_ticks: Math.round(v.floor_ticks),
           max_floors_per_week: Math.round(v.max_floors_per_week),
           stake_second_miss_inr: Math.round(v.stake_second_miss_inr),
           stake_weekly_cap_inr: Math.round(v.stake_weekly_cap_inr),
         }
-      : "Shares must be between 50% and 100%, floor ticks 1 to 6, floors a week 0 to 4, and the weekly cap at least the cost of one miss.",
+      : "Shares must be between 50% and 100%, protein to close 40 to 200g, floor ticks 1 to 6, floors a week 0 to 4, and the weekly cap at least the cost of one miss.",
   checklist: (v: ChecklistItem[]) =>
     Array.isArray(v) &&
     v.length >= 1 &&

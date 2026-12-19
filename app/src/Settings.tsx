@@ -508,7 +508,7 @@ function BackupCard() {
 function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void }) {
   const shown = data.rules_pending?.rules ?? data.rules;
   const toForm = (r: Rules) => ({
-    protein: String(Math.round(r.protein_share * 100)),
+    protein: String(r.protein_floor_g ?? Math.ceil(data.targets.protein_g * r.protein_share)),
     sets: String(Math.round(r.set_share * 100)),
     ticks: String(r.floor_ticks),
     floors: String(r.max_floors_per_week),
@@ -526,7 +526,8 @@ function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void 
         save(
           "rules",
           {
-            protein_share: num(v.protein) / 100,
+            protein_share: shown.protein_share,
+            protein_floor_g: num(v.protein),
             set_share: num(v.sets) / 100,
             floor_ticks: num(v.ticks),
             max_floors_per_week: num(v.floors),
@@ -547,7 +548,7 @@ function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void 
       )}
       <Text style={s.label}>To close a day</Text>
       <View style={s.row}>
-        <Num label="Protein, full or light" value={v.protein} onChange={set("protein")} unit="%" />
+        <Num label="Protein, full or light" value={v.protein} onChange={set("protein")} unit="g" />
         <Num label="Sets, full day" value={v.sets} onChange={set("sets")} unit="%" />
       </View>
       <View style={s.row}>
