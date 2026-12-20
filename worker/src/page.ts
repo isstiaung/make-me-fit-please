@@ -47,6 +47,9 @@ const STATUS_LABEL: Record<DayStatus, string> = {
 const fmt = (date: string) =>
   new Date(`${date}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const pct = (share: number) => `${Math.round(share * 100)}%`;
+/** What a day needs in protein, as the rules put it: grams when fixed, else a share of the target. */
+const protein = (r: { protein_share: number; protein_floor_g?: number | null }) =>
+  r.protein_floor_g != null ? `${r.protein_floor_g}g of protein` : `${pct(r.protein_share)} of protein`;
 const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
 export function renderPage(d: PageData): string {
@@ -116,6 +119,6 @@ footer{margin-top:28px;color:var(--dim);font-size:13px}
 ${owedWeeks ? `<h2>What is owed</h2><ul class="owed">${owedWeeks}</ul>` : ""}
 <h2>Last 14 days</h2>
 <ul class="days">${rows}</ul>
-<footer>The label on each day is what the person picked. The line under it is what the app recorded: weigh-in, protein logged against target, and sets ticked off in that day's session. A full day needs ${pct(d.rules.protein_share)} of protein and ${pct(d.rules.set_share)} of the sets; a light day needs ${pct(d.rules.protein_share)} of protein. A day left open by the end of the next day is a miss. First miss is free, the second in a row is ${esc(inr(d.rules.stake_second_miss_inr))}, the third ${esc(inr(d.rules.stake_second_miss_inr * 2))}, then it doubles, capped at ${esc(inr(d.rules.stake_weekly_cap_inr))} a week.</footer>
+<footer>The label on each day is what the person picked. The line under it is what the app recorded: weigh-in, protein logged against target, and sets ticked off in that day's session. A full day needs ${protein(d.rules)} and ${pct(d.rules.set_share)} of the sets; a light day needs ${protein(d.rules)}. A day left open by the end of the next day is a miss. First miss is free, the second in a row is ${esc(inr(d.rules.stake_second_miss_inr))}, the third ${esc(inr(d.rules.stake_second_miss_inr * 2))}, then it doubles, capped at ${esc(inr(d.rules.stake_weekly_cap_inr))} a week.</footer>
 </main></body></html>`;
 }

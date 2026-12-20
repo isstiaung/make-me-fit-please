@@ -1,15 +1,18 @@
 import { Hono } from "hono";
+import type { PlannedExercise, PlannedSession } from "./config";
+import { resolveId } from "./library";
+import type { SetType } from "./workouts";
 
 type Env = { DB: D1Database; HEVY_API_KEY?: string };
 
 const BASE = "https://api.hevyapp.com/v1";
-const PAGE_SIZE = 10; // the largest page Hevy allows
+export const PAGE_SIZE = 10; // the largest page Hevy allows
 const PAGES_PER_CALL = 30; // stays under the Worker's limit on outgoing requests
 
 type HevySet = { type?: string; weight_kg?: number | null; reps?: number | null; duration_seconds?: number | null; distance_meters?: number | null };
 type HevyWorkout = { id: string; title?: string; start_time?: string; exercises?: { title?: string; sets?: HevySet[] }[] };
 
-async function hevy<T>(key: string, path: string): Promise<T> {
+export async function hevy<T>(key: string, path: string): Promise<T> {
   const response = await fetch(`${BASE}${path}`, { headers: { "api-key": key, accept: "application/json" } });
   if (!response.ok) {
     throw new Error(`Hevy answered ${response.status}: ${(await response.text()).slice(0, 200)}`);
@@ -137,3 +140,113 @@ hevyRoutes.post("/hevy/import", async (c) => {
   const summary = done ? await rebuildSummary(c.env.DB) : null;
   return c.json({ imported, next_page: done ? null : page, page_count: pageCount, done, span: summary?.span ?? null, exercises: summary?.lifts.length ?? null });
 });
+
+// Routines saved in Hevy.
+type HevyRoutineSet = HevySet & { rep_range?: { start?: number | null; end?: number | null } | null };
+export type HevyRoutine = {
+  id: string;
+  title?: string;
+  folder_id?: number | null;
+  exercises?: {
+    title?: string;
+    rest_seconds?: number | null;
+    notes?: string | null;
+    pinned_notes?: { text?: string }[] | null;
+    sets?: HevyRoutineSet[];
+  }[];
+};
+
+const HEVY_TYPE: Record<string, SetType> = { normal: "normal", warmup: "warmup", dropset: "drop", failure: "failure" };
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+const seconds = (s: number) => (s % 60 === 0 ? `${s / 60} min` : `${s} sec`);
+
+/** What a Hevy exercise aims for, from its working sets: "8-12 reps", "10 reps", "45 sec", "2 km". */
+function targetOf(sets: HevyRoutineSet[]): string {
+  const work = sets.filter((s) => s.type !== "warmup");
+  const from = work.length ? work : sets;
+  const range = from.find((s) => s.rep_range?.start != null && s.rep_range?.end != null)?.rep_range;
+  if (range) return range.start === range.end ? `${range.start} reps` : `${range.start}-${range.end} reps`;
+  const reps = from.map((s) => s.reps).filter((r): r is number => typeof r === "number" && r > 0);
+  if (reps.length) {
+    const lo = Math.min(...reps);
+    const hi = Math.max(...reps);
+    return lo === hi ? `${lo} reps` : `${lo}-${hi} reps`;
+  }
+  const secs = from.map((s) => s.duration_seconds).find((d): d is number => typeof d === "number" && d > 0);
+  if (secs) return seconds(secs);
+  const metres = from.map((s) => s.distance_meters).find((d): d is number => typeof d === "number" && d > 0);
+  if (metres) return metres >= 1000 ? `${Math.round(metres / 100) / 10} km` : `${metres} m`;
+  return "8-12 reps";
+}
+
+/** Where a routine is done, from words in its own name or its folder's: gym unless it says home or park. */
+function placeOf(...names: (string | null | undefined)[]): PlannedSession["place"] {
+  const text = names.filter(Boolean).join(" ").toLowerCase();
+  if (/\bhome\b/.test(text)) return "home";
+  if (/\bpark\b|\boutdoor/.test(text)) return "park";
+  return "gym";
+}
+
+/**
+ * A Hevy routine as a routine here. Its key comes from Hevy's id, so importing again updates it
+ * instead of adding a copy. Exercises are matched to the library by name (Hevy's names are in
+ * exercise-names.json); one that is not matched keeps its Hevy name. Returns null for a routine
+ * with no exercises. Weights are not copied: the aim for each exercise comes from history.
+ */
+export function routineFromHevy(r: HevyRoutine, folder?: string | null): PlannedSession | null {
+  const exercises: PlannedExercise[] = (r.exercises ?? [])
+    .filter((e) => (e.title ?? "").trim())
+    .slice(0, 20)
+    .map((e) => {
+      const sets = (e.sets ?? []).slice(0, 15);
+      const name = e.title!.trim().slice(0, 60);
+      const id = resolveId(name);
+      const types = sets.map((s) => HEVY_TYPE[s.type ?? "normal"] ?? "normal");
+      const note = (e.pinned_notes?.length ? e.pinned_notes.map((n) => n.text ?? "").filter(Boolean).join(" ") : (e.notes ?? "")).trim().slice(0, 200);
+      const timed = sets.some((s) => (s.duration_seconds ?? 0) > 0) && !sets.some((s) => (s.reps ?? 0) > 0);
+      const far = sets.some((s) => (s.distance_meters ?? 0) > 0);
+      return {
+        name,
+        sets: Math.max(1, sets.length),
+        target: targetOf(sets),
+        rest_seconds: clamp(Math.round(e.rest_seconds ?? 90), 0, 600),
+        note,
+        ...(id ? { id } : {}),
+        // Only when the library cannot say: an unmatched exercise logged by time or distance.
+        ...(!id && far ? { kind: "cardio" as const } : !id && timed ? { kind: "duration" as const } : {}),
+        ...(types.some((t) => t !== "normal") ? { types } : {}),
+      };
+    });
+  if (!exercises.length) return null;
+  const title = (r.title ?? "").trim().slice(0, 60) || "Hevy routine";
+  const sets = exercises.reduce((n, e) => n + e.sets, 0);
+  return {
+    key: `h_${r.id.replace(/[^A-Za-z0-9]/g, "").slice(0, 12).toLowerCase()}`,
+    title,
+    place: placeOf(title, folder),
+    minutes: clamp(Math.round((sets * 2.5) / 5) * 5, 10, 180),
+    exercises,
+  };
+}
+
+/** Every routine and folder in Hevy, a page of ten at a time. */
+export async function fetchHevyRoutines(key: string): Promise<{ routine: HevyRoutine; folder: string | null }[]> {
+  const folders = new Map<number, string>();
+  for (let page = 1, count = 1; page <= count && page <= 20; page++) {
+    const data = await hevy<{ page_count: number; routine_folders: { id: number; title: string }[] }>(key, `/routine_folders?page=${page}&pageSize=${PAGE_SIZE}`).catch(
+      // Hevy answers 404 when there are no folders at all.
+      (e: Error) => (/ 404/.test(e.message) ? { page_count: 0, routine_folders: [] } : Promise.reject(e)),
+    );
+    count = data.page_count;
+    for (const f of data.routine_folders ?? []) folders.set(f.id, f.title);
+  }
+  const out: { routine: HevyRoutine; folder: string | null }[] = [];
+  for (let page = 1, count = 1; page <= count && page <= 20; page++) {
+    const data = await hevy<{ page_count: number; routines: HevyRoutine[] }>(key, `/routines?page=${page}&pageSize=${PAGE_SIZE}`).catch((e: Error) =>
+      / 404/.test(e.message) ? { page_count: 0, routines: [] } : Promise.reject(e),
+    );
+    count = data.page_count;
+    for (const r of data.routines ?? []) if (r?.id) out.push({ routine: r, folder: r.folder_id != null ? (folders.get(r.folder_id) ?? null) : null });
+  }
+  return out;
+}

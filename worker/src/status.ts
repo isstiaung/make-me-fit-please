@@ -83,7 +83,8 @@ export type CloseOption = {
 };
 
 export const setsNeededForFull = (planned: number, rules: Rules) => Math.ceil(planned * rules.set_share);
-export const proteinNeeded = (target: number, rules: Rules) => Math.ceil(target * rules.protein_share);
+/** Protein a full or light day needs: a fixed amount when the rules set one, else a share of the target. */
+export const proteinNeeded = (target: number, rules: Rules) => rules.protein_floor_g ?? Math.ceil(target * rules.protein_share);
 
 /** The first thing standing between this day and being closed as `type`, or null. */
 export function closeBlocker(type: DayType, f: CloseFacts, rules: Rules): string | null {

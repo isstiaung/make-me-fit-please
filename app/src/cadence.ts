@@ -115,3 +115,10 @@ export function nudgeText(labels: string[]): { title: string; body: string } {
 /** Every nudge's id has this in it, so they can be told from the reminders themselves. */
 export const NUDGE = ":open:";
 export const nudgeId = (dateKey: string, at: number) => `${dateKey}${NUDGE}${String(Math.floor(at / 60)).padStart(2, "0")}${String(at % 60).padStart(2, "0")}`;
+
+/**
+ * A daily reminder or nudge: its id starts with its date. Supplement reminders have their own
+ * schedule, and the timers (the rest between sets, a fast's goal) are not reminders at all, so
+ * rebuilding the daily reminders never touches them.
+ */
+export const isDaily = (id: string) => /^\d{4}-\d{2}-\d{2}:/.test(id) && !id.includes(":supp:");

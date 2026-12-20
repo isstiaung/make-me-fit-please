@@ -32,6 +32,7 @@ import type { Focus } from "./links";
 import { MinimumDay } from "./MinimumDay";
 import type { Tab } from "./nav";
 import { guessMoment, guessSupplement } from "./supplements";
+import { FastingCard } from "./Fasting";
 import { SupplementsCard } from "./SupplementsCard";
 import { Extras, Routines, TrainLinksCard, useRunningFromDay, type TrainLinks } from "./TrainTab";
 import { nextStep } from "./next";
@@ -228,6 +229,8 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
               />
             )}
 
+            {isToday && <FastingCard compact />}
+
             <MinimumDay
               day={day}
               isToday={isToday}
@@ -379,6 +382,11 @@ export function EatScreen() {
             onDelete={(id) => run(() => api.deleteEntry(id))}
             onEdit={(id, body) => run(() => api.editEntry(id, body))}
           />
+          {isToday && (
+            <FocusPoint id="fast">
+              <FastingCard />
+            </FocusPoint>
+          )}
         </>
       )}
     </DayScreen>

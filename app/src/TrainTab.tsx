@@ -18,6 +18,7 @@ export type TrainLinks = {
   openRoutine: (key: string | null) => void;
   openLibrary: () => void;
   openAnalytics: () => void;
+  openWorkouts: () => void;
 };
 
 /** Bumped whenever routines are saved, so lists of them load again. */
@@ -165,6 +166,18 @@ export function Routines({ day, links, onError }: { day: Day; links: TrainLinks;
   const version = useRoutinesVersion();
   const { state, data, reload } = useLoad(api.settings, `routines:${version}`);
   const routines = useStartRoutine(day, links, onError);
+  const hevy = useAction(onError);
+  const importHevy = () =>
+    hevy.run(async () => {
+      const r = await api.importHevyRoutines();
+      routinesChanged();
+      const lines = [
+        r.added.length ? `Added ${r.added.length}: ${r.added.join(", ")}.` : "",
+        r.updated.length ? `Updated ${r.updated.length}: ${r.updated.join(", ")}.` : "",
+        r.skipped.length ? `No room for ${r.skipped.length} (40 routines at most): ${r.skipped.join(", ")}.` : "",
+      ].filter(Boolean);
+      Alert.alert(r.found ? "Routines from Hevy" : "No routines in Hevy", lines.join("\n\n") || "Hevy has no routines to bring over.");
+    });
   const training = data?.training;
   const inOrder = (key: string) => !!training?.order.includes(key);
   // Their own routines first, then the plan's in its order.
@@ -173,6 +186,10 @@ export function Routines({ day, links, onError }: { day: Day; links: TrainLinks;
     <View style={t.card}>
       <View style={t.headRow}>
         <Text style={[t.cardTitle, t.flex]}>Routines</Text>
+        <Tap style={[t.small, t.smallGap]} onPress={importHevy} disabled={hevy.busy} accessibilityRole="button" accessibilityLabel="Import routines from Hevy">
+          <Icon name={hevy.busy ? "progress-download" : "download"} size={18} color={c.text} />
+          <Text style={t.smallText}>{hevy.busy ? "Importing" : "From Hevy"}</Text>
+        </Tap>
         <Tap style={t.small} onPress={() => links.openRoutine(null)} accessibilityRole="button">
           <Icon name="plus" size={18} color={c.text} />
           <Text style={t.smallText}>New</Text>
@@ -195,7 +212,7 @@ export function Routines({ day, links, onError }: { day: Day; links: TrainLinks;
                 {r.title}
               </Text>
               <Text style={t.dim} numberOfLines={1}>
-                {inOrder(r.key) ? `Plan${r.week ? `, week ${r.week}` : ""}` : training?.optional.includes(r.key) ? "Optional" : "Yours"}
+                {inOrder(r.key) ? `Plan${r.week ? `, week ${r.week}` : ""}` : training?.optional.includes(r.key) ? "Optional" : r.key.startsWith("h_") ? "From Hevy" : "Yours"}
                 {`, ${PLACE_NAME[r.place].toLowerCase()}, ${r.minutes} min`}
               </Text>
               {r.exercises.length > 1 && (
@@ -248,6 +265,15 @@ export function Extras({ day, links }: { day: Day; links: TrainLinks }) {
 /** The way into the exercise library and analytics. */
 export function TrainLinksCard({ links }: { links: TrainLinks }) {
   return (
+    <View style={t.linkStack}>
+      <Tap style={[t.link, t.linkWide]} onPress={links.openWorkouts} accessibilityRole="button">
+        <Icon name="history" size={24} color={c.accent} />
+        <View style={t.flex}>
+          <Text style={[t.linkTitle, t.linkTitleWide]}>History</Text>
+          <Text style={t.dim}>Every past workout, Hevy included, set by set</Text>
+        </View>
+        <Icon name="chevron-right" size={22} color={c.dim} />
+      </Tap>
     <View style={t.links}>
       <Tap style={t.link} onPress={links.openLibrary} accessibilityRole="button">
         <Icon name="book-open-variant" size={24} color={c.accent} />
@@ -259,6 +285,7 @@ export function TrainLinksCard({ links }: { links: TrainLinks }) {
         <Text style={t.linkTitle}>Analytics</Text>
         <Text style={t.dim}>Sets per muscle, weekly volume</Text>
       </Tap>
+    </View>
     </View>
   );
 }
@@ -281,6 +308,7 @@ const t = StyleSheet.create({
   headRow: { flexDirection: "row", alignItems: "center" },
   small: { flexDirection: "row", alignItems: "center", gap: 4, borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, minHeight: 36 },
   smallText: { color: c.text, fontSize: 14, fontFamily: f.semi },
+  smallGap: { marginRight: 8 },
   empty: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: c.bg, borderRadius: 16, padding: 14 },
   routine: { flexDirection: "row", alignItems: "center", backgroundColor: c.bg, borderRadius: 16, paddingVertical: 12, paddingLeft: 14, paddingRight: 12, gap: 12 },
   routineHead: { flex: 1, gap: 2 },
@@ -289,7 +317,10 @@ const t = StyleSheet.create({
   startSmall: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: c.accent, borderRadius: 22, minHeight: 44, paddingHorizontal: 16 },
   startSmallText: { color: c.accentInk, fontSize: 15, fontFamily: f.bold },
   extra: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52 },
+  linkStack: { gap: 12 },
   links: { flexDirection: "row", gap: 12 },
+  linkWide: { flex: 0, flexDirection: "row", alignItems: "center", gap: 14 },
+  linkTitleWide: { marginTop: 0 },
   link: { flex: 1, backgroundColor: c.card, borderRadius: 22, padding: 16, gap: 4 },
   linkTitle: { color: c.text, fontSize: 20, fontFamily: f.display, marginTop: 4 },
 });

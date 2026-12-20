@@ -3,7 +3,7 @@ import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import type { Day, ReminderId, Reminders, Supplements } from "./api";
 import { shift, toKey } from "./dates";
-import { DAYS_AHEAD, dayOf, isLoud, LOUD_MINUTES, NUDGE, nudgeId, nudges, nudgeText, ringOn, ringTimes, SPARSE_DAYS, type OpenItem, type Ring } from "./cadence";
+import { DAYS_AHEAD, dayOf, isDaily, isLoud, LOUD_MINUTES, NUDGE, nudgeId, nudges, nudgeText, ringOn, ringTimes, SPARSE_DAYS, type OpenItem, type Ring } from "./cadence";
 import { REMINDER_LINK, SUPPLEMENT_LINK } from "./links";
 import { dueOn, dueToday, supplementNudgeItems, type DueMoment } from "./supplements";
 
@@ -159,7 +159,7 @@ export async function applyReminderSettings(reminders: Reminders): Promise<void>
   if (!changed) return;
   // Supplement reminders have their own schedule (supplementReminders.ts) and are left alone.
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-  await Promise.all(scheduled.filter((n) => !n.identifier.includes(":supp:")).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)));
+  await Promise.all(scheduled.filter((n) => isDaily(n.identifier)).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)));
   futureScheduledFor = null;
 }
 
@@ -337,7 +337,7 @@ async function tidyShade(today: Day) {
 async function cancelWhere(match: (id: string) => boolean) {
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   await Promise.all(
-    scheduled.filter((n) => !n.identifier.includes(":supp:") && match(n.identifier)).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})),
+    scheduled.filter((n) => isDaily(n.identifier) && match(n.identifier)).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})),
   );
 }
 
