@@ -231,7 +231,7 @@ export type Day = {
   session_sets: { exercise_idx: number; set_idx: number; reps: number | null; weight_kg: number | null }[];
   session_progress: { done: number; planned: number; needed_for_full: number };
   /** Workouts done besides the plan. They never count toward closing the day. */
-  extras: { id: string; title: string; sets: number; status: "planned" | "active" | "finished" }[];
+  extras: { id: string; title: string; sets: number; status: "planned" | "active" | "finished"; elapsed_seconds?: number }[];
   /** elapsed_seconds is measured by the backend at the moment it answered. */
   workout: { status: "planned" | "active" | "finished"; started_at: string | null; finished_at: string | null; elapsed_seconds: number };
   /** Aligned with the brief's exercises: the last time each was logged in this app. */

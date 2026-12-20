@@ -50,7 +50,7 @@ export function useRunningFromDay(day: Day, isToday: boolean) {
       running.set({ date: day.date, wid: "plan", title: day.brief.session.title, startedAt: Date.now() - day.workout.elapsed_seconds * 1000 });
     } else {
       const extra = day.extras?.find((x) => x.status === "active");
-      if (extra) running.set({ date: day.date, wid: extra.id, title: extra.title, startedAt: Date.now() });
+      if (extra) running.set({ date: day.date, wid: extra.id, title: extra.title, startedAt: Date.now() - (extra.elapsed_seconds ?? 0) * 1000 });
     }
   }, [day, isToday]);
 }
@@ -154,7 +154,9 @@ function useStartRoutine(day: Day, links: TrainLinks, onError: (m: string) => vo
       `Start ${r.title}?`,
       planDone || day.locked
         ? "It is logged as an extra workout. Extras don't count toward closing the day."
-        : `Instead of today's plan, it counts toward the day and ${day.plan.is_rest ? "today's walk is dropped" : `${day.brief?.session.title ?? "today's session"} stays next in line`}. As an extra, it is logged but doesn't count toward closing the day.`,
+        : `Instead of today's plan, it counts toward the day and ${day.plan.is_rest ? "today's walk is dropped" : `${day.brief?.session.title ?? "today's session"} stays next in line`}.${
+            day.session_progress.done > 0 ? ` The ${day.session_progress.done} sets you have ticked off today will be cleared.` : ""
+          } As an extra, it is logged but doesn't count toward closing the day.`,
       buttons,
     );
   };

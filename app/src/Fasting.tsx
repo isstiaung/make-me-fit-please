@@ -130,7 +130,17 @@ function GoalChips({ value, onPick, disabled }: { value: number; onPick: (g: num
 export function FastingCard({ compact }: { compact?: boolean }) {
   const { day, reload: reloadDay } = useDay();
   const running = day?.fast ?? null;
-  const load = useLoad(api.fasting, `fast:${running?.id ?? "none"}:${running?.started_at ?? ""}:${running?.goal_hours ?? ""}`);
+  // Loaded once and then kept in step: by each action's reply, and by a quiet reload when the
+  // day says something else is running (a change made from the other card or another time).
+  const load = useLoad(api.fasting, "fasting");
+  const runningKey = running ? `${running.id}:${running.started_at}:${running.goal_hours}` : "none";
+  const shownKey = load.data ? (load.data.current ? `${load.data.current.id}:${load.data.current.started_at}:${load.data.current.goal_hours}` : "none") : null;
+  const { reload } = load;
+  useEffect(() => {
+    if (shownKey !== null && shownKey !== runningKey) reload();
+    // Only when the day's view of the running fast changes; reloading answers it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runningKey]);
   const action = useAction((message) => Alert.alert("Fasting", message));
   const [goal, setGoal] = useState<number | null>(null);
   const data = load.data;
@@ -174,7 +184,21 @@ export function FastingCard({ compact }: { compact?: boolean }) {
       </View>
       <LoadNotice state={load.state} onRetry={load.reload} compact />
       {current ? (
-        <Running fast={current} busy={action.busy} onEnd={() => act(() => api.endFast(current.id))} onEdit={(body) => act(() => api.editFast(current.id, body))} />
+        <>
+          <Running fast={current} busy={action.busy} onEnd={() => act(() => api.endFast(current.id))} onEdit={(body) => act(() => api.editFast(current.id, body))} />
+          <Tap
+            style={s.discard}
+            disabled={action.busy}
+            onPress={() =>
+              Alert.alert("Discard this fast?", "It is removed, not saved as a fast. Use End fast to keep it.", [
+                { text: "Keep it", style: "cancel" },
+                { text: "Discard", style: "destructive", onPress: () => act(() => api.deleteFast(current.id)) },
+              ])
+            }
+          >
+            <Text style={s.discardText}>Discard this fast</Text>
+          </Tap>
+        </>
       ) : data ? (
         <>
           {!data.recent.length && <Text style={s.dim}>Start when you finish eating. Pick a goal; the app counts down and rings when you reach it.</Text>}
@@ -244,6 +268,8 @@ const s = StyleSheet.create({
   endButton: { flexDirection: "row", gap: 8, backgroundColor: c.accent, borderRadius: 16, minHeight: 52, alignItems: "center", justifyContent: "center" },
   endCompact: { minHeight: 40, marginTop: 6, alignSelf: "flex-start", paddingHorizontal: 16 },
   endText: { color: c.accentInk, fontSize: 16, fontFamily: f.bold },
+  discard: { alignSelf: "center", minHeight: 40, justifyContent: "center", paddingHorizontal: 12 },
+  discardText: { color: c.dim, fontSize: 14, fontFamily: f.semi },
   history: { gap: 2, borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8 },
   historyRow: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 40 },
   historyText: { color: c.text, fontSize: 14, fontFamily: f.medium },

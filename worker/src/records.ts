@@ -34,6 +34,8 @@ export function beats(a: SetLike, b: SetLike): boolean {
 }
 
 const KINDS: SetKind[] = ["load", "reps", "time"];
+/** Moves timed for their own sake, not for a best: a warm-up or cool-down of five minutes is not a record. */
+const NOT_RECORDS = /warm[- ]?up|cool[- ]?down|stretch|mobility/i;
 /** A timed set counts toward records only as a hold; longer is a session length. */
 const counts = (s: SetLike, kind: SetKind) => setKind(s) === kind && (kind !== "time" || s.seconds! <= HOLD_SECONDS);
 
@@ -54,6 +56,7 @@ export function recordEvents(workouts: HistoryWorkout[], customs?: Customs): Rec
     // sets never count.
     const byExercise = new Map<string, { name: string; sets: SetLike[] }>();
     for (const e of w.exercises) {
+      if (NOT_RECORDS.test(e.name)) continue;
       const key = identityOf(e, customs);
       const entry = byExercise.get(key) ?? { name: e.name, sets: [] };
       entry.sets.push(...working(e.sets).map((s) => ({ weight_kg: s.weight_kg, reps: s.reps, seconds: s.seconds })));

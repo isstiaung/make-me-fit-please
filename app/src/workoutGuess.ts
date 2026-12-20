@@ -42,7 +42,11 @@ export function guessOp(w: LiveWorkout, op: WorkoutOp, picked?: LibraryExercise)
     case "set": {
       const e = ex[op.exercise];
       const others = w.sets.filter((s) => !(s.exercise_idx === op.exercise && s.set_idx === op.set));
-      if (!op.done || !e) return { ...w, sets: others };
+      // The full-day count moves only when a working set is ticked or unticked, not when a ticked one is edited.
+      const was = w.sets.find((s) => s.exercise_idx === op.exercise && s.set_idx === op.set);
+      const wasCounted = !!was && was.set_type !== "warmup";
+      const bump = (by: number) => (w.is_plan && w.progress && by ? { ...w.progress, done: Math.max(0, w.progress.done + by) } : w.progress);
+      if (!op.done || !e) return { ...w, sets: others, progress: bump(wasCounted ? -1 : 0) };
       const row: LoggedSet = {
         exercise_idx: op.exercise,
         set_idx: op.set,
@@ -55,8 +59,8 @@ export function guessOp(w: LiveWorkout, op: WorkoutOp, picked?: LibraryExercise)
         distance_m: op.distance_m ?? null,
         took_seconds: op.took_seconds ?? null,
       };
-      const counts = row.set_type !== "warmup" && w.is_plan && w.progress;
-      return { ...w, sets: [...others, row], progress: counts && w.progress ? { ...w.progress, done: w.progress.done + 1 } : w.progress };
+      const counts = row.set_type !== "warmup";
+      return { ...w, sets: [...others, row], progress: bump((counts ? 1 : 0) - (wasCounted ? 1 : 0)) };
     }
     case "add_set":
       return { ...w, exercises: withEx(op.exercise, (e) => ({ ...e, sets: e.sets + 1, ...(e.types ? { types: [...e.types, "normal" as const] } : {}) })) };

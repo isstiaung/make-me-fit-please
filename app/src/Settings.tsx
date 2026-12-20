@@ -523,7 +523,9 @@ function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void 
       hint={`These are the accountability, so a change never applies straight away. Anything saved now starts on ${day(data.rules_change_from)}.`}
       saveLabel={`Save, starting ${fromKey(data.rules_change_from).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`}
       onSave={() =>
-        save(
+        !(num(v.protein) >= 40 && num(v.protein) <= 200)
+          ? Alert.alert("Check the protein", "Protein to close a day needs to be a number of grams from 40 to 200, such as 80.")
+          : save(
           "rules",
           {
             protein_share: shown.protein_share,

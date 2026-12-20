@@ -3,7 +3,7 @@
 // and the training analytics. Decision 160; the rules for changes are in workouts.ts.
 import { Hono } from "hono";
 import { trainingAnalytics } from "./analytics";
-import type { Brief } from "./brief";
+import { plannedSets, type Brief } from "./brief";
 import { Config, type PlannedExercise, type PlannedSession, type Training } from "./config";
 import { fetchHevyRoutines, routineFromHevy } from "./hevy";
 import { lastTimes, loadWorkouts, working, type StoredSet } from "./history";
@@ -127,7 +127,7 @@ async function saveStored(db: D1Database, w: Stored, next: WorkoutState, op: Op)
         JSON.stringify({
           ...w.brief!,
           // The first change fixes what a full day needs at what the plan asked for.
-          planned_sets: w.brief!.planned_sets ?? w.brief!.session.exercises.reduce((n, e) => n + e.sets, 0),
+          planned_sets: plannedSets(w.brief!),
           session: { ...w.brief!.session, exercises: next.exercises },
         }),
         w.date,
@@ -249,6 +249,7 @@ export function workoutRoutes(deps: Deps) {
     const { date, wid } = c.req.param();
     if (!validDate(date)) return c.json({ error: "bad date" }, 400);
     if (isLocked(date, deps.todayKey())) return c.json({ error: LOCKED }, 409);
+    if (date > deps.todayKey()) return c.json({ error: "That day has not come yet." }, 409);
     const op = await c.req.json<Op>().catch(() => null);
     if (!op) return c.json({ error: "Say what to change." }, 400);
     const stored = await loadStored(c.env.DB, date, wid);
@@ -307,10 +308,9 @@ export function workoutRoutes(deps: Deps) {
     if (!validDate(date)) return c.json({ error: "bad date" }, 400);
     if (wid === "plan") return c.json({ error: "Today's plan is changed, not deleted." }, 409);
     if (isLocked(date, deps.todayKey())) return c.json({ error: LOCKED }, 409);
-    await c.env.DB.batch([
-      c.env.DB.prepare("DELETE FROM extra_workout WHERE id = ? AND date = ?").bind(wid, date),
-      c.env.DB.prepare("DELETE FROM extra_set WHERE workout_id = ?").bind(wid),
-    ]);
+    // Sets go only with a workout of this day, so naming another day's workout deletes nothing.
+    const gone = await c.env.DB.prepare("DELETE FROM extra_workout WHERE id = ? AND date = ?").bind(wid, date).run();
+    if (gone.meta.changes) await c.env.DB.prepare("DELETE FROM extra_set WHERE workout_id = ?").bind(wid).run();
     return c.json(await respond(c.env.DB, date, null, false));
   });
 

@@ -1,10 +1,9 @@
 // A finished workout as one picture to send, like Hevy's: a photo the person takes or picks (or none),
 // with the workout's name, time, sets, kilograms lifted, best sets and records on top.
-import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import * as Sharing from "expo-sharing";
 import { useRef, useState, type ElementRef } from "react";
-import { Alert, Modal, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Alert, Image, Modal, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { captureRef } from "react-native-view-shot";
 import type { Workout } from "./api";
@@ -36,18 +35,21 @@ function ShareSheet({ workout, elapsedMinutes, onClose }: { workout: Workout; el
   const [photo, setPhoto] = useState<string | null>(null);
   const share = useAction((message) => Alert.alert("Could not make the picture", message));
 
-  const pick = async (from: "camera" | "library") => {
-    if (from === "camera") {
-      const permission = await ImagePicker.requestCameraPermissionsAsync();
-      if (!permission.granted) {
-        Alert.alert("Camera is off", "Allow the camera for Fit in Android settings to take a photo.");
-        return;
+  // One picker at a time; a failure says so instead of doing nothing.
+  const picking = useAction((message) => Alert.alert("Could not get the photo", message));
+  const pick = (from: "camera" | "library") =>
+    picking.run(async () => {
+      if (from === "camera") {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permission.granted) {
+          Alert.alert("Camera is off", "Allow the camera for Fit in Android settings to take a photo.");
+          return;
+        }
       }
-    }
-    const options: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], allowsEditing: true, aspect: [4, 5], quality: 0.85 };
-    const result = from === "camera" ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
-    if (!result.canceled && result.assets[0]) setPhoto(result.assets[0].uri);
-  };
+      const options: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], allowsEditing: true, aspect: [4, 5], quality: 0.85 };
+      const result = from === "camera" ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
+      if (!result.canceled && result.assets[0]) setPhoto(result.assets[0].uri);
+    });
 
   const send = () =>
     share.run(async () => {
@@ -63,8 +65,11 @@ function ShareSheet({ workout, elapsedMinutes, onClose }: { workout: Workout; el
           <Text style={s.sheetTitle}>Share workout</Text>
         </View>
         {/* Not collapsed away by Android, so it can be photographed exactly as drawn. */}
-        <View ref={picture} collapsable={false} style={[s.picture, { width: size, height: (size * 5) / 4 }]}>
-          <Picture workout={workout} photo={photo} elapsedMinutes={elapsedMinutes} scale={size / 360} />
+        <View style={[s.frame, { width: size, height: (size * 5) / 4 }]}>
+          {/* The captured view has square corners: a JPEG has no transparency, so rounded ones come out black. */}
+          <View ref={picture} collapsable={false} style={s.picture}>
+            <Picture workout={workout} photo={photo} elapsedMinutes={elapsedMinutes} scale={size / 360} />
+          </View>
         </View>
         <View style={s.row}>
           <Tap style={s.choice} onPress={() => pick("camera")} accessibilityRole="button">
@@ -99,7 +104,8 @@ function Picture({ workout, photo, elapsedMinutes, scale }: { workout: Workout; 
   const records = workout.records.length;
   return (
     <View style={StyleSheet.absoluteFill}>
-      {photo ? <Image source={{ uri: photo }} style={StyleSheet.absoluteFill} contentFit="cover" /> : <View style={[StyleSheet.absoluteFill, s.plate]} />}
+      {/* React Native's own Image, not expo-image: the capture draws in software, which cannot draw the hardware bitmaps expo-image uses. */}
+      {photo ? <Image source={{ uri: photo }} style={StyleSheet.absoluteFill} resizeMode="cover" /> : <View style={[StyleSheet.absoluteFill, s.plate]} />}
       {/* Dark fades over the photo so the text reads over any picture: a light one under the
           name and date at the top, a deep one under everything at the bottom. */}
       {photo && (
@@ -180,7 +186,8 @@ const s = StyleSheet.create({
   sheetContent: { padding: 16, paddingTop: 44, gap: 14, alignItems: "center" },
   sheetTop: { flexDirection: "row", alignItems: "center", gap: 8, alignSelf: "stretch" },
   sheetTitle: { color: c.text, fontSize: 24, fontFamily: f.display },
-  picture: { borderRadius: 18, overflow: "hidden", backgroundColor: c.card },
+  frame: { borderRadius: 18, overflow: "hidden" },
+  picture: { flex: 1, backgroundColor: c.card },
   plate: { backgroundColor: c.card },
   pictureInner: { flex: 1 },
   brandRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },

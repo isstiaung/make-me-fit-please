@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
-import { plannedSets, writeNote, type Brief } from "./brief";
+import { plannedSets, workingSetCount, writeNote, type Brief } from "./brief";
 import { ahead, choices, firstPlan, position, roundOf, atPosition, REST, sessionAt, sessionByKey, type PlanRecord } from "./plan";
 import { aimFor } from "./progression";
 import { estimateFood, RefusedError, type FoodImage } from "./claude";
@@ -56,21 +56,29 @@ const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 const LOCKED_MESSAGE = "That day is locked. Nothing on it can be changed after the end of the following day.";
 
 /**
- * A closed day has to keep deserving its type. After evidence on it changes (a tick removed,
- * a set unticked, the weigh-in cleared), the rules are checked again and the day is reopened
- * if it no longer qualifies, so a day can never stay "kept" on evidence that is gone.
+ * A closed day has to keep deserving its type. After evidence on it changes (food logged or
+ * corrected, a tick, a set, the weigh-in), the rules are checked again:
+ * - a day closed for them moves to the best type it now earns, up or down, so a
+ *   floor used at midnight is given back once the day earns light or full;
+ * - a day the person closed that no longer earns its type drops to the best type it still earns;
+ * - a day that earns nothing any more is reopened, with the reason kept on it.
+ * So a day can never stay "kept" on evidence that is gone, and is never lost while it earns something.
  */
 async function reopenIfUnearned(db: D1Database, date: string) {
   const day = await loadDay(db, date);
-  if (!day.day_type) return day;
+  if (!day.day_type || day.locked) return day;
   const reason = day.close_options.find((o) => o.type === day.day_type)?.blocked_by;
-  if (!reason) return day;
+  const best = bestClose(day.close_options);
+  const by = day.closed_by ?? "hand";
+  const move = by === "auto" ? best !== day.day_type : !!reason;
+  if (!move) return day;
+  if (best && (await closeAs(db, date, best, by))) return loadDay(db, date);
   // The reason is kept on the day and shown until it is closed again, so a reopened day is
   // never a surprise miss.
   const label = { full: "full day", light: "light day", floor: "emergency floor" }[day.day_type];
   await db
     .prepare("UPDATE day SET day_type = NULL, closed_by = NULL, reopened_note = ?, updated_at = datetime('now') WHERE date = ?")
-    .bind(`This day was closed as a ${label} and has been reopened, because it no longer qualifies. ${reason}`, date)
+    .bind(`This day was closed as a ${label} and has been reopened, because it no longer qualifies. ${reason ?? ""}`.trim(), date)
     .run();
   return loadDay(db, date);
 }
@@ -81,10 +89,16 @@ async function reopenIfUnearned(db: D1Database, date: string) {
  * both take the last one. False only when the floors are used up. The caller has checked the
  * day qualifies.
  */
-async function closeAs(db: D1Database, date: string, type: DayType, by: "hand" | "auto"): Promise<boolean> {
+async function closeAs(db: D1Database, date: string, type: DayType, by: "hand" | "auto", onlyIfOpen = false): Promise<boolean> {
+  // `onlyIfOpen`: the cron's close, which must not overwrite a close or reopen that landed
+  // between its read and its write.
+  const open = onlyIfOpen ? " AND day_type IS NULL" : "";
   if (type !== "floor") {
-    await db.prepare("UPDATE day SET day_type = ?, closed_by = ?, reopened_note = NULL, updated_at = datetime('now') WHERE date = ?").bind(type, by, date).run();
-    return true;
+    const r = await db
+      .prepare(`UPDATE day SET day_type = ?, closed_by = ?, reopened_note = NULL, updated_at = datetime('now') WHERE date = ?${open}`)
+      .bind(type, by, date)
+      .run();
+    return r.meta.changes > 0;
   }
   const monday = weekStart(date);
   const cfg = await Config.load(db);
@@ -94,7 +108,7 @@ async function closeAs(db: D1Database, date: string, type: DayType, by: "hand" |
   const closed = await db
     .prepare(
       `UPDATE day SET day_type = 'floor', closed_by = ?5, reopened_note = NULL, updated_at = datetime('now')
-       WHERE date = ?1 AND (SELECT COUNT(*) FROM day WHERE day_type = 'floor' AND date >= ?2 AND date <= ?3 AND date != ?1) < ?4`,
+       WHERE date = ?1${open} AND (SELECT COUNT(*) FROM day WHERE day_type = 'floor' AND date >= ?2 AND date <= ?3 AND date != ?1) < ?4`,
     )
     .bind(date, countFrom, addDays(monday, 6), limit, by)
     .run();
@@ -108,13 +122,16 @@ async function closeAs(db: D1Database, date: string, type: DayType, by: "hand" |
  * which would otherwise lock as a miss. Running only then means it never closes a day while the person
  * is correcting it.
  */
-export async function closeYesterday(db: D1Database): Promise<{ date: string; closed: DayType | null }> {
+async function closeYesterday(db: D1Database): Promise<{ date: string; closed: DayType | null }> {
   const date = addDays(todayKey(), -1);
   const day = await loadDay(db, date);
-  if (day.day_type || day.locked || date < day.program_start) return { date, closed: null };
+  if (day.locked || date < day.program_start) return { date, closed: null };
+  // A day closed for them at the first run is brought up to what it earns by the second.
+  if (day.day_type) return { date, closed: day.closed_by === "auto" ? (await reopenIfUnearned(db, date)).day_type : null };
   const type = bestClose(day.close_options);
-  if (!type || !(await closeAs(db, date, type, "auto"))) return { date, closed: null };
-  return { date, closed: type };
+  if (!type || !(await closeAs(db, date, type, "auto", true))) return { date, closed: null };
+  // Evidence may have changed between the read and the write; settle it once more.
+  return { date, closed: (await reopenIfUnearned(db, date)).day_type };
 }
 
 type FoodRow = {
@@ -433,7 +450,7 @@ async function ensurePlan(db: D1Database, date: string): Promise<void> {
   const session = sessionByKey(training, key);
   if (!session) return;
   const copy = sessionCopy(session, roundOf(training, n));
-  const body: Brief = { key, session: copy, planned_sets: copy.exercises.reduce((sum, e) => sum + e.sets, 0), opening: "", focus: "", protein_plan: "" };
+  const body: Brief = { key, session: copy, planned_sets: workingSetCount(copy.exercises), opening: "", focus: "", protein_plan: "" };
   // OR IGNORE: two requests opening the day at once give it one plan.
   await db.prepare("INSERT OR IGNORE INTO brief (date, body) VALUES (?, ?)").bind(date, JSON.stringify(body)).run();
   await applyActivities(db, date, todayKey());
@@ -678,7 +695,14 @@ async function loadDay(db: D1Database, date: string) {
     },
     session_progress: progress,
     /** Workouts done besides the plan. They never count toward closing the day. */
-    extras: extraRows.results.map((w) => ({ id: w.id, title: w.title, sets: w.sets, status: w.finished_at ? "finished" : w.started_at ? "active" : "planned" })),
+    extras: extraRows.results.map((w) => ({
+      id: w.id,
+      title: w.title,
+      sets: w.sets,
+      status: w.finished_at ? "finished" : w.started_at ? "active" : "planned",
+      // Measured here, like the plan's workout, so the minimised bar resumes at the right time.
+      elapsed_seconds: w.started_at && !w.finished_at ? Math.max(0, Math.round((Date.now() - Date.parse(w.started_at)) / 1000)) : 0,
+    })),
     weight_avg_7d: avg,
     weight_days_in_avg: recent.length,
     /** What the watch recorded on this day: runs, walks, games. */
@@ -828,7 +852,8 @@ app.post("/v1/day/:date/log", async (c) => {
       ),
     );
   }
-  return c.json({ added: result.entries, note: result.note, day: await loadDay(c.env.DB, date) });
+  // Food logged can lift a day closed for them at midnight to a better type.
+  return c.json({ added: result.entries, note: result.note, day: await reopenIfUnearned(c.env.DB, date) });
 });
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -998,6 +1023,7 @@ app.post("/v1/day/:date/plan", async (c) => {
   const date = c.req.param("date");
   if (!validDate(date)) return c.json({ error: "bad date" }, 400);
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
+  if (date > todayKey()) return c.json({ error: "That day has not come yet." }, 409);
   const body = await c.req.json<{ key?: unknown }>().catch(() => null);
   await ensurePlan(c.env.DB, date);
   const day = await loadDay(c.env.DB, date);
@@ -1012,7 +1038,7 @@ app.post("/v1/day/:date/plan", async (c) => {
   const block = day.plan.round;
   const note = day.brief ? { opening: day.brief.opening, focus: day.brief.focus, protein_plan: day.brief.protein_plan } : { opening: "", focus: "", protein_plan: "" };
   const copy = sessionCopy(session, block);
-  const next: Brief = { ...note, key: body.key, session: copy, planned_sets: copy.exercises.reduce((sum, e) => sum + e.sets, 0) };
+  const next: Brief = { ...note, key: body.key, session: copy, planned_sets: workingSetCount(copy.exercises) };
   await c.env.DB.batch([
     c.env.DB.prepare(
       "INSERT INTO brief (date, body) VALUES (?, ?) ON CONFLICT (date) DO UPDATE SET body = excluded.body, created_at = datetime('now')",
@@ -1314,7 +1340,7 @@ app.route("/v1", progressRoutes({ todayKey, coachFailure }));
 
 export default {
   fetch: app.fetch,
-  // Twice a night, local time (see wrangler.jsonc): just before midnight and just after it.
+  // Twice a night, local time (see wrangler.jsonc): 23:30 and 00:05.
   // Each run closes yesterday if it is still open and earns a type.
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(closeYesterday(env.DB).then((r) => console.log("auto-close", JSON.stringify(r))));
