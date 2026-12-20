@@ -21,6 +21,7 @@ import { profileRoutes } from "./profile";
 import { describeDay, loadLedger, progressRoutes } from "./progress";
 import { settingsRoutes } from "./settings";
 import {
+  bestClose,
   closeOptions,
   dayStatus,
   isLocked,
@@ -68,10 +69,52 @@ async function reopenIfUnearned(db: D1Database, date: string) {
   // never a surprise miss.
   const label = { full: "full day", light: "light day", floor: "emergency floor" }[day.day_type];
   await db
-    .prepare("UPDATE day SET day_type = NULL, reopened_note = ?, updated_at = datetime('now') WHERE date = ?")
+    .prepare("UPDATE day SET day_type = NULL, closed_by = NULL, reopened_note = ?, updated_at = datetime('now') WHERE date = ?")
     .bind(`This day was closed as a ${label} and has been reopened, because it no longer qualifies. ${reason}`, date)
     .run();
   return loadDay(db, date);
+}
+
+/**
+ * Closes a day as a type, by hand or for them. Closing clears any reopened note. An emergency
+ * floor checks the weekly limit inside the update itself, so two closes arriving together cannot
+ * both take the last one. False only when the floors are used up. The caller has checked the
+ * day qualifies.
+ */
+async function closeAs(db: D1Database, date: string, type: DayType, by: "hand" | "auto"): Promise<boolean> {
+  if (type !== "floor") {
+    await db.prepare("UPDATE day SET day_type = ?, closed_by = ?, reopened_note = NULL, updated_at = datetime('now') WHERE date = ?").bind(type, by, date).run();
+    return true;
+  }
+  const monday = weekStart(date);
+  const cfg = await Config.load(db);
+  const limit = cfg.get("rules", date).max_floors_per_week;
+  // Practice floors, before the program start, do not use up the allowance.
+  const countFrom = [monday, cfg.get("program", todayKey()).start].sort()[1];
+  const closed = await db
+    .prepare(
+      `UPDATE day SET day_type = 'floor', closed_by = ?5, reopened_note = NULL, updated_at = datetime('now')
+       WHERE date = ?1 AND (SELECT COUNT(*) FROM day WHERE day_type = 'floor' AND date >= ?2 AND date <= ?3 AND date != ?1) < ?4`,
+    )
+    .bind(date, countFrom, addDays(monday, 6), limit, by)
+    .run();
+  return closed.meta.changes > 0;
+}
+
+/**
+ * Closes yesterday for them if it is still open and its data earns a type: the best one (full,
+ * then light, then an emergency floor). The cron runs it just after midnight, for the day that
+ * has just ended, and just before midnight, for a day the person reopened to correct and left open,
+ * which would otherwise lock as a miss. Running only then means it never closes a day while the person
+ * is correcting it.
+ */
+export async function closeYesterday(db: D1Database): Promise<{ date: string; closed: DayType | null }> {
+  const date = addDays(todayKey(), -1);
+  const day = await loadDay(db, date);
+  if (day.day_type || day.locked || date < day.program_start) return { date, closed: null };
+  const type = bestClose(day.close_options);
+  if (!type || !(await closeAs(db, date, type, "auto"))) return { date, closed: null };
+  return { date, closed: type };
 }
 
 type FoodRow = {
@@ -407,7 +450,7 @@ async function loadDay(db: D1Database, date: string) {
   const monday = weekStart(date);
   const sunday = addDays(monday, 6);
   const [day, entries, targets, weights, types, brief, sets, ticks, weekFood, weekTargets, lastMeasure, lastBench, weekReview] = await db.batch([
-    db.prepare("SELECT date, weight_kg, notes, day_type, steps, sleep_hours, lights_out, session_started_at, session_finished_at, reopened_note FROM day WHERE date = ?").bind(date),
+    db.prepare("SELECT date, weight_kg, notes, day_type, steps, sleep_hours, lights_out, session_started_at, session_finished_at, reopened_note, closed_by FROM day WHERE date = ?").bind(date),
     db.prepare("SELECT * FROM food_entry WHERE date = ? ORDER BY id").bind(date),
     db
       .prepare(
@@ -466,6 +509,7 @@ async function loadDay(db: D1Database, date: string) {
         session_started_at: string | null;
         session_finished_at: string | null;
         reopened_note: string | null;
+        closed_by: "hand" | "auto" | null;
       }
     | undefined;
   const typeMap = new Map(
@@ -577,6 +621,8 @@ async function loadDay(db: D1Database, date: string) {
     weight_kg: dayRow?.weight_kg ?? null,
     notes: dayRow?.notes ?? null,
     day_type: dayRow?.day_type ?? null,
+    /** Who closed it: the person did, or it closed itself as the best its data earned. */
+    closed_by: dayRow?.day_type ? (dayRow.closed_by ?? "hand") : null,
     /** Why a day that had been closed is open again, until it is closed once more. */
     reopened_note: dayRow?.day_type ? null : (dayRow?.reopened_note ?? null),
     steps: dayRow?.steps ?? null,
@@ -728,29 +774,12 @@ app.put("/v1/day/:date", async (c) => {
       const option = current.close_options.find((o) => o.type === body.day_type);
       if (option?.blocked_by) return c.json({ error: option.blocked_by, day: current }, 409);
     }
-    // Closing clears any reopened note; reopening by hand leaves none.
-    if (body.day_type === "floor") {
-      // The weekly limit is checked inside the update itself, so two closes arriving together
-      // cannot both take the last emergency floor.
-      const monday = weekStart(date);
-      const floorCfg = await Config.load(c.env.DB);
-      const limit = floorCfg.get("rules", date).max_floors_per_week;
-      // Practice floors, before the program start, do not use up the allowance.
-      const countFrom = [monday, floorCfg.get("program", todayKey()).start].sort()[1];
-      const closed = await c.env.DB.prepare(
-        `UPDATE day SET day_type = 'floor', reopened_note = NULL, updated_at = datetime('now')
-         WHERE date = ?1 AND (SELECT COUNT(*) FROM day WHERE day_type = 'floor' AND date >= ?2 AND date <= ?3 AND date != ?1) < ?4`,
-      )
-        .bind(date, countFrom, addDays(monday, 6), limit)
-        .run();
-      if (!closed.meta.changes) {
-        return c.json({ error: `You have used all ${limit} emergency floors this week. Today needs a light day or more to count.` }, 409);
-      }
-      return c.json(await loadDay(c.env.DB, date));
+    if (body.day_type == null) {
+      await c.env.DB.prepare("UPDATE day SET day_type = NULL, closed_by = NULL, updated_at = datetime('now') WHERE date = ?").bind(date).run();
+    } else if (!(await closeAs(c.env.DB, date, body.day_type, "hand"))) {
+      const limit = (await Config.load(c.env.DB)).get("rules", date).max_floors_per_week;
+      return c.json({ error: `You have used all ${limit} emergency floors this week. Today needs a light day or more to count.` }, 409);
     }
-    await c.env.DB.prepare("UPDATE day SET day_type = ?, reopened_note = NULL, updated_at = datetime('now') WHERE date = ?")
-      .bind(body.day_type ?? null, date)
-      .run();
     return c.json(await loadDay(c.env.DB, date));
   }
   // Clearing or changing the weigh-in on a closed day can take away what it was closed on.
@@ -1283,4 +1312,11 @@ app.route("/v1", workoutRoutes({ todayKey, loadDay, reopenIfUnearned, ensurePlan
 app.route("/v1", fastingRoutes({ now: () => Date.now() }));
 app.route("/v1", progressRoutes({ todayKey, coachFailure }));
 
-export default app;
+export default {
+  fetch: app.fetch,
+  // Twice a night, local time (see wrangler.jsonc): just before midnight and just after it.
+  // Each run closes yesterday if it is still open and earns a type.
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(closeYesterday(env.DB).then((r) => console.log("auto-close", JSON.stringify(r))));
+  },
+} satisfies ExportedHandler<Env>;

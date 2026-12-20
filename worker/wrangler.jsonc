@@ -7,6 +7,8 @@
   "observability": { "enabled": true },
   // Exercise photos from the library (public domain), served as plain files at /exercises/<id>/<n>.jpg.
   "assets": { "directory": "./public" },
+  // Auto-close, in UTC: 18:20 is 23:50 in India, 18:35 is 00:05.
+  "triggers": { "crons": ["20 18 * * *", "35 18 * * *"] },
   "d1_databases": [
     {
       "binding": "DB",

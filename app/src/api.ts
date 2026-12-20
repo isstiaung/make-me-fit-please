@@ -197,6 +197,8 @@ export type Day = {
   weight_kg: number | null;
   notes: string | null;
   day_type: DayType | null;
+  /** Who closed it: the person did, or it closed itself at midnight as the best its data earned. Null while open. */
+  closed_by: "hand" | "auto" | null;
   /** Why a day that had been closed is open again. Null once it is closed. */
   reopened_note: string | null;
   steps: number | null;

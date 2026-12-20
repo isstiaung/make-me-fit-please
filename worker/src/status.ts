@@ -82,6 +82,15 @@ export type CloseOption = {
   blocked_by: string | null;
 };
 
+/**
+ * The type a day is closed as when it closes itself: the best one its data
+ * earns, full before light before an emergency floor. Null when it earns none.
+ */
+export function bestClose(options: CloseOption[]): DayType | null {
+  for (const type of ["full", "light", "floor"] as const) if (options.some((o) => o.type === type && o.allowed)) return type;
+  return null;
+}
+
 export const setsNeededForFull = (planned: number, rules: Rules) => Math.ceil(planned * rules.set_share);
 /** Protein a full or light day needs: a fixed amount when the rules set one, else a share of the target. */
 export const proteinNeeded = (target: number, rules: Rules) => rules.protein_floor_g ?? Math.ceil(target * rules.protein_share);

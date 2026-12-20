@@ -98,7 +98,7 @@ const ANCHORS: Anchor[] = [
     hour: 21,
     minute: 30,
     title: "Close the day.",
-    body: () => "Pick full, light or floor.",
+    body: () => "Log what is left, then pick full, light or floor. If you do not, it closes itself at midnight as the best it qualifies for.",
     channel: "anchors",
     cleared: (d) => d.day_type != null,
   },
