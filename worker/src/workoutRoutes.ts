@@ -19,7 +19,7 @@ import {
   type Customs,
   type ExerciseKind,
 } from "./library";
-import { sessionAt, sessionByKey } from "./plan";
+import { MAX_ROUTINES, sessionAt, sessionByKey } from "./plan";
 import { aimFor } from "./progression";
 import { cleanTraining } from "./settings";
 import { isLocked, validDate } from "./status";
@@ -402,7 +402,7 @@ export function workoutRoutes(deps: Deps) {
       if (at >= 0) {
         sessions[at] = r;
         updated.push(r.title);
-      } else if (sessions.length < 40) {
+      } else if (sessions.length < MAX_ROUTINES) {
         sessions.push(r);
         added.push(r.title);
       } else {
