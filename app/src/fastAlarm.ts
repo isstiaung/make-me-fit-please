@@ -20,6 +20,11 @@ export async function armFastAlarm(fast: Pick<NonNullable<Day["fast"]>, "id" | "
   if (Platform.OS !== "android") return;
   const at = fast ? goalAt(fast) : null;
   const want = fast && at && at.getTime() > Date.now() + 5000 ? `${PREFIX}${fast.id}:${at.getTime()}` : null;
+  if (!want) {
+    // A goal alarm already shown is taken down once the fast has ended or been removed.
+    const shown = await Notifications.getPresentedNotificationsAsync();
+    await Promise.all(shown.filter((n) => n.request.identifier.startsWith(PREFIX)).map((n) => Notifications.dismissNotificationAsync(n.request.identifier).catch(() => {})));
+  }
   if (want === armed) return;
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   await Promise.all(

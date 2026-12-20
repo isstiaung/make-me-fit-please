@@ -108,7 +108,12 @@ export async function loadWorkouts(db: D1Database): Promise<HistoryWorkout[]> {
   );
   const byDate = new Map<string, SetDbRow[]>();
   for (const r of sets.results as (SetDbRow & { date: string })[]) byDate.set(r.date, [...(byDate.get(r.date) ?? []), r]);
+  // A run or walk the watch recorded also ticks the plan's item with an empty set; that day is
+  // already listed as the watch's workout, so the tick alone is not listed (or counted) again.
+  const watchDates = new Set((activities.results as { date: string }[]).map((a) => a.date));
+  const blank = (r: SetDbRow) => r.weight_kg == null && r.reps == null && r.seconds == null && r.distance_m == null;
   for (const [date, rows] of byDate) {
+    if (watchDates.has(date) && rows.every(blank)) continue;
     out.push({ id: `app:${date}`, date, title: titleBy.get(date) ?? "Session", source: "app", exercises: groupSets(rows), minutes: timedBy.get(date) ?? null });
   }
   const extraRows = new Map<string, SetDbRow[]>();

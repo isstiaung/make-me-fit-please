@@ -197,6 +197,8 @@ export type Day = {
   weight_kg: number | null;
   notes: string | null;
   day_type: DayType | null;
+  /** Who closed it: the person did, or it closed itself at midnight as the best its data earned. Null while open. */
+  closed_by: "hand" | "auto" | null;
   /** Why a day that had been closed is open again. Null once it is closed. */
   reopened_note: string | null;
   steps: number | null;
@@ -229,7 +231,7 @@ export type Day = {
   session_sets: { exercise_idx: number; set_idx: number; reps: number | null; weight_kg: number | null }[];
   session_progress: { done: number; planned: number; needed_for_full: number };
   /** Workouts done besides the plan. They never count toward closing the day. */
-  extras: { id: string; title: string; sets: number; status: "planned" | "active" | "finished" }[];
+  extras: { id: string; title: string; sets: number; status: "planned" | "active" | "finished"; elapsed_seconds?: number }[];
   /** elapsed_seconds is measured by the backend at the moment it answered. */
   workout: { status: "planned" | "active" | "finished"; started_at: string | null; finished_at: string | null; elapsed_seconds: number };
   /** Aligned with the brief's exercises: the last time each was logged in this app. */

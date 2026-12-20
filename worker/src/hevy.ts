@@ -209,7 +209,7 @@ export function routineFromHevy(r: HevyRoutine, folder?: string | null): Planned
         name,
         sets: Math.max(1, sets.length),
         target: targetOf(sets),
-        rest_seconds: clamp(Math.round(e.rest_seconds ?? 90), 0, 600),
+        rest_seconds: clamp(Math.round(Number.isFinite(e.rest_seconds) ? (e.rest_seconds as number) : 90), 0, 600),
         note,
         ...(id ? { id } : {}),
         // Only when the library cannot say: an unmatched exercise logged by time or distance.

@@ -31,8 +31,12 @@ export type Brief = Note & {
   session: { title: string; place: "gym" | "home" | "park" | "anywhere"; minutes: number; exercises: SessionExercise[] };
 };
 
-/** The sets a day's plan asks for, for the full-day rule. */
-export const plannedSets = (b: Brief): number => b.planned_sets ?? b.session.exercises.reduce((n, e) => n + e.sets, 0);
+/** Working sets in a list of exercises: every set except those marked as warm-ups. */
+export const workingSetCount = (exercises: { sets: number; types?: string[] }[]): number =>
+  exercises.reduce((n, e) => n + Array.from({ length: e.sets }, (_, i) => e.types?.[i] ?? "normal").filter((t) => t !== "warmup").length, 0);
+
+/** The sets a day's plan asks for, for the full-day rule. Warm-ups never count, so they are not asked for either. */
+export const plannedSets = (b: Brief): number => b.planned_sets ?? workingSetCount(b.session.exercises);
 
 const SYSTEM = `(These instructions were written about one person, and are removed.)`;
 

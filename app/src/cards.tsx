@@ -355,7 +355,7 @@ export function CloseDay({ day, isToday, onPick }: { day: Day; isToday: boolean;
       <Tap style={[s.card, s.folded]} onPress={() => setOpened(true)} accessibilityRole="button" accessibilityLabel="Close the day. Show what each kind of day needs">
         <View style={s.flex}>
           <Text style={s.foldedTitle}>Close the day</Text>
-          <Text style={s.dim}>Tonight. Tap to see what each kind of day needs.</Text>
+          <Text style={s.dim}>At midnight it closes itself as the best it qualifies for. Tap to see what each kind of day needs.</Text>
         </View>
         <Icon name="chevron-down" size={22} color={c.dim} />
       </Tap>
@@ -395,9 +395,14 @@ export function CloseDay({ day, isToday, onPick }: { day: Day; isToday: boolean;
           </Tap>
         );
       })}
-      {day.status === "open" && <Text style={s.dim}>Anything less than the emergency floor is a miss.</Text>}
+      {day.closed_by === "auto" && !day.locked && (
+        <Text style={s.dim}>Closed for you at midnight, as the best this day qualified for. You can change it until midnight tonight, when it locks.</Text>
+      )}
+      {day.status === "open" && (
+        <Text style={s.dim}>At midnight it closes itself as the best it qualifies for. If it qualifies for nothing, it is a miss.</Text>
+      )}
       {day.status === "late" && (
-        <Text style={[s.dim, s.warnText]}>This day closes for good at midnight tonight.</Text>
+        <Text style={[s.dim, s.warnText]}>Still open. You can close it until midnight tonight, when it locks; if it qualifies by then, it closes itself just before.</Text>
       )}
       {day.status === "miss" && <Text style={[s.dim, s.warnText]}>Counted as a miss.</Text>}
       {day.day_type && (

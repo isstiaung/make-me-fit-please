@@ -119,6 +119,6 @@ footer{margin-top:28px;color:var(--dim);font-size:13px}
 ${owedWeeks ? `<h2>What is owed</h2><ul class="owed">${owedWeeks}</ul>` : ""}
 <h2>Last 14 days</h2>
 <ul class="days">${rows}</ul>
-<footer>The label on each day is what the person picked. The line under it is what the app recorded: weigh-in, protein logged against target, and sets ticked off in that day's session. A full day needs ${protein(d.rules)} and ${pct(d.rules.set_share)} of the sets; a light day needs ${protein(d.rules)}. A day left open by the end of the next day is a miss. First miss is free, the second in a row is ${esc(inr(d.rules.stake_second_miss_inr))}, the third ${esc(inr(d.rules.stake_second_miss_inr * 2))}, then it doubles, capped at ${esc(inr(d.rules.stake_weekly_cap_inr))} a week.</footer>
+<footer>The label on each day is what the person picked or, when the person did not close it, what the app closed it as at midnight from what the person recorded. The line under it is what the app recorded: weigh-in, protein logged against target, and sets ticked off in that day's session. A full day needs ${protein(d.rules)} and ${pct(d.rules.set_share)} of the sets; a light day needs ${protein(d.rules)}. A day left open by the end of the next day is a miss. First miss is free, the second in a row is ${esc(inr(d.rules.stake_second_miss_inr))}, the third ${esc(inr(d.rules.stake_second_miss_inr * 2))}, then it doubles, capped at ${esc(inr(d.rules.stake_weekly_cap_inr))} a week.</footer>
 </main></body></html>`;
 }

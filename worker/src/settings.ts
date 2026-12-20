@@ -31,7 +31,7 @@ const text = (v: unknown, max: number): v is string => typeof v === "string" && 
 const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEFAULTS)[K]) => (typeof DEFAULTS)[K] | string } = {
   rules: (v: Rules) =>
     between(v?.protein_share, 0.5, 1) &&
-    (v.protein_floor_g == null || between(v.protein_floor_g, 40, 200)) &&
+    (v.protein_floor_g === undefined || between(v.protein_floor_g, 40, 200)) &&
     between(v?.set_share, 0.5, 1) &&
     between(v?.floor_ticks, 1, 6) &&
     between(v?.max_floors_per_week, 0, 4) &&

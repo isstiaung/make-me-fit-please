@@ -21,7 +21,8 @@ import { useLoad } from "./useLoad";
 import { ShareWorkoutButton } from "./WorkoutShare";
 
 type Props = { date: string; wid: string; onClose: () => void; openExercise: (name: string, id: string | null) => void };
-type Draft = { kg?: string; reps?: string; sec?: string; km?: string };
+/** What is typed into a set. `min` keeps minutes as typed ("25." on the way to "25.5"); `sec` is what is saved. */
+type Draft = { kg?: string; reps?: string; sec?: string; km?: string; min?: string };
 type Change = ReturnType<typeof useLiveWorkout>["change"];
 
 const KEEP_AWAKE = "workout";
@@ -125,6 +126,12 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
     if (resting && w && w.exercises.length && focus != null) relabelRest(upNext(w, focus));
   }, [resting, w, focus]);
 
+  // Nothing to show once loaded: an empty extra is deleted when finished. Close rather than wait.
+  useEffect(() => {
+    if (!w && !live.loading && !live.error) onClose();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [w, live.loading, live.error]);
+
   // Opens on the first exercise with a set still to do.
   useEffect(() => {
     if (w && focus == null && w.exercises.length) setFocus(nextOpenExercise(w, -1) ?? 0);
@@ -149,7 +156,12 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
   const index = focus != null && focus < w.exercises.length ? focus : 0;
   const totalSets = w.exercises.reduce((n, e) => n + e.sets, 0);
   const shownElapsed = w.status === "active" ? elapsed : w.elapsed_seconds;
-  const structural = () => setDrafts({});
+  // Moving, removing or swapping exercises shifts what an index points at, so typed numbers and
+  // a running set timer (both kept by index) are dropped rather than landing on another exercise.
+  const structural = () => {
+    setDrafts({});
+    setClock.set(null);
+  };
 
   const pick = (e: LibraryExercise) => {
     if (!picker) return;
@@ -510,6 +522,8 @@ function SetCard(props: {
   const reps = draft.reps ?? (guess.reps != null ? String(guess.reps) : "");
   const sec = draft.sec ?? (guess.sec != null ? String(guess.sec) : "");
   const km = draft.km ?? (guess.km != null ? short(guess.km) : "");
+  const minutes = draft.min ?? (sec ? short(num(sec)! / 60) : "");
+  const typeMinutes = (v: string) => props.setDraft(key, { min: v, sec: num(v) != null ? String(Math.round(num(v)! * 60)) : "" });
   const isDone = w.sets.some((x) => x.exercise_idx === i && x.set_idx === set);
   // "5 min" is set in minutes; "30-45 sec" in seconds. Either is stored as seconds.
   const inMinutes = /min/i.test(e.target);
@@ -561,7 +575,8 @@ function SetCard(props: {
   };
   const step = (field: "kg" | "reps" | "sec" | "km", by: number, min = 0) => {
     const now = num(field === "kg" ? kg : field === "reps" ? reps : field === "sec" ? sec : km) ?? 0;
-    props.setDraft(key, { [field]: short(Math.max(min, now + by)) });
+    // A step replaces any minutes typed by hand, so the box shows the stepped value.
+    props.setDraft(key, { [field]: short(Math.max(min, now + by)), ...(field === "sec" ? { min: undefined } : {}) });
   };
 
   return (
@@ -585,13 +600,13 @@ function SetCard(props: {
           {(e.kind === "weight_reps" || e.kind === "reps") && <Stepper label="reps" value={reps} onText={(v) => props.setDraft(key, { reps: v })} onStep={(d) => step("reps", d)} />}
           {e.kind === "duration" &&
             (inMinutes ? (
-              <Stepper label="minutes" value={sec ? short(num(sec)! / 60) : ""} onText={(v) => props.setDraft(key, { sec: num(v) != null ? String(num(v)! * 60) : "" })} onStep={(d) => step("sec", d * 60)} decimal />
+              <Stepper label="minutes" value={minutes} onText={typeMinutes} onStep={(d) => step("sec", d * 60)} decimal />
             ) : (
               <Stepper label="seconds" value={sec} onText={(v) => props.setDraft(key, { sec: v })} onStep={(d) => step("sec", d * 5)} />
             ))}
           {e.kind === "cardio" && (
             <>
-              {!timing && <Stepper label="minutes" value={sec ? short(num(sec)! / 60) : ""} onText={(v) => props.setDraft(key, { sec: num(v) != null ? String(num(v)! * 60) : "" })} onStep={(d) => step("sec", d * 60)} decimal />}
+              {!timing && <Stepper label="minutes" value={minutes} onText={typeMinutes} onStep={(d) => step("sec", d * 60)} decimal />}
               <Stepper label="km" value={km} onText={(v) => props.setDraft(key, { km: v })} onStep={(d) => step("km", d * 0.5)} decimal />
             </>
           )}

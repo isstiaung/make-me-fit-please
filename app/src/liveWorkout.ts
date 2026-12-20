@@ -53,6 +53,9 @@ export function useLiveWorkout(date: string, wid: string) {
   const [loading, setLoading] = useState(true);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const pending = useRef(0);
+  // Set when a change fails: changes queued behind it were worked out from a screen the backend
+  // never had, so they are dropped until the workout has been loaded again.
+  const broken = useRef(false);
   const latest = useRef<LiveWorkout | null>(null);
   const show = useCallback((w: LiveWorkout | null) => {
     latest.current = w;
@@ -92,6 +95,11 @@ export function useLiveWorkout(date: string, wid: string) {
     (call: () => Promise<WorkoutReply>) => {
       pending.current++;
       const step = queue.current.then(async () => {
+        if (broken.current) {
+          pending.current--;
+          if (pending.current === 0) await reload().finally(() => (broken.current = false));
+          return null;
+        }
         try {
           const reply = await call();
           pending.current--;
@@ -101,8 +109,10 @@ export function useLiveWorkout(date: string, wid: string) {
         } catch (e) {
           pending.current--;
           setError((e as Error).message);
-          // What is on screen may now be wrong; the backend's version is put back.
-          if (pending.current === 0) reload();
+          // What is on screen may now be wrong; the backend's version is put back, and anything
+          // queued behind this is dropped rather than applied to the wrong exercise.
+          broken.current = true;
+          if (pending.current === 0) await reload().finally(() => (broken.current = false));
           return null;
         }
       });
