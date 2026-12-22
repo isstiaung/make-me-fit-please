@@ -3,27 +3,29 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { plannedSets, workingSetCount, writeNote, type Brief } from "./brief";
 import { ahead, choices, firstPlan, position, roundOf, atPosition, REST, sessionAt, sessionByKey, type PlanRecord } from "./plan";
-import { aimFor } from "./progression";
 import { estimateFood, RefusedError, type FoodImage } from "./claude";
 import { carriedKcal, suggestedToday } from "./budget";
-import { Config, profileText, type PlannedSession, type Rules } from "./config";
+import { Config, eveningTimes, profileText, type PlannedSession, type Rules } from "./config";
+import { BACKUP_TABLES, backupRoutes, exportAll, saveBackup } from "./backup";
 import { renderPage, type PageDay } from "./page";
 import { fastingRoutes, runningFast } from "./fasting";
 import { hevyRoutes } from "./hevy";
 import { renderTestsPage, TEST_KEYS } from "./checklist";
 import { daySupplements, dosesLine, supplementRoutes, SUPPLEMENTS_SINCE } from "./supplements";
-import { applyActivities, historyRoutes } from "./history";
+import { aimsFrom, applyActivities, historyRoutes, lastTimes, loadWorkouts, trainingByDay } from "./history";
 import { workoutRoutes } from "./workoutRoutes";
-import { resolveId } from "./library";
+import { kindFor, loadCustoms, resolveId } from "./library";
 import { doorState, guessesLeft, passValue, PIN_MAX_WRONG, type DoorState, PIN_COOKIE, PIN_REMEMBER_DAYS, PIN_WINDOW_MINUTES, readCookie, renderPinPage, sameText } from "./pin";
 import { maintenanceState } from "./maintenance";
 import { profileRoutes } from "./profile";
-import { describeDay, loadLedger, progressRoutes } from "./progress";
+import { describeDay, loadLedger, progressRoutes, reviewIfMissing } from "./progress";
 import { settingsRoutes } from "./settings";
 import {
+  autoClose,
   bestClose,
   closeOptions,
   dayStatus,
+  hasMoved,
   isLocked,
   validDate,
   programPhase,
@@ -50,6 +52,8 @@ type Env = {
   TESTS_TOKEN?: string;
   TESTS_PIN?: string;
   HEVY_API_KEY?: string;
+  /** Where the weekly copies are kept. Without it the app works and no copies are made. */
+  BACKUPS?: R2Bucket;
 };
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
@@ -67,9 +71,10 @@ const LOCKED_MESSAGE = "That day is locked. Nothing on it can be changed after t
 async function reopenIfUnearned(db: D1Database, date: string) {
   const day = await loadDay(db, date);
   if (!day.day_type || day.locked) return day;
-  const reason = day.close_options.find((o) => o.type === day.day_type)?.blocked_by;
-  const best = bestClose(day.close_options);
   const by = day.closed_by ?? "hand";
+  // A day the person closed keeps the word the person gave about a light day's exercises; one closed for them has no such word.
+  const best = by === "auto" ? day.auto_close.type : bestClose(day.close_options);
+  const reason = day.close_options.find((o) => o.type === day.day_type)?.blocked_by ?? (by === "auto" ? day.auto_close.held_back : null);
   const move = by === "auto" ? best !== day.day_type : !!reason;
   if (!move) return day;
   if (best && (await closeAs(db, date, best, by))) return loadDay(db, date);
@@ -117,7 +122,7 @@ async function closeAs(db: D1Database, date: string, type: DayType, by: "hand" |
 
 /**
  * Closes yesterday for them if it is still open and its data earns a type: the best one (full,
- * then light, then an emergency floor). The cron runs it just after midnight, for the day that
+ * then light if something shows the person moved, then an emergency floor). The cron runs it just after midnight, for the day that
  * has just ended, and just before midnight, for a day the person reopened to correct and left open,
  * which would otherwise lock as a miss. Running only then means it never closes a day while the person
  * is correcting it.
@@ -128,7 +133,7 @@ async function closeYesterday(db: D1Database): Promise<{ date: string; closed: D
   if (day.locked || date < day.program_start) return { date, closed: null };
   // A day closed for them at the first run is brought up to what it earns by the second.
   if (day.day_type) return { date, closed: day.closed_by === "auto" ? (await reopenIfUnearned(db, date)).day_type : null };
-  const type = bestClose(day.close_options);
+  const type = day.auto_close.type;
   if (!type || !(await closeAs(db, date, type, "auto", true))) return { date, closed: null };
   // Evidence may have changed between the read and the write; settle it once more.
   return { date, closed: (await reopenIfUnearned(db, date)).day_type };
@@ -539,24 +544,6 @@ async function loadDay(db: D1Database, date: string) {
     ? { ...storedBrief, session: { ...storedBrief.session, exercises: storedBrief.session.exercises.map((e) => ({ ...e, id: resolveId(e.name, e.id) })) } }
     : null;
   const setRows = sets.results as SetRow[];
-  // What the person did the last time the person logged each of today's exercises in this app.
-  const names = [...new Set((parsedBrief?.session.exercises ?? []).map((e) => e.name))];
-  const previousBy = new Map<string, { date: string; sets: { reps: number | null; weight_kg: number | null }[] }>();
-  if (names.length) {
-    const past = await db
-      .prepare(
-        `SELECT date, exercise_name, set_idx, reps, weight_kg FROM session_set
-         WHERE date < ? AND exercise_name IN (${names.map(() => "?").join(",")}) ORDER BY date DESC, set_idx`,
-      )
-      .bind(date, ...names)
-      .all<{ date: string; exercise_name: string; set_idx: number; reps: number | null; weight_kg: number | null }>();
-    for (const r of past.results) {
-      const entry = previousBy.get(r.exercise_name);
-      if (!entry) previousBy.set(r.exercise_name, { date: r.date, sets: [{ reps: r.reps, weight_kg: r.weight_kg }] });
-      else if (entry.date === r.date) entry.sets.push({ reps: r.reps, weight_kg: r.weight_kg });
-    }
-  }
-
   const today = todayKey();
   const totalProtein = Math.round(rows.reduce((sum, r) => sum + r.protein_g, 0));
   const targetRow = (targets.results[0] as { kcal: number; protein_g: number; steps: number }) ?? {
@@ -598,6 +585,28 @@ async function loadDay(db: D1Database, date: string) {
   const sinceMeasure = daysSince((lastMeasure.results[0] as { date: string } | undefined)?.date);
   const sinceBench = daysSince((lastBench.results[0] as { date: string } | undefined)?.date);
 
+  const options = closeOptions({
+    date,
+    today,
+    weight_kg: dayRow?.weight_kg ?? null,
+    protein_g: totalProtein,
+    protein_target: targetRow.protein_g,
+    checklist_ticks: done.size,
+    floors_this_week: standingNow.floors_this_week,
+    has_plan: parsedBrief != null,
+    sets_done: progress.done,
+    sets_planned: progress.planned,
+  }, rules);
+  const moved = hasMoved(
+    {
+      sets: setRows.filter((r) => r.set_type !== "warmup").length + extraRows.results.reduce((n, w) => n + w.sets, 0),
+      watch_sessions: dayActivities.results.length,
+      steps: dayRow?.steps ?? null,
+    },
+    rules,
+  );
+  const sessionReminder = cfg.get("reminders", date).session;
+
   return {
     date,
     week_budget: {
@@ -623,18 +632,11 @@ async function loadDay(db: D1Database, date: string) {
       programStart,
     }),
     locked: isLocked(date, today),
-    close_options: closeOptions({
-      date,
-      today,
-      weight_kg: dayRow?.weight_kg ?? null,
-      protein_g: totalProtein,
-      protein_target: targetRow.protein_g,
-      checklist_ticks: done.size,
-      floors_this_week: standingNow.floors_this_week,
-      has_plan: parsedBrief != null,
-      sets_done: progress.done,
-      sets_planned: progress.planned,
-    }, rules),
+    close_options: options,
+    /** What it would close itself as if left now, and why light is held back when it is. */
+    auto_close: autoClose(options, moved, rules),
+    /** When the person trains, if not straight after waking: evening training, or a session reminder the person set. */
+    train_at: sessionReminder.enabled ? { hour: sessionReminder.hour, minute: sessionReminder.minute } : null,
     weight_kg: dayRow?.weight_kg ?? null,
     notes: dayRow?.notes ?? null,
     day_type: dayRow?.day_type ?? null,
@@ -669,10 +671,6 @@ async function loadDay(db: D1Database, date: string) {
         ? Math.max(0, Math.round(((dayRow.session_finished_at ? Date.parse(dayRow.session_finished_at) : Date.now()) - Date.parse(dayRow.session_started_at)) / 1000))
         : 0,
     },
-    /** Aligned with the brief's exercises: the last time each was logged here, or null. */
-    previous: (parsedBrief?.session.exercises ?? []).map((e) => previousBy.get(e.name) ?? null),
-    /** Aligned with the brief's exercises: what to aim for today, from last time (progression.ts), or null. */
-    aims: (parsedBrief?.session.exercises ?? []).map((e) => aimFor(e, previousBy.get(e.name) ?? null)),
     /** The training plan around this day. See plan.ts. */
     plan: {
       /** This day's plan: a session key, "rest", or null for a plan from before the training plan. */
@@ -830,7 +828,7 @@ app.post("/v1/day/:date/log", async (c) => {
     result = await estimateFood(
       { apiKey: c.env.ANTHROPIC_API_KEY, authToken: c.env.ANTHROPIC_AUTH_TOKEN },
       body,
-      profileText(cfg.get("profile", date), cfg.get("goal", date), before.maintenance),
+      profileText(cfg.get("profile", date), cfg.get("goal", date), before.maintenance, eveningTimes(cfg, date)),
       {
         ticked: before.checklist.filter((i) => i.done).map((i) => `${i.label} (${i.quantity}, ${i.protein_g}g protein)`),
         logged: before.entries.filter((e) => e.source !== "checklist").map((e) => `${e.description}${e.quantity ? ` (${e.quantity})` : ""}`),
@@ -908,26 +906,14 @@ app.post("/v1/day/:date/brief", async (c) => {
       "SELECT date, SUM(kcal) AS kcal, SUM(protein_g) AS protein_g FROM food_entry WHERE date >= ? AND date < ? GROUP BY date",
     ).bind(from, date),
     c.env.DB.prepare("SELECT date, body FROM brief WHERE date >= ? AND date < ?").bind(from, date),
-    c.env.DB.prepare(
-      "SELECT date, exercise_idx, set_idx, exercise_name, reps, weight_kg FROM session_set WHERE date >= ? AND date < ? ORDER BY date, exercise_idx, set_idx",
-    ).bind(from, date),
+    // Warm-ups never count, here as in every other count of sets done.
+    c.env.DB.prepare("SELECT date, COUNT(*) AS n FROM session_set WHERE date >= ? AND date < ? AND set_type IS NOT 'warmup' GROUP BY date").bind(from, date),
   ]);
-  type PastSet = SetRow & { date: string; exercise_name: string };
-  const setsBy = new Map<string, PastSet[]>();
-  for (const row of pastSets.results as PastSet[]) {
-    setsBy.set(row.date, [...(setsBy.get(row.date) ?? []), row]);
-  }
-  // "Back squat: 60kg x 5, 60kg x 5" per exercise, so the coach can progress from real numbers.
-  const describe = (rows: PastSet[]) => {
-    const byExercise = new Map<string, string[]>();
-    for (const r of rows) {
-      const set = [r.weight_kg != null ? `${r.weight_kg}kg` : null, r.reps != null ? `${r.reps}` : null]
-        .filter(Boolean)
-        .join(" x ");
-      byExercise.set(r.exercise_name, [...(byExercise.get(r.exercise_name) ?? []), set || "done"]);
-    }
-    return [...byExercise].map(([name, done]) => `${name}: ${done.join(", ")}`);
-  };
+  const setsBy = new Map((pastSets.results as { date: string; n: number }[]).map((r) => [r.date, r.n]));
+  // What the person trained each day, extra workouts and Hevy included, from the one place history is read.
+  const customs = await loadCustoms(c.env.DB);
+  const workouts = await loadWorkouts(c.env.DB);
+  const trained = trainingByDay(workouts, from, addDays(date, -1));
   const dayBy = new Map(
     (days.results as {
       date: string;
@@ -967,15 +953,19 @@ app.post("/v1/day/:date/brief", async (c) => {
       steps: dayBy.get(d)?.steps ?? null,
       sleep_hours: dayBy.get(d)?.sleep_hours ?? null,
       lights_out: dayBy.get(d)?.lights_out ?? null,
-      sets_done: setsBy.get(d)?.length ?? 0,
+      sets_done: setsBy.get(d) ?? 0,
       sets_planned: briefBy.get(d) ? plannedSets(briefBy.get(d)!) : 0,
-      logged: describe(setsBy.get(d) ?? []),
+      logged: trained.get(d)?.logged ?? [],
+      extra_workouts: trained.get(d)?.extra ?? [],
       from_watch: describeWatched(d),
     });
   }
 
   const briefCfg = await Config.load(c.env.DB);
   const session = today.brief.session;
+  // The same last time and aim the workout screen shows (workoutRoutes.ts).
+  const planned = session.exercises.map((e) => ({ ...e, kind: kindFor(e, customs) }));
+  const aims = aimsFrom(planned, lastTimes(workouts, planned, date, `app:${date}`, customs));
   let note;
   try {
     note = await writeNote(
@@ -986,7 +976,7 @@ app.post("/v1/day/:date/brief", async (c) => {
         weight_kg: today.weight_kg,
         weight_avg_7d: today.weight_avg_7d,
         week_budget: today.week_budget,
-        profile: profileText(briefCfg.get("profile", date), briefCfg.get("goal", date), today.maintenance),
+        profile: profileText(briefCfg.get("profile", date), briefCfg.get("goal", date), today.maintenance, eveningTimes(briefCfg, date)),
         maintenance: today.maintenance,
         watch_today: describeWatched(date),
         last_night: { sleep_hours: today.sleep_hours, lights_out: today.lights_out },
@@ -996,7 +986,7 @@ app.post("/v1/day/:date/brief", async (c) => {
         streak: today.standing.streak,
         session_today: {
           title: session.title,
-          exercises: session.exercises.map((e, i) => `${e.name}: ${e.sets} x ${e.target}${today.aims[i] ? ` (${today.aims[i]!.text})` : ""}`),
+          exercises: session.exercises.map((e, i) => `${e.name}: ${e.sets} x ${e.target}${aims[i] ? ` (${aims[i]!.text})` : ""}`),
         },
         coming_up: today.plan.ahead.slice(0, 4).map((d) => `${weekday(d.date)}: ${d.title}`),
         history,
@@ -1262,17 +1252,12 @@ app.get("/v1/weights", async (c) => {
 });
 
 app.route("/v1", hevyRoutes);
-// Every table that holds their data. Export writes them all; restore replaces them all.
-const BACKUP_TABLES = ["day", "food_entry", "habit_tick", "brief", "session_set", "measurement", "benchmark", "review", "target_set", "stake_settlement", "config", "summary", "hevy_workout", "activity", "supplement_dose", "skip", "extra_workout", "extra_set", "custom_exercise", "fast"];
+app.route("/v1", backupRoutes());
 
 // Everything on record, as one JSON file, for backup. Photos are not included: they never leave the phone.
-app.get("/v1/export", async (c) => {
-  const results = await c.env.DB.batch(BACKUP_TABLES.map((t) => c.env.DB.prepare(`SELECT * FROM ${t}`)));
-  const data = Object.fromEntries(BACKUP_TABLES.map((t, n) => [t, results[n].results]));
-  return c.json({ exported_at: new Date().toISOString(), version: 1, ...data }, 200, {
-    "Content-Disposition": `attachment; filename="fit-export-${todayKey()}.json"`,
-  });
-});
+app.get("/v1/export", async (c) =>
+  c.json(await exportAll(c.env.DB), 200, { "Content-Disposition": `attachment; filename="fit-export-${todayKey()}.json"` }),
+);
 
 // Replaces everything with the contents of an export file. Destructive, so it needs an explicit
 // confirmation and is not offered in the app; see docs/09-development.md for the restore script.
@@ -1338,11 +1323,36 @@ app.route("/v1", workoutRoutes({ todayKey, loadDay, reopenIfUnearned, ensurePlan
 app.route("/v1", fastingRoutes({ now: () => Date.now() }));
 app.route("/v1", progressRoutes({ todayKey, coachFailure }));
 
+/**
+ * The night's work, in local time (see wrangler.jsonc): it runs at 23:30 and again at 00:05.
+ * - Every run closes yesterday if it is still open and earns a type.
+ * - On Sunday at 23:30 the week's review is written if the person has not written it, and at 00:05 on
+ *   Monday it is tried again if that failed.
+ * - Early on Monday a copy of everything is saved.
+ * One job failing never stops the next.
+ */
+async function nightly(env: Env) {
+  const job = async (name: string, work: () => Promise<unknown>) => {
+    try {
+      console.log(name, JSON.stringify(await work()));
+    } catch (error) {
+      console.error(`${name} failed`, (error as Error).message);
+    }
+  };
+  await job("auto-close", () => closeYesterday(env.DB));
+  const today = todayKey();
+  const weekdayNumber = new Date(`${today}T00:00:00Z`).getUTCDay();
+  if (weekdayNumber === 0 || weekdayNumber === 1) await job("auto-review", () => reviewIfMissing(env, { todayKey, coachFailure }));
+  const bucket = env.BACKUPS;
+  if (weekdayNumber === 1 && bucket) {
+    // The 23:30 run on Monday finds the copy made at 00:05 and leaves it.
+    await job("backup", async () => ((await bucket.head(`weekly/fit-${today}.json`)) ? "already saved" : saveBackup(env.DB, bucket, today)));
+  }
+}
+
 export default {
   fetch: app.fetch,
-  // Twice a night, local time (see wrangler.jsonc): 23:30 and 00:05.
-  // Each run closes yesterday if it is still open and earns a type.
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(closeYesterday(env.DB).then((r) => console.log("auto-close", JSON.stringify(r))));
+    ctx.waitUntil(nightly(env));
   },
 } satisfies ExportedHandler<Env>;

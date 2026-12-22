@@ -6,7 +6,7 @@ import { trainingAnalytics } from "./analytics";
 import { plannedSets, type Brief } from "./brief";
 import { Config, type PlannedExercise, type PlannedSession, type Training } from "./config";
 import { fetchHevyRoutines, routineFromHevy } from "./hevy";
-import { lastTimes, loadWorkouts, working, type StoredSet } from "./history";
+import { aimsFrom, lastTimes, loadWorkouts } from "./history";
 import {
   EQUIPMENT,
   exerciseById,
@@ -20,7 +20,6 @@ import {
   type ExerciseKind,
 } from "./library";
 import { MAX_ROUTINES, sessionAt, sessionByKey } from "./plan";
-import { aimFor } from "./progression";
 import { cleanTraining } from "./settings";
 import { isLocked, validDate } from "./status";
 import { applyOp, differsFromRoutine, infoOf, type LoggedSet, type NewExercise, type Op, type SessionExercise, type WorkoutState } from "./workouts";
@@ -105,8 +104,9 @@ const UPSERT_TAIL = `DO UPDATE SET exercise_name = excluded.exercise_name, exerc
 /**
  * Stores a workout after one change. Ticking a set writes only that set, so two quick ticks
  * can never undo each other; any other change rewrites the exercises and every set together.
+ * `mark` is written in the same transaction: the record that this change has been made.
  */
-async function saveStored(db: D1Database, w: Stored, next: WorkoutState, op: Op) {
+async function saveStored(db: D1Database, w: Stored, next: WorkoutState, op: Op, mark: D1PreparedStatement[]) {
   const plan = w.wid === "plan";
   const setsTable = plan ? "session_set" : "extra_set";
   const owner = plan ? "date" : "workout_id";
@@ -117,9 +117,10 @@ async function saveStored(db: D1Database, w: Stored, next: WorkoutState, op: Op)
       .bind(ownerValue, ...setValues(s));
   if (op.op === "set") {
     const row = next.sets.find((s) => s.exercise_idx === op.exercise && s.set_idx === op.set);
-    await (row
-      ? insert(row).run()
-      : db.prepare(`DELETE FROM ${setsTable} WHERE ${owner} = ? AND exercise_idx = ? AND set_idx = ?`).bind(ownerValue, op.exercise, op.set).run());
+    await db.batch([
+      ...mark,
+      row ? insert(row) : db.prepare(`DELETE FROM ${setsTable} WHERE ${owner} = ? AND exercise_idx = ? AND set_idx = ?`).bind(ownerValue, op.exercise, op.set),
+    ]);
     return;
   }
   const exercisesWrite = plan
@@ -133,8 +134,19 @@ async function saveStored(db: D1Database, w: Stored, next: WorkoutState, op: Op)
         w.date,
       )
     : db.prepare("UPDATE extra_workout SET exercises = ? WHERE id = ?").bind(JSON.stringify(next.exercises), w.wid);
-  await db.batch([exercisesWrite, db.prepare(`DELETE FROM ${setsTable} WHERE ${owner} = ?`).bind(ownerValue), ...next.sets.map(insert)]);
+  await db.batch([...mark, exercisesWrite, db.prepare(`DELETE FROM ${setsTable} WHERE ${owner} = ?`).bind(ownerValue), ...next.sets.map(insert)]);
 }
+
+/** The id the phone gives a change, so one sent twice is made once. */
+const opId = (v: unknown): string | null => (typeof v === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v) ? v : null);
+const wasApplied = async (db: D1Database, id: string) => !!(await db.prepare("SELECT 1 AS x FROM applied_op WHERE id = ?").bind(id).first());
+
+/**
+ * When something the phone is only now able to send happened. The phone says how many seconds
+ * ago, never a time, so a phone clock that is off cannot move it. At most a day back.
+ */
+const happenedAt = (ago: unknown, now = Date.now()): string =>
+  new Date(now - (typeof ago === "number" && ago > 0 ? Math.min(ago, 86_400) * 1000 : 0)).toISOString();
 
 const elapsed = (start: string | null, end: string | null) =>
   start ? Math.max(0, Math.round(((end ? Date.parse(end) : Date.now()) - Date.parse(start)) / 1000)) : 0;
@@ -147,13 +159,7 @@ async function view(db: D1Database, w: Stored, day: DayView, today: string, cust
     return { ...e, id, kind: kindFor(e, customs), info: infoOf(exerciseById(id, customs)) };
   });
   const previous = lastTimes(await loadWorkouts(db), exercises, w.date, w.wid === "plan" ? `app:${w.date}` : `extra:${w.wid}`, customs);
-  const aims = exercises.map((e, i) => {
-    const last = previous[i];
-    if (!last) return null;
-    // A hold's seconds are what it builds on, the way reps are for everything else.
-    const sets = working(last.sets).map((s: StoredSet) => ({ reps: e.kind === "duration" ? s.seconds : s.reps, weight_kg: s.weight_kg }));
-    return sets.length ? aimFor(e, { date: last.date, sets }) : null;
-  });
+  const aims = aimsFrom(exercises, previous);
   const routine = w.routine_key ? sessionByKey(cfg.get("training", today), w.routine_key) : null;
   const locked = isLocked(w.date, today);
   const status = w.finished_at ? "finished" : w.started_at ? (locked ? "finished" : "active") : "planned";
@@ -250,8 +256,11 @@ export function workoutRoutes(deps: Deps) {
     if (!validDate(date)) return c.json({ error: "bad date" }, 400);
     if (isLocked(date, deps.todayKey())) return c.json({ error: LOCKED }, 409);
     if (date > deps.todayKey()) return c.json({ error: "That day has not come yet." }, 409);
-    const op = await c.req.json<Op>().catch(() => null);
+    const op = await c.req.json<Op & { id?: unknown }>().catch(() => null);
     if (!op) return c.json({ error: "Say what to change." }, 400);
+    // The phone sends a change again when it lost the answer; it may already have been made.
+    const id = opId(op.id);
+    if (id && (await wasApplied(c.env.DB, id))) return c.json(await respond(c.env.DB, date, wid, wid === "plan"));
     const stored = await loadStored(c.env.DB, date, wid);
     if (!stored) return c.json({ error: "No such workout." }, 404);
     const customs = await loadCustoms(c.env.DB);
@@ -259,7 +268,19 @@ export function workoutRoutes(deps: Deps) {
     const withIds = { ...stored.state, exercises: stored.state.exercises.map((e) => (e.id ? e : { ...e, id: resolveId(e.name, null, customs) })) };
     const next = applyOp(withIds, op, (e: NewExercise) => kindFor(e, customs));
     if (typeof next === "string") return c.json({ error: next }, 400);
-    await saveStored(c.env.DB, stored, { ...next, exercises: next.exercises.map((e) => (e.id ? e : { ...e, id: resolveId(e.name, null, customs) })) }, op);
+    const mark = id
+      ? [
+          c.env.DB.prepare("INSERT INTO applied_op (id) VALUES (?)").bind(id),
+          // A change is only ever sent again within a day or so.
+          c.env.DB.prepare("DELETE FROM applied_op WHERE at < datetime('now', '-14 days')"),
+        ]
+      : [];
+    try {
+      await saveStored(c.env.DB, stored, { ...next, exercises: next.exercises.map((e) => (e.id ? e : { ...e, id: resolveId(e.name, null, customs) })) }, op, mark);
+    } catch (error) {
+      // Both copies arrived at once: the other one was saved and this one changed nothing.
+      if (!id || !(await wasApplied(c.env.DB, id))) throw error;
+    }
     // A closed day whose sets no longer earn it is reopened.
     return c.json(await respond(c.env.DB, date, wid, wid === "plan"));
   });
@@ -272,12 +293,13 @@ export function workoutRoutes(deps: Deps) {
     if (date > deps.todayKey()) return c.json({ error: "That day has not happened yet." }, 409);
     const stored = await loadStored(c.env.DB, date, wid);
     if (!stored) return c.json({ error: "No such workout." }, 404);
-    const now = new Date().toISOString();
+    const body = await c.req.json<{ ago_seconds?: unknown }>().catch(() => null);
+    const now = happenedAt(body?.ago_seconds);
     const db = c.env.DB;
     if (action === "start") {
       const { started_at, finished_at } = stored;
       // The gap while it sat finished is not counted as training.
-      const start = started_at && finished_at ? new Date(Date.parse(started_at) + (Date.now() - Date.parse(finished_at))).toISOString() : (started_at ?? now);
+      const start = started_at && finished_at ? new Date(Date.parse(started_at) + Math.max(0, Date.parse(now) - Date.parse(finished_at))).toISOString() : (started_at ?? now);
       await (wid === "plan"
         ? db
             .prepare(
@@ -289,14 +311,18 @@ export function workoutRoutes(deps: Deps) {
       ).run();
     } else {
       if (!stored.started_at) return c.json({ error: "The workout has not been started." }, 409);
+      // Finished already: this is the same press sent again, and the first time stands.
+      if (stored.finished_at) return c.json(await respond(db, date, wid, false));
+      // A finish worked out from "seconds ago" can never land before the start.
+      const end = now > stored.started_at ? now : stored.started_at;
       if (wid !== "plan" && !stored.state.sets.length) {
         // An extra workout finished with nothing logged was never done.
         await db.batch([db.prepare("DELETE FROM extra_workout WHERE id = ?").bind(wid), db.prepare("DELETE FROM extra_set WHERE workout_id = ?").bind(wid)]);
         return c.json(await respond(db, date, null, false));
       }
       await (wid === "plan"
-        ? db.prepare("UPDATE day SET session_finished_at = ?, updated_at = datetime('now') WHERE date = ?").bind(now, date)
-        : db.prepare("UPDATE extra_workout SET finished_at = ? WHERE id = ?").bind(now, wid)
+        ? db.prepare("UPDATE day SET session_finished_at = ?, updated_at = datetime('now') WHERE date = ?").bind(end, date)
+        : db.prepare("UPDATE extra_workout SET finished_at = ? WHERE id = ?").bind(end, wid)
       ).run();
     }
     return c.json(await respond(db, date, wid, false));

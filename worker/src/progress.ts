@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { plannedSets, type Brief } from "./brief";
-import { Config, profileText } from "./config";
-import { loadWorkouts, summarise, type HistoryWorkout } from "./history";
+import { Config, eveningTimes, profileText } from "./config";
+import { loadWorkouts, summarise, trainingByDay, type HistoryWorkout } from "./history";
 import { goalReached, maintenanceState } from "./maintenance";
 import { recordEvents } from "./records";
 import { daySupplements, dosesLine, SUPPLEMENTS_SINCE } from "./supplements";
@@ -123,11 +123,183 @@ async function loadProgress(db: D1Database, today: string) {
     benchmarks: benchmarks.results,
     reviews: (reviews.results as { week_start: string; body: string }[]).map((r) => ({
       week_start: r.week_start,
-      ...(JSON.parse(r.body) as Review),
+      ...(JSON.parse(r.body) as Review & { /** Written for them on Sunday night. */ auto?: boolean }),
     })),
     targets: targets.results,
     stake: { weeks: ledger.weeks.filter((x) => x.owed_inr > 0 || x.misses > 0).reverse(), owed_inr: ledger.owed_inr },
   };
+}
+
+/**
+ * The Monday of the week a review written now is for. On a Monday, if last week was never
+ * reviewed, it is last week's: it was simply written after midnight, and its targets start
+ * today, not a week from now. The same when last week's wrote itself: asking for one on Monday
+ * replaces it, with the waist and photos the person has since added.
+ */
+async function reviewWeek(db: D1Database, today: string): Promise<string> {
+  const thisMonday = weekStart(today);
+  if (today !== thisMonday) return thisMonday;
+  const lastMonday = addDays(thisMonday, -7);
+  const last = await db.prepare("SELECT body FROM review WHERE week_start = ?").bind(lastMonday).first<{ body: string }>();
+  return last && !(JSON.parse(last.body) as { auto?: boolean }).auto ? thisMonday : lastMonday;
+}
+
+type Failure = { error: string; status: 422 | 429 | 502 | 503 };
+
+/**
+ * Has the coach review the week and stores it with next week's targets. `auto` marks one
+ * written for them on Sunday night. Returns null when it is written, or why it could not be.
+ */
+export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promise<Failure | null> {
+  if (!env.ANTHROPIC_API_KEY && !env.ANTHROPIC_AUTH_TOKEN) return { error: "coach is not configured", status: 503 };
+  const db = env.DB;
+  const today = deps.todayKey();
+  const monday = await reviewWeek(db, today);
+  const from = addDays(today, -20);
+  const progress = await loadProgress(db, today);
+  const programStart = (await Config.load(db)).get("program", today).start;
+  const habitRows = await db.prepare("SELECT date, key FROM habit_tick WHERE date >= ?").bind(from).all<{ date: string; key: string }>();
+  const habitCfg = await Config.load(db);
+  // Only ticks for habits on that day's list count.
+  const habitsBy = new Map<string, number>();
+  for (const r of habitRows.results) {
+    if (habitCfg.get("habits", r.date).some((h) => h.key === r.key)) habitsBy.set(r.date, (habitsBy.get(r.date) ?? 0) + 1);
+  }
+  const pastDoses = await db.prepare("SELECT date, moment, supplement, status FROM supplement_dose WHERE date >= ?").bind(from).all<{ date: string; moment: string; supplement: string; status: string }>();
+  const skipCounts = await db.prepare("SELECT date, COUNT(*) AS n FROM skip WHERE date >= ? GROUP BY date").bind(from).all<{ date: string; n: number }>();
+  const skipsBy = new Map(skipCounts.results.map((r) => [r.date, r.n]));
+  const doseCfg = await Config.load(db);
+  const supplementsOn = (on: string) => {
+    if (on < SUPPLEMENTS_SINCE) return null;
+    const day = daySupplements(doseCfg.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
+    return dosesLine(day);
+  };
+  const [days, food, briefs, sets] = await db.batch([
+    db.prepare("SELECT date, weight_kg, day_type, steps, sleep_hours, lights_out FROM day WHERE date >= ?").bind(from),
+    db.prepare("SELECT date, SUM(kcal) AS kcal, SUM(protein_g) AS protein_g FROM food_entry WHERE date >= ? GROUP BY date").bind(from),
+    db.prepare("SELECT date, body FROM brief WHERE date >= ?").bind(from),
+    db.prepare("SELECT date, COUNT(*) AS n FROM session_set WHERE date >= ? AND set_type IS NOT 'warmup' GROUP BY date").bind(from),
+  ]);
+  const dayBy = new Map(
+    (days.results as {
+      date: string;
+      weight_kg: number | null;
+      day_type: string | null;
+      steps: number | null;
+      sleep_hours: number | null;
+      lights_out: string | null;
+    }[]).map((r) => [r.date, r]),
+  );
+  const foodBy = new Map((food.results as { date: string; kcal: number; protein_g: number }[]).map((r) => [r.date, r]));
+  const briefBy = new Map((briefs.results as { date: string; body: string }[]).map((r) => [r.date, JSON.parse(r.body) as Brief]));
+  const setsBy = new Map((sets.results as { date: string; n: number }[]).map((r) => [r.date, r.n]));
+  // Extra workouts and watch sessions never decide a day, but they are training the person did.
+  const trained = trainingByDay(await loadWorkouts(db), from, today);
+  const watched = await db.prepare("SELECT date, title, minutes, distance_m FROM activity WHERE date >= ? ORDER BY started_at").bind(from).all<{ date: string; title: string; minutes: number; distance_m: number | null }>();
+  const first = [...dayBy.keys()].sort()[0];
+  const daily = [];
+  for (let d = first && first > from ? first : from; d <= today; d = addDays(d, 1)) {
+    const brief = briefBy.get(d);
+    daily.push({
+      date: d,
+      weight_kg: dayBy.get(d)?.weight_kg ?? null,
+      // The same status the app and the partner page use: practice and still-open days are not misses.
+      closed_as: describeDay(d, (dayBy.get(d)?.day_type as DayType | null | undefined) ?? null, today, programStart),
+      steps: dayBy.get(d)?.steps ?? null,
+      sleep_hours: dayBy.get(d)?.sleep_hours ?? null,
+      lights_out: dayBy.get(d)?.lights_out ?? null,
+      habits_ticked: habitsBy.get(d) ?? 0,
+      supplements_taken: supplementsOn(d),
+      things_skipped: skipsBy.get(d) ?? 0,
+      kcal_logged: foodBy.get(d)?.kcal ?? 0,
+      protein_logged_g: Math.round(foodBy.get(d)?.protein_g ?? 0),
+      session: brief?.session.title ?? null,
+      sets_done: setsBy.get(d) ?? 0,
+      sets_planned: brief ? plannedSets(brief) : 0,
+      extra_workouts: trained.get(d)?.extra ?? [],
+      from_watch: watched.results.filter((a) => a.date === d).map((a) => `${a.title}: ${Math.round(a.minutes)} min${a.distance_m ? `, ${(a.distance_m / 1000).toFixed(1)} km` : ""}`),
+    });
+  }
+  // What next week's targets are judged against: the latest targets before the Monday this
+  // review sets. That includes a change made by hand or by starting maintenance that begins
+  // tomorrow, and leaves out the row an earlier run of this review wrote for that Monday.
+  const rows = progress.targets as { effective_from: string; kcal: number; protein_g: number; steps: number }[];
+  const current = currentTargets(rows, addDays(monday, 7));
+  const thisWeek = progress.stake.weeks.find((w) => w.week_start === monday);
+
+  const reviewCfg = await Config.load(db);
+  let review: Review;
+  try {
+    review = await writeReview(
+      { apiKey: env.ANTHROPIC_API_KEY, authToken: env.ANTHROPIC_AUTH_TOKEN },
+      {
+        today,
+        week_start: monday,
+        current_targets: { kcal: current.kcal, protein_g: current.protein_g, steps: current.steps },
+        ...(progress.maintenance ? { maintenance: progress.maintenance } : {}),
+        weight_trend: progress.weights.slice(-21),
+        daily,
+        measurements: progress.measurements.slice(0, 6),
+        benchmarks: progress.benchmarks.slice(0, 3),
+        streak_days: progress.standing.streak,
+        owed_this_week_inr: thisWeek?.owed_inr ?? 0,
+        owed_unpaid_total_inr: progress.stake.owed_inr,
+        previous_reviews: progress.reviews.slice(0, 2).map((r) => ({ week_start: r.week_start, verdict: r.verdict, change: r.change, diet_break: r.diet_break })),
+      },
+      profileText(reviewCfg.get("profile", today), reviewCfg.get("goal", today), progress.maintenance, eveningTimes(reviewCfg, today)),
+    );
+  } catch (error) {
+    const failure = deps.coachFailure(error);
+    if (!failure) throw error;
+    return failure;
+  }
+
+  // There is no deficit to take a break from once the person is maintaining, whatever the coach returned.
+  if (progress.maintenance) review.diet_break = false;
+  // Coming off a maintenance week, calories may return to the deficit in one step.
+  const leavingBreak = !progress.maintenance && progress.reviews[0]?.diet_break === true && !review.diet_break;
+  review.targets = clampTargets(current, review.targets, review.diet_break, leavingBreak);
+  // Next week's targets are always written, changed or not, so rewriting the review
+  // replaces what an earlier run set and never removes a row it did not create.
+  const nextMonday = addDays(monday, 7);
+  await db.batch([
+    db.prepare("INSERT INTO review (week_start, body) VALUES (?, ?) ON CONFLICT (week_start) DO UPDATE SET body = excluded.body, created_at = datetime('now')").bind(monday, JSON.stringify(auto ? { ...review, auto: true } : review)),
+    db
+      .prepare(
+        `INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason, source) VALUES (?, ?, ?, ?, ?, 'review')
+         ON CONFLICT (effective_from) DO UPDATE SET kcal = excluded.kcal, protein_g = excluded.protein_g,
+           steps = excluded.steps, reason = excluded.reason, source = 'review'`,
+      )
+      .bind(nextMonday, review.targets.kcal, review.targets.protein_g, review.targets.steps, review.change),
+  ]);
+  return null;
+}
+
+/**
+ * Writes the week's review if the person has not, from the nightly cron late on Sunday and again just
+ * after midnight. Left alone when the week is already reviewed, when the person skipped
+ * the Sunday review, before the program starts, and when there was no weigh-in all week, since
+ * there is then nothing to review.
+ */
+export async function reviewIfMissing(env: Env, deps: Deps): Promise<string> {
+  const db = env.DB;
+  const today = deps.todayKey();
+  const monday = await reviewWeek(db, today);
+  // On a Monday whose last week is reviewed, the week in question has only just begun.
+  if (monday === today) return "already reviewed";
+  const sunday = addDays(monday, 6);
+  if (sunday < (await Config.load(db)).get("program", today).start) return "practice";
+  const [done, skipped, weighed] = await db.batch([
+    db.prepare("SELECT 1 FROM review WHERE week_start = ?").bind(monday),
+    db.prepare("SELECT 1 FROM skip WHERE date = ? AND thing = 'sunday'").bind(sunday),
+    db.prepare("SELECT 1 FROM day WHERE weight_kg IS NOT NULL AND date >= ? AND date <= ? LIMIT 1").bind(monday, sunday),
+  ]);
+  if (done.results.length) return "already reviewed";
+  if (skipped.results.length) return "skipped by them";
+  if (!weighed.results.length) return "nothing to review";
+  const failure = await writeWeekReview(env, deps, true);
+  if (failure) throw new Error(failure.error);
+  return `written for the week of ${monday}`;
 }
 
 export function progressRoutes(deps: Deps) {
@@ -196,128 +368,8 @@ export function progressRoutes(deps: Deps) {
 
   // Writes the Sunday review for the current week and sets next week's targets.
   app.post("/review", async (c) => {
-    if (!c.env.ANTHROPIC_API_KEY && !c.env.ANTHROPIC_AUTH_TOKEN) return c.json({ error: "coach is not configured" }, 503);
-    const db = c.env.DB;
-    const today = deps.todayKey();
-    // On a Monday, if last week was never reviewed, this review is last week's: it was simply
-    // written after midnight. Its targets then start today, not a week from now.
-    const thisMonday = weekStart(today);
-    const lastMonday = addDays(thisMonday, -7);
-    const lastReviewed = await db.prepare("SELECT 1 FROM review WHERE week_start = ?").bind(lastMonday).first();
-    const monday = today === thisMonday && !lastReviewed ? lastMonday : thisMonday;
-    const from = addDays(today, -20);
-    const progress = await loadProgress(db, today);
-    const programStart = (await Config.load(db)).get("program", today).start;
-    const habitRows = await db.prepare("SELECT date, key FROM habit_tick WHERE date >= ?").bind(from).all<{ date: string; key: string }>();
-    const habitCfg = await Config.load(db);
-    // Only ticks for habits on that day's list count.
-    const habitsBy = new Map<string, number>();
-    for (const r of habitRows.results) {
-      if (habitCfg.get("habits", r.date).some((h) => h.key === r.key)) habitsBy.set(r.date, (habitsBy.get(r.date) ?? 0) + 1);
-    }
-    const pastDoses = await db.prepare("SELECT date, moment, supplement, status FROM supplement_dose WHERE date >= ?").bind(from).all<{ date: string; moment: string; supplement: string; status: string }>();
-    const skipCounts = await db.prepare("SELECT date, COUNT(*) AS n FROM skip WHERE date >= ? GROUP BY date").bind(from).all<{ date: string; n: number }>();
-    const skipsBy = new Map(skipCounts.results.map((r) => [r.date, r.n]));
-    const doseCfg = await Config.load(db);
-    const supplementsOn = (on: string) => {
-      if (on < SUPPLEMENTS_SINCE) return null;
-      const day = daySupplements(doseCfg.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
-      return dosesLine(day);
-    };
-    const [days, food, briefs, sets] = await db.batch([
-      db.prepare("SELECT date, weight_kg, day_type, steps, sleep_hours, lights_out FROM day WHERE date >= ?").bind(from),
-      db.prepare("SELECT date, SUM(kcal) AS kcal, SUM(protein_g) AS protein_g FROM food_entry WHERE date >= ? GROUP BY date").bind(from),
-      db.prepare("SELECT date, body FROM brief WHERE date >= ?").bind(from),
-      db.prepare("SELECT date, COUNT(*) AS n FROM session_set WHERE date >= ? AND set_type IS NOT 'warmup' GROUP BY date").bind(from),
-    ]);
-    const dayBy = new Map(
-      (days.results as {
-        date: string;
-        weight_kg: number | null;
-        day_type: string | null;
-        steps: number | null;
-        sleep_hours: number | null;
-        lights_out: string | null;
-      }[]).map((r) => [r.date, r]),
-    );
-    const foodBy = new Map((food.results as { date: string; kcal: number; protein_g: number }[]).map((r) => [r.date, r]));
-    const briefBy = new Map((briefs.results as { date: string; body: string }[]).map((r) => [r.date, JSON.parse(r.body) as Brief]));
-    const setsBy = new Map((sets.results as { date: string; n: number }[]).map((r) => [r.date, r.n]));
-    const first = [...dayBy.keys()].sort()[0];
-    const daily = [];
-    for (let d = first && first > from ? first : from; d <= today; d = addDays(d, 1)) {
-      const brief = briefBy.get(d);
-      daily.push({
-        date: d,
-        weight_kg: dayBy.get(d)?.weight_kg ?? null,
-        // The same status the app and the partner page use: practice and still-open days are not misses.
-        closed_as: describeDay(d, (dayBy.get(d)?.day_type as DayType | null | undefined) ?? null, today, programStart),
-        steps: dayBy.get(d)?.steps ?? null,
-        sleep_hours: dayBy.get(d)?.sleep_hours ?? null,
-        lights_out: dayBy.get(d)?.lights_out ?? null,
-        habits_ticked: habitsBy.get(d) ?? 0,
-        supplements_taken: supplementsOn(d),
-        things_skipped: skipsBy.get(d) ?? 0,
-        kcal_logged: foodBy.get(d)?.kcal ?? 0,
-        protein_logged_g: Math.round(foodBy.get(d)?.protein_g ?? 0),
-        session: brief?.session.title ?? null,
-        sets_done: setsBy.get(d) ?? 0,
-        sets_planned: brief ? plannedSets(brief) : 0,
-      });
-    }
-    // What next week's targets are judged against: the latest targets before the Monday this
-    // review sets. That includes a change made by hand or by starting maintenance that begins
-    // tomorrow, and leaves out the row an earlier run of this review wrote for that Monday.
-    const rows = progress.targets as { effective_from: string; kcal: number; protein_g: number; steps: number }[];
-    const current = currentTargets(rows, addDays(monday, 7));
-    const thisWeek = progress.stake.weeks.find((w) => w.week_start === monday);
-
-    const reviewCfg = await Config.load(db);
-    let review: Review;
-    try {
-      review = await writeReview(
-        { apiKey: c.env.ANTHROPIC_API_KEY, authToken: c.env.ANTHROPIC_AUTH_TOKEN },
-        {
-          today,
-          week_start: monday,
-          current_targets: { kcal: current.kcal, protein_g: current.protein_g, steps: current.steps },
-          ...(progress.maintenance ? { maintenance: progress.maintenance } : {}),
-          weight_trend: progress.weights.slice(-21),
-          daily,
-          measurements: progress.measurements.slice(0, 6),
-          benchmarks: progress.benchmarks.slice(0, 3),
-          streak_days: progress.standing.streak,
-          owed_this_week_inr: thisWeek?.owed_inr ?? 0,
-          owed_unpaid_total_inr: progress.stake.owed_inr,
-          previous_reviews: progress.reviews.slice(0, 2).map((r) => ({ week_start: r.week_start, verdict: r.verdict, change: r.change, diet_break: r.diet_break })),
-        },
-        profileText(reviewCfg.get("profile", today), reviewCfg.get("goal", today), progress.maintenance),
-      );
-    } catch (error) {
-      const failure = deps.coachFailure(error);
-      if (!failure) throw error;
-      return c.json({ error: failure.error }, failure.status);
-    }
-
-    // There is no deficit to take a break from once the person is maintaining, whatever the coach returned.
-    if (progress.maintenance) review.diet_break = false;
-    // Coming off a maintenance week, calories may return to the deficit in one step.
-    const leavingBreak = !progress.maintenance && progress.reviews[0]?.diet_break === true && !review.diet_break;
-    review.targets = clampTargets(current, review.targets, review.diet_break, leavingBreak);
-    // Next week's targets are always written, changed or not, so rewriting the review
-    // replaces what an earlier run set and never removes a row it did not create.
-    const nextMonday = addDays(monday, 7);
-    await db.batch([
-      db.prepare("INSERT INTO review (week_start, body) VALUES (?, ?) ON CONFLICT (week_start) DO UPDATE SET body = excluded.body, created_at = datetime('now')").bind(monday, JSON.stringify(review)),
-      db
-        .prepare(
-          `INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason, source) VALUES (?, ?, ?, ?, ?, 'review')
-           ON CONFLICT (effective_from) DO UPDATE SET kcal = excluded.kcal, protein_g = excluded.protein_g,
-             steps = excluded.steps, reason = excluded.reason, source = 'review'`,
-        )
-        .bind(nextMonday, review.targets.kcal, review.targets.protein_g, review.targets.steps, review.change),
-    ]);
-    return c.json(await loadProgress(db, today));
+    const failure = await writeWeekReview(c.env, deps);
+    return failure ? c.json({ error: failure.error }, failure.status) : c.json(await loadProgress(c.env.DB, deps.todayKey()));
   });
 
   // One week as a card the person can share: how the days went, what the person trained, and any records.
