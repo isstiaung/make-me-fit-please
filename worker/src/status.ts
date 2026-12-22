@@ -82,13 +82,38 @@ export type CloseOption = {
   blocked_by: string | null;
 };
 
+/** What shows that the person moved on a day. Steps are null when the watch has not synced. */
+export type MoveFacts = { sets: number; watch_sessions: number; steps: number | null };
+
+/** Whether anything recorded shows the person moved: a working set, a watch session, or enough steps. */
+export const hasMoved = (f: MoveFacts, rules: Rules): boolean => f.sets > 0 || f.watch_sessions > 0 || (f.steps ?? 0) >= rules.auto_light_steps;
+
 /**
- * The type a day is closed as when it closes itself: the best one its data
- * earns, full before light before an emergency floor. Null when it earns none.
+ * The best type a day earns: full before light before an emergency floor. Null when it earns
+ * none. A light day's exercises are on their word, which the person gives by closing it themselves; when
+ * nobody is there to give it, `moved` false leaves light out.
  */
-export function bestClose(options: CloseOption[]): DayType | null {
-  for (const type of ["full", "light", "floor"] as const) if (options.some((o) => o.type === type && o.allowed)) return type;
+export function bestClose(options: CloseOption[], moved = true): DayType | null {
+  for (const type of ["full", "light", "floor"] as const) {
+    if (type === "light" && !moved) continue;
+    if (options.some((o) => o.type === type && o.allowed)) return type;
+  }
   return null;
+}
+
+/**
+ * What a day would close itself as if it were left now, and, when light is held back only
+ * because nothing shows the person moved, a sentence saying so.
+ */
+export function autoClose(options: CloseOption[], moved: boolean, rules: Rules): { type: DayType | null; held_back: string | null } {
+  const type = bestClose(options, moved);
+  const held = type !== "full" && !moved && options.some((o) => o.type === "light" && o.allowed);
+  return {
+    type,
+    held_back: held
+      ? `It will not close itself as a light day, because nothing shows you moved: no sets, no watch session and under ${rules.auto_light_steps.toLocaleString("en-IN")} steps. If you did the light-day list, close it yourself.`
+      : null,
+  };
 }
 
 export const setsNeededForFull = (planned: number, rules: Rules) => Math.ceil(planned * rules.set_share);

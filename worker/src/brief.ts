@@ -82,7 +82,10 @@ export type BriefContext = {
     lights_out: string | null;
     sets_done: number;
     sets_planned: number;
+    /** The plan's working sets as logged, exercise by exercise. */
     logged: string[];
+    /** Workouts besides the plan, each with its sets. */
+    extra_workouts: string[];
     /** Runs, walks and games their watch recorded that day. */
     from_watch: string[];
   }[];

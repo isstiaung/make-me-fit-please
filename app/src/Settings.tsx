@@ -23,6 +23,7 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 
 const REMINDER_LABEL: Record<ReminderId, string> = {
   wake: "Wake up and weigh in",
+  session: "Time to train (training days)",
   whey: "Session done, take whey",
   meal: "First meal",
   check: "Protein and steps check",
@@ -75,7 +76,7 @@ const SECTIONS: { id: SettingsSection; title: string; icon: IconName; group: str
     group: "Your day",
     summary: (d) => {
       const on = Object.values(d.reminders).filter((r) => r.enabled).length;
-      return `${on} on. Wake-up at ${pad(d.reminders.wake.hour)}:${pad(d.reminders.wake.minute)}`;
+      return `${on} on. Wake-up at ${pad(d.reminders.wake.hour)}:${pad(d.reminders.wake.minute)}${d.evening_since ? ", training in the evening" : ""}`;
     },
   },
   { id: "coach", title: "What the coach knows", icon: "account-voice", group: "Coach and rules", summary: () => "You, your equipment, food, schedule and anything temporary" },
@@ -86,7 +87,7 @@ const SECTIONS: { id: SettingsSection; title: string; icon: IconName; group: str
     group: "Coach and rules",
     summary: (d) => `Second miss ₹${d.rules.stake_second_miss_inr.toLocaleString("en-IN")}, at most ₹${d.rules.stake_weekly_cap_inr.toLocaleString("en-IN")} a week`,
   },
-  { id: "backup", title: "Backup", icon: "cloud-download-outline", group: "Your data", summary: () => "Export everything as one file" },
+  { id: "backup", title: "Backup", icon: "cloud-download-outline", group: "Your data", summary: () => "A weekly copy, and export everything as one file" },
 ];
 
 /**
@@ -137,6 +138,18 @@ export function SettingsScreen(props: {
       {/* Each form is keyed by what it shows, so it starts again from the stored values after a save or a cancelled change. */}
       {data && section === "targets" && <Targets key={`targets-${data.targets_pending?.effective_from ?? data.targets.effective_from}`} data={data} save={save} />}
       {data && section === "goal" && <GoalCard key={`goal-${JSON.stringify(data.goal)}`} data={data} save={save} />}
+      {data && section === "reminders" && (
+        <EveningCard
+          data={data}
+          onChange={async (on) => {
+            const ok = await run(() => api.setEvening(on));
+            setSaved(ok ? (on ? "Evening training is on. Your reminders have moved." : "Back to mornings. Your reminders are where they were.") : null);
+            if (!ok) return;
+            await reload();
+            await refreshReminders();
+          }}
+        />
+      )}
       {data && section === "reminders" && <RemindersCard key={`reminders-${JSON.stringify(data.reminders)}`} data={data} save={save} />}
       {data && section === "coach" && <ProfileCard key={`profile-${JSON.stringify(data.profile)}`} data={data} save={save} />}
       {data && section === "checklist" && <ChecklistCard key={`checklist-${JSON.stringify(data.checklist_pending ?? data.checklist)}`} data={data} save={save} />}
@@ -304,6 +317,30 @@ function GoalCard({ data, save }: CardProps) {
   );
 }
 
+const hhmm = (t: { hour: number; minute: number }) => `${pad(t.hour)}:${pad(t.minute)}`;
+
+/** One switch for a stretch of short nights: up later, train after work, and everything after training moves with it. */
+function EveningCard({ data, onChange }: { data: Settings; onChange: (on: boolean) => Promise<void> }) {
+  const { busy, run } = useAction();
+  const on = data.evening_since != null;
+  const t = data.evening_times;
+  return (
+    <Card
+      title="Evening training"
+      hint={
+        on
+          ? `On since ${day(data.evening_since!)}. You wake at ${hhmm(data.reminders.wake)} and train at ${hhmm(data.reminders.session)}. Switching it off puts your morning times back.`
+          : `For when you are sleeping under seven hours. The wake-up moves to ${hhmm(t.wake)}, a reminder to train comes at ${hhmm(t.session)}, and whey and your after-training supplements move to ${hhmm(t.after)}. The coach plans around it.`
+      }
+    >
+      <Tap style={on ? s.ghost : s.button} disabled={busy} onPress={() => run(() => onChange(!on))}>
+        <Text style={on ? s.ghostText : s.buttonText}>{busy ? "Moving your reminders" : on ? "Go back to mornings" : "Train in the evening"}</Text>
+      </Tap>
+      <Text style={s.dim}>An alarm you set in the Clock app does not move with it. Change that one there too.</Text>
+    </Card>
+  );
+}
+
 function RemindersCard({ data, save }: CardProps) {
   const [v, setV] = useState(() =>
     Object.fromEntries(
@@ -325,7 +362,7 @@ function RemindersCard({ data, save }: CardProps) {
   return (
     <Card
       title="Reminders"
-      hint="24-hour times. Each reminder comes once at its time. Whatever is still open is then gathered into one nudge every 30 minutes until it is done, stopping at 23:00. The wake-up rings as an alarm for its first four hours."
+      hint="24-hour times. Each reminder comes once at its time. Whatever is still open is then gathered into one nudge every two hours until it is done, stopping at 23:00. The wake-up rings as an alarm for its first four hours."
       onSave={submit}
     >
       <View style={s.pending}>
@@ -501,7 +538,33 @@ function BackupCard() {
         <Text style={s.ghostText}>{busy ? "Preparing the file" : "Export my data"}</Text>
       </Tap>
       {error && <Text style={s.errorText}>The export did not finish. Check your connection and try again.</Text>}
+      <WeeklyCopies />
     </Card>
+  );
+}
+
+/** A weekly copy older than this means the last one was missed. */
+const COPY_LATE_DAYS = 8;
+
+/** Whether the copy made every Monday is still happening. */
+function WeeklyCopies() {
+  const { state, data, reload } = useLoad(api.backups);
+  const age = data?.last ? (Date.now() - Date.parse(data.last.saved_at)) / 86_400_000 : null;
+  const late = age != null && age > COPY_LATE_DAYS;
+  return (
+    <View style={s.pending}>
+      <Text style={s.label}>Weekly copy</Text>
+      <LoadNotice state={state} onRetry={reload} />
+      {data && !data.on && <Text style={s.dim}>Weekly copies are not switched on, so export one yourself now and then.</Text>}
+      {data?.on && !data.last && <Text style={s.dim}>A copy of the same file is kept in your Cloudflare account every Monday. The first is made next Monday.</Text>}
+      {data?.last && (
+        <Text style={late ? s.errorText : s.dim}>
+          {late ? "The last weekly copy was missed. " : "A copy of the same file is kept in your Cloudflare account every Monday. "}
+          Last one: {shortDay(toKey(new Date(data.last.saved_at)))}, {Math.max(1, Math.round(data.last.size / 1024)).toLocaleString()} KB. {data.count} kept.
+          {late ? " Export one yourself to be safe." : ""}
+        </Text>
+      )}
+    </View>
   );
 }
 
@@ -514,6 +577,7 @@ function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void 
     floors: String(r.max_floors_per_week),
     stake: String(r.stake_second_miss_inr),
     cap: String(r.stake_weekly_cap_inr),
+    steps: String(r.auto_light_steps),
   });
   const [v, setV] = useState(toForm(shown));
   const set = (k: keyof typeof v) => (value: string) => setV({ ...v, [k]: value });
@@ -535,6 +599,7 @@ function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void 
             max_floors_per_week: num(v.floors),
             stake_second_miss_inr: num(v.stake),
             stake_weekly_cap_inr: num(v.cap),
+            auto_light_steps: num(v.steps),
           },
           `Rule change saved. It starts on ${day(data.rules_change_from)}.`,
         )
@@ -557,6 +622,10 @@ function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void 
         <Num label="Checklist ticks for a floor" value={v.ticks} onChange={set("ticks")} />
         <Num label="Floors allowed a week" value={v.floors} onChange={set("floors")} />
       </View>
+      <Num label="Steps for a light day to close itself" value={v.steps} onChange={set("steps")} />
+      <Text style={s.dim}>
+        A day left open closes itself as light only if something shows you moved: a ticked set, a watch session, or this many steps. Closing it yourself never needs that.
+      </Text>
       <Text style={s.label}>Stake</Text>
       <View style={s.row}>
         <Num label="Second miss in a row" value={v.stake} onChange={set("stake")} unit="₹" />

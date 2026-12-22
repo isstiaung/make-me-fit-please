@@ -58,6 +58,13 @@ export const ringOn = (daysFromToday: number): Ring => (daysFromToday < FULL_DAY
  */
 export const supplementDays = (moments: number): number => Math.max(2, Math.min(DAYS_AHEAD, Math.floor(SUPPLEMENT_BUDGET / Math.max(1, moments))));
 
+/**
+ * Whether a daily reminder is on. One missing from settings saved by an older version is on,
+ * except the reminder to train, which is only for training at a set time (evening training).
+ */
+export const reminderOn = (id: string, saved: Partial<Record<string, { enabled: boolean }>> | null): boolean =>
+  id === "session" ? saved?.session?.enabled === true : saved?.[id]?.enabled !== false;
+
 /** The date part of a reminder's id, which always starts with the day it is for. */
 export const dayOf = (id: string): string => id.slice(0, 10);
 

@@ -2,8 +2,9 @@
 // logged in this app.
 import { Hono } from "hono";
 import type { Brief } from "./brief";
-import { exerciseById, loadCustoms, resolveId, type Customs } from "./library";
+import { exerciseById, loadCustoms, resolveId, type Customs, type ExerciseKind } from "./library";
 import { keyOf } from "./names";
+import { aimFor, type Aim } from "./progression";
 import { recordEvents } from "./records";
 import { isLocked, validDate } from "./status";
 import type { SessionExercise, SetType } from "./workouts";
@@ -154,6 +155,61 @@ export function lastTimes(workouts: HistoryWorkout[], exercises: Pick<SessionExe
     }
   }
   return wanted.map((key) => found.get(key) ?? null);
+}
+
+/**
+ * What to aim for on each exercise, from its last time (`lastTimes`): working sets only, and a
+ * hold builds on its seconds the way everything else builds on reps. The workout screen and
+ * the coach's note both use this, so they never disagree.
+ */
+export function aimsFrom(
+  exercises: { sets: number; target: string; add_kg?: number; kind?: ExerciseKind; types?: SetType[] }[],
+  last: ({ date: string; sets: StoredSet[] } | null)[],
+): (Aim | null)[] {
+  return exercises.map((e, i) => {
+    const before = last[i];
+    if (!before) return null;
+    const sets = working(before.sets).map((s) => ({ reps: e.kind === "duration" ? s.seconds : s.reps, weight_kg: s.weight_kg }));
+    // The warm-ups an exercise plans are not sets the person has to match, so they are not asked for here either.
+    const asked = e.sets - (e.types ?? []).slice(0, e.sets).filter((t) => t === "warmup").length;
+    return sets.length ? aimFor({ ...e, sets: asked }, { date: before.date, sets }) : null;
+  });
+}
+
+/** One set in words for the coach: "60kg x 5", "45 sec", "12", or "done" when no number was logged. */
+function setWords(s: StoredSet): string {
+  const load = [s.weight_kg != null ? `${s.weight_kg}kg` : null, s.reps != null ? `${s.reps}` : null].filter(Boolean).join(" x ");
+  if (load) return load;
+  const time = s.seconds != null ? (s.seconds >= 120 ? `${Math.round(s.seconds / 60)} min` : `${s.seconds} sec`) : null;
+  return [time, s.distance_m ? `${(s.distance_m / 1000).toFixed(1)} km` : null].filter(Boolean).join(", ") || "done";
+}
+
+export type DayTraining = {
+  /** The day's planned session as logged, exercise by exercise. */
+  logged: string[];
+  /** Everything the person did besides the plan: extra workouts here and any imported from Hevy. */
+  extra: string[];
+};
+
+/** What the person trained on each day from `from` to `to`, in words for the coach. Warm-up sets are left out, as they are from every count. */
+export function trainingByDay(workouts: HistoryWorkout[], from: string, to: string): Map<string, DayTraining> {
+  const out = new Map<string, DayTraining>();
+  for (const w of workouts) {
+    if (w.date < from || w.date > to || w.source === "watch") continue;
+    const lines = w.exercises.flatMap((e) => {
+      const sets = working(e.sets);
+      return sets.length ? [{ n: sets.length, text: `${e.name}: ${sets.map(setWords).join(", ")}` }] : [];
+    });
+    if (!lines.length) continue;
+    const day = out.get(w.date) ?? { logged: [], extra: [] };
+    if (w.source === "app") day.logged.push(...lines.map((l) => l.text));
+    else {
+      const n = lines.reduce((sum, l) => sum + l.n, 0);
+      day.extra.push(`${w.title}, ${n} ${n === 1 ? "set" : "sets"}. ${lines.map((l) => l.text).join("; ")}`);
+    }
+    out.set(w.date, day);
+  }
+  return out;
 }
 
 export const volumeOf = (sets: StoredSet[]) => working(sets).reduce((kg, s) => kg + (s.weight_kg ?? 0) * (s.reps ?? 0), 0);

@@ -234,11 +234,11 @@ export type Day = {
   extras: { id: string; title: string; sets: number; status: "planned" | "active" | "finished"; elapsed_seconds?: number }[];
   /** elapsed_seconds is measured by the backend at the moment it answered. */
   workout: { status: "planned" | "active" | "finished"; started_at: string | null; finished_at: string | null; elapsed_seconds: number };
-  /** Aligned with the brief's exercises: the last time each was logged in this app. */
-  previous: ({ date: string; sets: { reps: number | null; weight_kg: number | null }[] } | null)[];
-  /** Aligned with the brief's exercises: what to aim for today, from last time. */
-  aims: (Aim | null)[];
   plan: DayPlan;
+  /** What the day would close itself as if left now, and why not light when only movement is missing. */
+  auto_close: { type: DayType | null; held_back: string | null };
+  /** When the person trains, if not straight after waking. */
+  train_at: { hour: number; minute: number } | null;
   weight_avg_7d: number | null;
   weight_days_in_avg: number;
   targets: { kcal: number; protein_g: number; steps: number };
@@ -255,7 +255,30 @@ export type LogResult = {
   day: Day;
 };
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/** A request that failed. `status` is null when the backend could not be reached or did not answer. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number | null,
+  ) {
+    super(message);
+  }
+}
+const NO_CONNECTION = "No connection. Check your signal and try again.";
+/** Workout requests give up after this, so a signal that is there but dead does not hold up the queue. */
+const WORKOUT_TIMEOUT_MS = 15_000;
+
+async function request<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
+  const controller = new AbortController();
+  const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    return await send<T>(path, { ...init, signal: controller.signal });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function send<T>(path: string, init: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${API_URL}${path}`, {
@@ -267,11 +290,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       },
     });
   } catch {
-    throw new Error("No connection. Check your signal and try again.");
+    throw new ApiError(NO_CONNECTION, null);
   }
   const body = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
   if (!response.ok || !body) {
-    throw new Error(body?.error ?? `Request failed (${response.status})`);
+    // An answer that is not the backend's own, such as a wifi sign-in page, is no connection.
+    if (!body && response.status < 500) throw new ApiError(NO_CONNECTION, null);
+    throw new ApiError(body?.error ?? `Request failed (${response.status})`, response.status);
   }
   return body;
 }
@@ -286,6 +311,8 @@ export type Review = {
   diet_break: boolean;
   next_week_focus: string;
   message_for_partner: string;
+  /** Written for them on Sunday night, because the person had not. */
+  auto?: boolean;
 };
 
 export type Benchmark = {
@@ -327,8 +354,10 @@ export type Rules = {
   max_floors_per_week: number;
   stake_second_miss_inr: number;
   stake_weekly_cap_inr: number;
+  /** Steps that show the person moved, for a day that closes itself as light. */
+  auto_light_steps: number;
 };
-export type ReminderId = "wake" | "whey" | "meal" | "check" | "window" | "close" | "sunday";
+export type ReminderId = "wake" | "session" | "whey" | "meal" | "check" | "window" | "close" | "sunday";
 /** A named time of day supplements are taken at. One reminder is sent per moment. */
 export type Moment = { key: string; label: string; hour: number; minute: number };
 /** `days` are weekdays, 0 for Sunday; empty means every day. */
@@ -358,6 +387,10 @@ export type Settings = {
   profile: Profile;
   checklist: ChecklistDef[];
   reminders: Reminders;
+  /** Evening training: the day it was switched on, or null while the person trains in the morning. */
+  evening_since: string | null;
+  /** The times switching it on sets. */
+  evening_times: Record<"wake" | "session" | "after", { hour: number; minute: number }>;
   training: Training;
   kit: Kit;
   /** Exercises in each routine that need equipment its place lacks, keyed by routine. */
@@ -464,11 +497,13 @@ export const api = {
     request<{ exercise: LibraryExercise }>("/v1/library/custom", { method: "POST", body: JSON.stringify(body) }),
   analytics: (weeks = 12) => request<Analytics>(`/v1/analytics?weeks=${weeks}`),
   /** A workout on a day: "plan" for the day's plan, or an extra workout's id. */
-  liveWorkout: (date: string, wid: string) => request<LiveWorkout>(`/v1/day/${date}/workouts/${wid}`),
-  workoutOp: (date: string, wid: string, op: WorkoutOp) =>
-    request<WorkoutReply>(`/v1/day/${date}/workouts/${wid}/op`, { method: "POST", body: JSON.stringify(op) }),
-  workoutAction: (date: string, wid: string, action: "start" | "finish") =>
-    request<WorkoutReply>(`/v1/day/${date}/workouts/${wid}/${action}`, { method: "POST" }),
+  liveWorkout: (date: string, wid: string) => request<LiveWorkout>(`/v1/day/${date}/workouts/${wid}`, undefined, WORKOUT_TIMEOUT_MS),
+  /** `id` names this change, so the backend makes it once however often it is sent. */
+  workoutOp: (date: string, wid: string, op: WorkoutOp, id: string) =>
+    request<WorkoutReply>(`/v1/day/${date}/workouts/${wid}/op`, { method: "POST", body: JSON.stringify({ ...op, id }) }, WORKOUT_TIMEOUT_MS),
+  /** `ago_seconds` is how long ago the person pressed it, for one that could not be sent at the time. */
+  workoutAction: (date: string, wid: string, action: "start" | "finish", ago_seconds = 0) =>
+    request<WorkoutReply>(`/v1/day/${date}/workouts/${wid}/${action}`, { method: "POST", body: JSON.stringify({ ago_seconds }) }, WORKOUT_TIMEOUT_MS),
   discardWorkout: (date: string, wid: string) => request<WorkoutReply>(`/v1/day/${date}/workouts/${wid}`, { method: "DELETE" }),
   /** An extra workout, from a routine or empty (key null). It starts at once. */
   startExtra: (date: string, key: string | null) => request<WorkoutReply>(`/v1/day/${date}/extras`, { method: "POST", body: JSON.stringify({ key }) }),
@@ -485,6 +520,9 @@ export const api = {
     request<Fasting>(`/v1/fasts/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteFast: (id: number) => request<Fasting>(`/v1/fasts/${id}`, { method: "DELETE" }),
   settings: () => request<Settings>("/v1/settings"),
+  setEvening: (on: boolean) => request<Settings>("/v1/settings/evening", { method: "POST", body: JSON.stringify({ on }) }),
+  /** The weekly copies kept in the cloud: whether they are on, how many, and the newest. */
+  backups: () => request<{ on: boolean; count: number; last: { saved_at: string; size: number } | null }>("/v1/backups"),
   setMaintenance: (on: boolean) => request<Settings>("/v1/settings/maintenance", { method: "POST", body: JSON.stringify({ on }) }),
   editEntry: (id: number, body: { description?: string; quantity?: string | null; kcal?: number; protein_g?: number }) =>
     request<Day>(`/v1/food/${id}`, { method: "PATCH", body: JSON.stringify(body) }),

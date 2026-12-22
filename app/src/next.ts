@@ -27,7 +27,10 @@ export function nextStep(day: Day, now: Date): NextStep {
   // A rest day's walk is done once ticked, whether or not a workout was started for it.
   if (rest && p.done >= p.planned) day = { ...day, workout: { ...day.workout, status: "finished" } };
   if (day.workout.status === "active") return train;
-  if (hour < 12 && day.workout.status === "planned") return train;
+  // Training comes first in the morning, or, when the person trains at a set time, from half an hour before it.
+  const at = !rest && day.train_at ? day.train_at.hour + day.train_at.minute / 60 : null;
+  const trainNow = at == null ? hour < 12 : hour >= at - 0.5 && hour < Math.max(21, at + 1);
+  if (trainNow && day.workout.status === "planned") return train;
   const left = day.targets.protein_g - day.totals.protein_g;
   if (hour >= 21) return { text: "Close the day", detail: "Pick full, light or floor below", go: "home", focus: "close" };
   if (left > 0) return { text: `${left}g protein`, detail: "Still to eat today", go: "eat" };

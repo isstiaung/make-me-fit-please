@@ -4,14 +4,18 @@ import {
   Config,
   CONFIG_KEYS,
   DEFAULTS,
+  EVENING_TIMES,
   nextMonday,
   type ChecklistItem,
   type ConfigKey,
+  type Evening,
   type Goal,
   type Profile,
   type Program,
+  type Reminder,
   type Reminders,
   type Rules,
+  type Supplements,
   type Kit,
   type Training,
 } from "./config";
@@ -29,14 +33,15 @@ const text = (v: unknown, max: number): v is string => typeof v === "string" && 
 
 /** Returns a cleaned value, or a sentence saying what is wrong. */
 const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEFAULTS)[K]) => (typeof DEFAULTS)[K] | string } = {
-  rules: (v: Rules) =>
+  rules: (v: Rules, _today, current) =>
     between(v?.protein_share, 0.5, 1) &&
     (v.protein_floor_g === undefined || between(v.protein_floor_g, 40, 200)) &&
     between(v?.set_share, 0.5, 1) &&
     between(v?.floor_ticks, 1, 6) &&
     between(v?.max_floors_per_week, 0, 4) &&
     between(v?.stake_second_miss_inr, 0, 10000) &&
-    between(v?.stake_weekly_cap_inr, v.stake_second_miss_inr, 50000)
+    between(v?.stake_weekly_cap_inr, v.stake_second_miss_inr, 50000) &&
+    (v.auto_light_steps === undefined || between(v.auto_light_steps, 1000, 30000))
       ? {
           protein_share: v.protein_share,
           ...(v.protein_floor_g != null ? { protein_floor_g: Math.round(v.protein_floor_g) } : {}),
@@ -45,8 +50,10 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
           max_floors_per_week: Math.round(v.max_floors_per_week),
           stake_second_miss_inr: Math.round(v.stake_second_miss_inr),
           stake_weekly_cap_inr: Math.round(v.stake_weekly_cap_inr),
+          // An app build from before this rule does not send it; it keeps its value.
+          auto_light_steps: Math.round(v.auto_light_steps ?? current.auto_light_steps),
         }
-      : "Shares must be between 50% and 100%, protein to close 40 to 200g, floor ticks 1 to 6, floors a week 0 to 4, and the weekly cap at least the cost of one miss.",
+      : "Shares must be between 50% and 100%, protein to close 40 to 200g, floor ticks 1 to 6, floors a week 0 to 4, steps 1,000 to 30,000, and the weekly cap at least the cost of one miss.",
   checklist: (v: ChecklistItem[]) =>
     Array.isArray(v) &&
     v.length >= 1 &&
@@ -87,6 +94,8 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
     if (!ok) return "Each reminder needs an on or off setting and a valid time.";
     return Object.fromEntries(ids.map((id) => [id, { enabled: next[id].enabled, hour: Math.round(next[id].hour), minute: Math.round(next[id].minute) }])) as Reminders;
   },
+  // Switching it moves reminders and a supplement moment with it, so it has its own route.
+  evening: () => "Evening training is switched on and off, not edited.",
   program: (v: Program, today, current) => {
     // Only the start date is set here. Maintenance has its own route, because starting it also sets calories.
     if (today >= current.start) return "The program has started, so its start date can no longer be moved.";
@@ -171,6 +180,9 @@ async function snapshot(db: D1Database, today: string) {
     habits: cfg.get("habits", today),
     supplements: cfg.get("supplements", today),
     reminders: cfg.get("reminders", today),
+    /** Evening training: since when, or null in the morning routine; and the times switching it on sets. */
+    evening_since: cfg.get("evening", today).since,
+    evening_times: EVENING_TIMES,
     training: cfg.get("training", today),
     kit: cfg.get("kit", today),
     /** Exercises in each routine that need something its place does not have, keyed by routine. */
@@ -202,6 +214,36 @@ export function kitFlags(training: Training, kit: Kit, customs: Customs): Record
     if (flags.length) out[s.key] = flags;
   }
   return out;
+}
+
+/** The supplement moment that follows training, which moves with it. */
+const AFTER_TRAINING = "after_training";
+
+/** What switching evening training on or off changes. Pure, so it is tested. */
+export function eveningSwitch(on: boolean, today: string, evening: Evening, reminders: Reminders, supplements: Supplements): { evening: Evening; reminders: Reminders; supplements: Supplements } {
+  const moveMoment = (to: { hour: number; minute: number } | null | undefined): Supplements =>
+    to ? { ...supplements, moments: supplements.moments.map((m) => (m.key === AFTER_TRAINING ? { ...m, hour: to.hour, minute: to.minute } : m)) } : supplements;
+  if (!on) {
+    const b = evening.before;
+    return {
+      evening: { since: null, before: null },
+      reminders: b ? { ...reminders, wake: b.wake, session: b.session, whey: b.whey } : { ...reminders, session: { ...reminders.session, enabled: false } },
+      supplements: moveMoment(b?.after_training),
+    };
+  }
+  const moment = supplements.moments.find((m) => m.key === AFTER_TRAINING);
+  const at = (r: Reminder, t: { hour: number; minute: number }): Reminder => ({ ...r, hour: t.hour, minute: t.minute });
+  const { wake, session, after } = EVENING_TIMES;
+  // Someone already waking later than this is not woken earlier.
+  const wakesLater = reminders.wake.hour * 60 + reminders.wake.minute > wake.hour * 60 + wake.minute;
+  return {
+    evening: {
+      since: today,
+      before: { wake: reminders.wake, session: reminders.session, whey: reminders.whey, after_training: moment ? { hour: moment.hour, minute: moment.minute } : null },
+    },
+    reminders: { ...reminders, wake: wakesLater ? reminders.wake : at(reminders.wake, wake), session: { enabled: true, ...session }, whey: at(reminders.whey, after) },
+    supplements: moveMoment(moment ? after : null),
+  };
 }
 
 /** Cleans a training plan as Settings would save it. Used by routes that save a routine from a workout. */
@@ -298,6 +340,27 @@ export function settingsRoutes(deps: Deps) {
         .bind(tomorrow, kcal, current.protein_g, current.steps, reason),
       db.prepare("UPDATE target_set SET kcal = ?, reason = ?, source = 'maintenance' WHERE effective_from > ?").bind(kcal, reason, tomorrow),
     ]);
+    return c.json(await snapshot(db, today));
+  });
+
+  // Switches evening training on or off. On: up later, train after work, whey and
+  // the after-training supplements after that, and a reminder at training time. Off: the times
+  // it moved go back to what they were. Everything else the person has set stays as it is.
+  app.post("/settings/evening", async (c) => {
+    const body = await c.req.json<{ on?: unknown }>().catch(() => null);
+    if (typeof body?.on !== "boolean") return c.json({ error: "Say whether evening training is on or off." }, 400);
+    const today = deps.todayKey();
+    const db = c.env.DB;
+    const cfg = await Config.load(db);
+    if (body.on === (cfg.get("evening", today).since != null)) return c.json(await snapshot(db, today));
+    const next = eveningSwitch(body.on, today, cfg.get("evening", today), cfg.get("reminders", today), cfg.get("supplements", today));
+    await db.batch(
+      (["evening", "reminders", "supplements"] as const).map((key) =>
+        db
+          .prepare("INSERT INTO config (key, effective_from, body) VALUES (?, ?, ?) ON CONFLICT (key, effective_from) DO UPDATE SET body = excluded.body, updated_at = datetime('now')")
+          .bind(key, today, JSON.stringify(next[key])),
+      ),
+    );
     return c.json(await snapshot(db, today));
   });
 

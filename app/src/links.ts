@@ -13,6 +13,7 @@ const FOCI: Focus[] = ["weigh_in", "supplements", "close", "checklist", "log", "
 /** Each reminder opens the place its job is done. */
 export const REMINDER_LINK: Record<ReminderId, Link> = {
   wake: { tab: "home", focus: "weigh_in" },
+  session: { tab: "train" },
   whey: { tab: "eat", focus: "checklist" },
   meal: { tab: "eat", focus: "log" },
   check: { tab: "eat", focus: "checklist" },

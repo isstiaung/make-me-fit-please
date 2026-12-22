@@ -1,31 +1,12 @@
-// The workout being done: loaded from the backend, changed at once on screen, and saved one
-// change at a time in the order they were made, so quick taps never overtake each other.
+// The workout being done: what the backend last said about it, with changes shown at once and
+// sent one at a time in the order they were made (workoutSync.ts).
 // Also the two small stores that outlive the workout screen: which workout is running (for the
 // bar shown on the tabs) and the timer of the set in progress.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { api, type LibraryExercise, type LiveWorkout, type WorkoutOp, type WorkoutReply } from "./api";
-import { useDay } from "./DayContext";
-import { guessOp } from "./workoutGuess";
-
-function makeStore<T>(initial: T) {
-  let value = initial;
-  const listeners = new Set<() => void>();
-  return {
-    get: () => value,
-    set: (next: T) => {
-      value = next;
-      listeners.forEach((l) => l());
-    },
-    use: () =>
-      useSyncExternalStore(
-        (l) => {
-          listeners.add(l);
-          return () => listeners.delete(l);
-        },
-        () => value,
-      ),
-  };
-}
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { LibraryExercise, LiveWorkout, WorkoutOp } from "./api";
+import { entriesFor, overlay, workoutKey } from "./outbox";
+import { makeStore } from "./store";
+import { discardWorkout, loadWorkout, outbox, queueChange } from "./workoutSync";
 
 /** The workout running now, for the bar over the tabs. `startedAt` is on the phone's clock. */
 export type Running = { date: string; wid: string; title: string; startedAt: number };
@@ -47,104 +28,45 @@ export const setClock = makeStore<SetClock | null>(null);
 export const setKey = (w: { date: string; id: string }, exercise: number, set: number) => `${w.date}|${w.id}|${exercise}|${set}`;
 
 export function useLiveWorkout(date: string, wid: string) {
-  const { date: dayDate, setDay } = useDay();
-  const [workout, setWorkout] = useState<LiveWorkout | null>(null);
+  const state = outbox.use();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
-  const pending = useRef(0);
-  // Set when a change fails: changes queued behind it were worked out from a screen the backend
-  // never had, so they are dropped until the workout has been loaded again.
-  const broken = useRef(false);
-  const latest = useRef<LiveWorkout | null>(null);
-  const show = useCallback((w: LiveWorkout | null) => {
-    latest.current = w;
-    setWorkout(w);
-  }, []);
+  const seen = state.seen[workoutKey({ date, wid })];
+  const waiting = useMemo(() => entriesFor(state.entries, date, wid), [state.entries, date, wid]);
+  // What the backend last said, with the changes still on their way shown on top.
+  const workout = useMemo(() => (seen?.workout ? overlay(seen.workout, seen.at, waiting, Date.now()) : null), [seen, waiting]);
+  useEffect(() => noteRunning(workout), [workout]);
 
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      const w = await api.liveWorkout(date, wid);
-      show(w);
-      noteRunning(w);
+      await loadWorkout(date, wid);
       setError(null);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setLoading(false);
     }
-  }, [date, wid, show]);
+  }, [date, wid]);
   useEffect(() => {
     reload();
   }, [reload]);
 
-  /** A reply from the backend: the day for the rest of the app, and the workout unless more changes are on their way. */
-  const take = useCallback(
-    (reply: WorkoutReply) => {
-      if (reply.day.date === dayDate) setDay(reply.day);
-      if (pending.current === 0) {
-        show(reply.workout);
-        noteRunning(reply.workout ?? (latest.current ? { ...latest.current, status: "finished" } : null));
-      }
-    },
-    [dayDate, setDay, show],
-  );
+  /** One change: shown now, kept on the phone, and sent in turn. */
+  const change = useCallback((op: WorkoutOp, picked?: LibraryExercise) => queueChange(date, wid, { kind: "op", op, picked }), [date, wid]);
+  const act = useCallback((action: "start" | "finish") => queueChange(date, wid, { kind: action }), [date, wid]);
+  /** False, with the reason in `error`, when it could not be deleted. */
+  const discard = useCallback(async () => {
+    try {
+      await discardWorkout(date, wid);
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    }
+  }, [date, wid]);
 
-  const enqueue = useCallback(
-    (call: () => Promise<WorkoutReply>) => {
-      pending.current++;
-      const step = queue.current.then(async () => {
-        if (broken.current) {
-          pending.current--;
-          if (pending.current === 0) await reload().finally(() => (broken.current = false));
-          return null;
-        }
-        try {
-          const reply = await call();
-          pending.current--;
-          take(reply);
-          setError(null);
-          return reply;
-        } catch (e) {
-          pending.current--;
-          setError((e as Error).message);
-          // What is on screen may now be wrong; the backend's version is put back, and anything
-          // queued behind this is dropped rather than applied to the wrong exercise.
-          broken.current = true;
-          if (pending.current === 0) await reload().finally(() => (broken.current = false));
-          return null;
-        }
-      });
-      queue.current = step;
-      return step;
-    },
-    [take, reload],
-  );
-
-  /** One change: shown now, saved in turn. */
-  const change = useCallback(
-    (op: WorkoutOp, picked?: LibraryExercise) => {
-      if (latest.current) show(guessOp(latest.current, op, picked));
-      return enqueue(() => api.workoutOp(date, wid, op));
-    },
-    [date, wid, enqueue, show],
-  );
-
-  const act = useCallback(
-    (action: "start" | "finish") => {
-      if (latest.current) {
-        const now = new Date().toISOString();
-        show({ ...latest.current, status: action === "start" ? "active" : "finished", ...(action === "start" && !latest.current.started_at ? { started_at: now } : {}) });
-      }
-      return enqueue(() => api.workoutAction(date, wid, action));
-    },
-    [date, wid, enqueue, show],
-  );
-
-  const discard = useCallback(() => enqueue(() => api.discardWorkout(date, wid)), [date, wid, enqueue]);
-
-  return { workout, error, loading, reload, change, act, discard, clearError: () => setError(null) };
+  return { workout, error, loading, reload, change, act, discard, clearError: () => setError(null), waiting: waiting.length };
 }
 
 /** Seconds since a moment on the phone's clock, ticking every quarter second while `on`. */

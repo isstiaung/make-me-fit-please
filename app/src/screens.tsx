@@ -25,6 +25,7 @@ import {
   Standing,
   Weight,
 } from "./cards";
+import { closeDay } from "./workoutSync";
 import { useDay } from "./DayContext";
 import { label, longDate, shift } from "./dates";
 import { guessChecklist, guessHabit, guessSkip } from "./guess";
@@ -235,7 +236,7 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
               day={day}
               isToday={isToday}
               onTick={(key) => run(() => api.toggleChecklist(date, key), (d) => guessChecklist(d, key))}
-              onClose={() => run(() => api.closeDay(date, "floor"))}
+              onClose={() => run(() => closeDay(date, "floor"))}
             />
 
             <View style={[s.card, h.sheet]}>
@@ -324,7 +325,7 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
             />
 
             <FocusPoint id="close">
-              <CloseDay day={day} isToday={isToday} onPick={(type) => run(() => api.closeDay(date, type))} />
+              <CloseDay day={day} isToday={isToday} onPick={(type) => run(() => closeDay(date, type))} />
             </FocusPoint>
           </>
         );
