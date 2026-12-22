@@ -14,6 +14,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { choosePlan } from "./workoutSync";
 import { api, type Day, type DayType } from "./api";
 import { longDate } from "./dates";
 import type { HealthState } from "./health";
@@ -179,7 +180,7 @@ export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: D
 
   const plan = day.plan;
   const choose = (key: string) => {
-    const go = () => runAction(async () => onLoaded(await api.choosePlan(day.date, key)));
+    const go = () => runAction(async () => onLoaded(await choosePlan(day.date, key)));
     if (day.session_progress.done === 0 && day.workout.status === "planned") return go();
     Alert.alert("Change today's plan?", "The sets you have ticked off today will be cleared.", [
       { text: "Keep this one", style: "cancel" },
@@ -355,7 +356,7 @@ export function CloseDay({ day, isToday, onPick }: { day: Day; isToday: boolean;
       <Tap style={[s.card, s.folded]} onPress={() => setOpened(true)} accessibilityRole="button" accessibilityLabel="Close the day. Show what each kind of day needs">
         <View style={s.flex}>
           <Text style={s.foldedTitle}>Close the day</Text>
-          <Text style={s.dim}>At midnight it closes itself as the best it qualifies for. Tap to see what each kind of day needs.</Text>
+          <Text style={s.dim}>{day.auto_close?.held_back ?? "At midnight it closes itself as the best it qualifies for."} Tap to see what each kind of day needs.</Text>
         </View>
         <Icon name="chevron-down" size={22} color={c.dim} />
       </Tap>
@@ -399,10 +400,10 @@ export function CloseDay({ day, isToday, onPick }: { day: Day; isToday: boolean;
         <Text style={s.dim}>Closed for you at midnight, as the best this day qualified for. You can change it until midnight tonight, when it locks.</Text>
       )}
       {day.status === "open" && (
-        <Text style={s.dim}>At midnight it closes itself as the best it qualifies for. If it qualifies for nothing, it is a miss.</Text>
+        <Text style={s.dim}>At midnight it closes itself as the best it qualifies for. {day.auto_close?.held_back ?? "If it qualifies for nothing, it is a miss."}</Text>
       )}
       {day.status === "late" && (
-        <Text style={[s.dim, s.warnText]}>Still open. You can close it until midnight tonight, when it locks; if it qualifies by then, it closes itself just before.</Text>
+        <Text style={[s.dim, s.warnText]}>Still open. You can close it until midnight tonight, when it locks; if it qualifies by then, it closes itself just before.{day.auto_close?.held_back ? ` ${day.auto_close.held_back}` : ""}</Text>
       )}
       {day.status === "miss" && <Text style={[s.dim, s.warnText]}>Counted as a miss.</Text>}
       {day.day_type && (

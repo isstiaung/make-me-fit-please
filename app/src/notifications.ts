@@ -3,7 +3,7 @@ import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import type { Day, ReminderId, Reminders, Supplements } from "./api";
 import { shift, toKey } from "./dates";
-import { DAYS_AHEAD, dayOf, isDaily, isLoud, LOUD_MINUTES, NUDGE, nudgeId, nudges, nudgeText, ringOn, ringTimes, SPARSE_DAYS, type OpenItem, type Ring } from "./cadence";
+import { DAYS_AHEAD, dayOf, isDaily, isLoud, LOUD_MINUTES, NUDGE, nudgeId, nudges, nudgeText, reminderOn, ringOn, ringTimes, SPARSE_DAYS, type OpenItem, type Ring } from "./cadence";
 import { REMINDER_LINK, SUPPLEMENT_LINK } from "./links";
 import { dueOn, dueToday, supplementNudgeItems, type DueMoment } from "./supplements";
 
@@ -30,6 +30,8 @@ type Anchor = {
   cleared: (day: Day) => boolean;
   /** Weekdays this fires on, 0 for Sunday. Every day when left out. */
   onlyOn?: number[];
+  /** Rings only on a day whose plan is a session. */
+  trainingDays?: boolean;
 };
 
 const ANCHORS: Anchor[] = [
@@ -41,10 +43,24 @@ const ANCHORS: Anchor[] = [
     title: "Up. Weigh in.",
     body: (_day, dateKey) => {
       const session = sessionOn(dateKey);
-      return session ? `Scale first. Today: ${session}.` : "Scale first.";
+      const at = sessionTime();
+      return session ? `Scale first. ${at ? `Training at ${at}` : "Today"}: ${session}.` : "Scale first.";
     },
     channel: WAKE_CHANNEL,
     cleared: (d) => d.weight_kg != null,
+  },
+  {
+    // On while the person trains at a set time rather than straight after waking (evening training).
+    id: "session",
+    // The day's session is on the nudge by its own name (sessionItem).
+    short: "",
+    hour: 19,
+    minute: 0,
+    title: "Time to train",
+    body: (_day, dateKey) => `${sessionOn(dateKey) ?? "Your session"}. Rest instead from the Train tab if today is not the day.`,
+    channel: "anchors",
+    cleared: (d) => sessionDone(d),
+    trainingDays: true,
   },
   {
     id: "whey",
@@ -87,7 +103,7 @@ const ANCHORS: Anchor[] = [
     hour: 20,
     minute: 0,
     title: "Eating window closed",
-    body: () => "Nothing more today. ",
+    body: (_day, dateKey) => (sessionTime() && sessionOn(dateKey) ? "Only your whey after training is left. " : "Nothing more today. "),
     once: true,
     channel: "anchors",
     cleared: () => false,
@@ -98,7 +114,10 @@ const ANCHORS: Anchor[] = [
     hour: 21,
     minute: 30,
     title: "Close the day.",
-    body: () => "Log what is left, then pick full, light or floor. If you do not, it closes itself at midnight as the best it qualifies for.",
+    body: (d) =>
+      d?.auto_close?.held_back
+        ? "Log what is left, then pick full, light or floor. Nothing recorded shows you moved, so it will not close itself as light."
+        : "Log what is left, then pick full, light or floor. If you do not, it closes itself at midnight as the best it qualifies for.",
     channel: "anchors",
     cleared: (d) => d.day_type != null,
   },
@@ -137,13 +156,20 @@ function rememberSessions(today: Day) {
 let overrides: Reminders | null = null;
 
 function anchors(): Anchor[] {
-  if (!overrides) return ANCHORS;
-  return ANCHORS.filter((a) => overrides![a.id]?.enabled !== false).map((a) => ({
+  return ANCHORS.filter((a) => reminderOn(a.id, overrides)).map((a) => ({
     ...a,
-    hour: overrides![a.id]?.hour ?? a.hour,
-    minute: overrides![a.id]?.minute ?? a.minute,
+    hour: overrides?.[a.id]?.hour ?? a.hour,
+    minute: overrides?.[a.id]?.minute ?? a.minute,
   }));
 }
+
+/** When the person trains, such as "19:00", or null while that is straight after waking. */
+function sessionTime(): string | null {
+  const a = anchors().find((x) => x.id === "session");
+  return a ? `${String(a.hour).padStart(2, "0")}:${String(a.minute).padStart(2, "0")}` : null;
+}
+/** Enough sets for a full day, finished, or given up for a rest day: nothing left to remind about. */
+const sessionDone = (d: Day) => d.plan?.is_rest === true || d.workout.status === "finished" || d.session_progress.done >= d.session_progress.needed_for_full;
 
 /**
  * Applies reminder settings. When they differ from what was last applied, everything already
@@ -249,13 +275,20 @@ export async function setupNotifications(): Promise<ReminderState> {
 function occurrences(dateKey: string, anchor: Anchor, ring: Ring): { id: string; at: Date }[] {
   const [y, m, d] = dateKey.split("-").map(Number);
   if (anchor.onlyOn && !anchor.onlyOn.includes(new Date(y, m - 1, d).getDay())) return [];
+  if (anchor.trainingDays && !sessionOn(dateKey)) return [];
   const alarm = anchor.channel === WAKE_CHANNEL && ring === "full";
   const times = alarm ? ringTimes(anchor.hour, anchor.minute, "full").filter((t) => isLoud(anchor.hour, anchor.minute, t)) : ringTimes(anchor.hour, anchor.minute, "once");
   return times.map((minutes, n) => ({ id: `${dateKey}:${anchor.id}:${n}`, at: new Date(y, m - 1, d, 0, minutes) }));
 }
 
-/** When the day's session joins the nudge: just after the wake-up, when the session is planned to start. */
-const SESSION_FROM = (wake: Anchor | undefined) => (wake ? wake.hour * 60 + wake.minute + 15 : 7 * 60);
+/** When the day's session joins the nudge: at its own reminder if that is on, otherwise just after the wake-up. */
+function sessionFrom(): number {
+  const on = anchors();
+  const own = on.find((a) => a.id === "session");
+  if (own) return own.hour * 60 + own.minute;
+  const wake = on.find((a) => a.id === "wake");
+  return wake ? wake.hour * 60 + wake.minute + 15 : 7 * 60;
+}
 
 /**
  * The day's session as a nudge item, on a day whose plan is a session (not rest). Done once
@@ -265,8 +298,7 @@ const SESSION_FROM = (wake: Anchor | undefined) => (wake ? wake.hour * 60 + wake
 function sessionItem(dateKey: string, day: Day | null): OpenItem | null {
   const title = sessionOn(dateKey);
   if (!title) return null;
-  const done = day ? day.plan?.is_rest === true || day.workout.status === "finished" || day.session_progress.done >= day.session_progress.needed_for_full : false;
-  return { label: shortTitle(title), from: SESSION_FROM(anchors().find((a) => a.id === "wake")), done, link: { tab: "train" } };
+  return { label: shortTitle(title), from: sessionFrom(), done: day ? sessionDone(day) : false, link: { tab: "train" } };
 }
 
 /** What the nudge would list on a day: every reminder with something to do, the day's session, and each supplement moment. */

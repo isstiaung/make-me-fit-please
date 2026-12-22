@@ -13,6 +13,7 @@ import {
   type ReminderState,
 } from "./notifications";
 import { syncReducer, type Sync } from "./sync";
+import { flush, onWorkoutDay } from "./workoutSync";
 import { refreshWidget } from "./widget/task-handler";
 
 type Value = {
@@ -95,12 +96,20 @@ export function DayProvider({ children }: { children: ReactNode }) {
     if (fromBackend.date !== viewing.current) return;
     confirmed.current = fromBackend;
     setDay(fromBackend);
+    // Whatever brought it, the day has now loaded, so an earlier "no connection" is out of date.
+    setError(null);
   }, []);
+
+  // Workout changes left from last time are sent on launch, and each reply updates the day.
+  useEffect(() => {
+    const stop = onWorkoutDay(show);
+    flush();
+    return stop;
+  }, [show]);
 
   const load = useCallback(async (d: string, quiet = false) => {
     try {
       show(await api.day(d));
-      setError(null);
     } catch (e) {
       // A quiet reload is the recovery after a failed save, which has already said what went wrong.
       if (!quiet) setError((e as Error).message);
@@ -183,7 +192,8 @@ export function DayProvider({ children }: { children: ReactNode }) {
         if (wasOnToday) setDate(now);
         return;
       }
-      load(viewing.current, true).then(() => {
+      // Whatever a workout still has waiting goes first, so the day read back includes it.
+      flush().then(() => load(viewing.current, true)).then(() => {
         if (viewing.current === now && confirmed.current) pullHealth(confirmed.current);
       });
     });
@@ -217,7 +227,8 @@ export function DayProvider({ children }: { children: ReactNode }) {
       try {
         const result = await action();
         if (mine === latest.current) show(result);
-        else confirmed.current = result;
+        // The person may have moved to another day since; that day's confirmed copy is not this one.
+        else if (result.date === viewing.current) confirmed.current = result;
         dispatchSync("succeeded");
       } catch (e) {
         // The reason stays on screen while the day returns to what is actually stored: first

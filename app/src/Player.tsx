@@ -12,6 +12,8 @@ import { BodyMap, ExercisePhotos, levelsFrom, MuscleChips } from "./ExerciseBits
 import { useLibrary } from "./exerciseLibrary";
 import { ExercisePicker } from "./ExercisePicker";
 import { noteRunning, running, setClock, setKey, useLiveWorkout, useSince } from "./liveWorkout";
+import { waitingText } from "./outbox";
+import { clearRefused, flush, outbox, settled } from "./workoutSync";
 import { adjustRest, relabelRest, startRest, stopRest, useRest } from "./rest";
 import { c, f } from "./theme";
 import { routinesChanged } from "./TrainTab";
@@ -203,7 +205,7 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
         onPress: async () => {
           stopRest();
           setClock.set(null);
-          await live.discard();
+          if (!(await live.discard())) return;
           noteRunning({ ...w, status: "finished" });
           onClose();
         },
@@ -211,7 +213,7 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
     ]);
 
   if (w.status === "finished") {
-    return <Summary w={w} elapsed={shownElapsed} onClose={onClose} onResume={() => live.act("start")} error={live.error} />;
+    return <Summary w={w} elapsed={shownElapsed} onClose={onClose} onResume={() => live.act("start")} error={live.error} waiting={live.waiting} />;
   }
 
   return (
@@ -260,7 +262,9 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
         </Tap>
       </ScrollView>
 
-      {live.error && (
+      <OutboxNote />
+      {/* Offline with the workout on screen, the note above says all there is to say. */}
+      {live.error && !live.waiting && (
         <Tap style={s.error} onPress={live.clearError}>
           <Text style={s.errorText}>{live.error}</Text>
         </Tap>
@@ -313,6 +317,28 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
         onClose={() => setPicker(null)}
       />
     </View>
+  );
+}
+
+/**
+ * Workout changes that are not with the backend yet, or that it would not take. Shown in the
+ * workout and over every tab, and only once a try has failed: a change on its way is not news.
+ */
+export function OutboxNote() {
+  const { entries, stuck, refused } = outbox.use();
+  if (refused) {
+    return (
+      <Tap style={s.error} onPress={clearRefused} accessibilityRole="button" accessibilityHint="Dismisses this message">
+        <Text style={s.errorText}>{refused}</Text>
+      </Tap>
+    );
+  }
+  if (!stuck || !entries.length) return null;
+  return (
+    <Tap style={s.waiting} onPress={() => flush()} accessibilityRole="button" accessibilityHint="Tries to send them now">
+      <Icon name="cloud-upload-outline" size={20} color={c.dim} />
+      <Text style={[s.dim, s.flex]}>{waitingText(entries.length)} Tap to try now.</Text>
+    </Tap>
   );
 }
 
@@ -753,9 +779,10 @@ function ListView({ w, change, open, onAdd, onDiscard }: { w: LiveWorkout; chang
 }
 
 /** After finishing: what was done, any records, the muscles worked, and saving it as a routine. */
-function Summary({ w, elapsed, onClose, onResume, error }: { w: LiveWorkout; elapsed: number; onClose: () => void; onResume: () => void; error: string | null }) {
+function Summary({ w, elapsed, onClose, onResume, error, waiting }: { w: LiveWorkout; elapsed: number; onClose: () => void; onResume: () => void; error: string | null; waiting: number }) {
   const historyId = w.is_plan ? `app:${w.date}` : `extra:${w.id}`;
-  const records = useLoad(() => api.workout(historyId), `${historyId}:${w.sets.length}`);
+  // Records are worked out by the backend, so they are read once it has every set.
+  const records = useLoad(async () => (waiting ? null : api.workout(historyId)), `${historyId}:${w.sets.length}:${waiting > 0}`);
   const volume = w.sets.filter((x) => x.set_type !== "warmup").reduce((kg, x) => kg + (x.weight_kg ?? 0) * (x.reps ?? 0), 0);
   const muscles: Partial<Record<Muscle, number>> = {};
   for (const set of w.sets) {
@@ -770,6 +797,7 @@ function Summary({ w, elapsed, onClose, onResume, error }: { w: LiveWorkout; ela
   const [saved, setSaved] = useState<string | null>(null);
   const saveRoutine = (body: { mode: "update" } | { mode: "new"; title: string }) =>
     save.run(async () => {
+      await settled();
       await api.saveRoutine(w.date, w.id, body);
       routinesChanged();
       setSaved(body.mode === "update" ? `${w.routine_title} now matches this workout.` : `Saved as ${body.title}. It is in your routines on the Train tab.`);
@@ -850,7 +878,8 @@ function Summary({ w, elapsed, onClose, onResume, error }: { w: LiveWorkout; ela
         )}
         {save.error && <Text style={s.errorText}>{save.error}</Text>}
       </View>
-      {error && <Text style={s.errorText}>{error}</Text>}
+      <OutboxNote />
+      {error && !waiting && <Text style={s.errorText}>{error}</Text>}
       <Tap style={s.primary} onPress={onClose}>
         <Text style={s.primaryText}>Done</Text>
       </Tap>
@@ -915,13 +944,14 @@ const s = StyleSheet.create({
   topLine: { color: c.accent, fontSize: 14, fontFamily: f.semi, fontVariant: ["tabular-nums"] },
   topButton: { backgroundColor: c.accent, borderRadius: 12, paddingHorizontal: 16, minHeight: 44, justifyContent: "center", marginRight: 8 },
   topButtonText: { color: c.accentInk, fontSize: 16, fontFamily: f.bold },
-  stripWrap: { flexGrow: 0 },
+  stripWrap: { flexGrow: 0, flexShrink: 0 },
   strip: { gap: 8, paddingHorizontal: 16, paddingBottom: 10 },
   stripItem: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: c.card, borderRadius: 999, paddingHorizontal: 12, minHeight: 40, maxWidth: 200 },
   stripOn: { backgroundColor: c.accent },
   stripNum: { color: c.dim, fontSize: 14, fontFamily: f.bold },
   stripText: { color: c.text, fontSize: 14, fontFamily: f.semi, flexShrink: 1 },
   stripTextOn: { color: c.accentInk },
+  waiting: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: c.card, marginHorizontal: 16, borderRadius: 12, padding: 12, marginBottom: 8 },
   error: { backgroundColor: c.warnBg, marginHorizontal: 16, borderRadius: 12, padding: 12, marginBottom: 8 },
   errorText: { color: c.warn, fontSize: 14, fontFamily: f.semi },
   empty: { padding: 24, gap: 14 },

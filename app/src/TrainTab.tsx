@@ -8,6 +8,7 @@ import { useDay } from "./DayContext";
 import { ExerciseThumb } from "./ExerciseBits";
 import { PLACE_NAME, useLibrary } from "./exerciseLibrary";
 import { noteRunning, running } from "./liveWorkout";
+import { choosePlan, outbox, startExtra, startPlan } from "./workoutSync";
 import { c, f } from "./theme";
 import { Icon, LoadNotice, Tap } from "./ui";
 import { useAction } from "./useAction";
@@ -45,7 +46,8 @@ const clock = (total: number) => {
 /** Keeps the minimised bar right when the app opens on a workout already running. */
 export function useRunningFromDay(day: Day, isToday: boolean) {
   useEffect(() => {
-    if (!isToday || running.get()) return;
+    // With changes still waiting to be sent, the backend's day does not know what is running.
+    if (!isToday || running.get() || outbox.get().entries.length) return;
     if (day.workout.status === "active" && day.brief) {
       running.set({ date: day.date, wid: "plan", title: day.brief.session.title, startedAt: Date.now() - day.workout.elapsed_seconds * 1000 });
     } else {
@@ -66,7 +68,7 @@ export function TodayWorkout({ day, links, onError }: { day: Day; links: TrainLi
   const go = () => {
     if (status !== "planned" || day.locked) return links.openPlayer(day.date, "plan");
     start.run(async () => {
-      const reply = await api.workoutAction(day.date, "plan", "start");
+      const reply = await startPlan(day.date);
       setDay(reply.day);
       noteRunning(reply.workout);
       links.openPlayer(day.date, "plan");
@@ -130,17 +132,17 @@ function useStartRoutine(day: Day, links: TrainLinks, onError: (m: string) => vo
     noteRunning(reply.workout);
     if (reply.workout) links.openPlayer(day.date, reply.workout.id);
   };
-  const extra = (key: string | null) => action.run(async () => opened(await api.startExtra(day.date, key)));
+  const extra = (key: string | null) => action.run(async () => opened(await startExtra(day.date, key)));
   const instead = (key: string) =>
     action.run(async () => {
-      const next = await api.choosePlan(day.date, key);
+      const next = await choosePlan(day.date, key);
       setDay(next);
-      opened(await api.workoutAction(day.date, "plan", "start"));
+      opened(await startPlan(day.date));
     });
   const start = (r: PlannedSession) => {
     if (r.key === day.plan.key) {
       if (day.workout.status !== "planned") return links.openPlayer(day.date, "plan");
-      return action.run(async () => opened(await api.workoutAction(day.date, "plan", "start")));
+      return action.run(async () => opened(await startPlan(day.date)));
     }
     const planDone = day.workout.status === "finished" || !!day.day_type;
     const buttons = [

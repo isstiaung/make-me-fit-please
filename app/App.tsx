@@ -42,7 +42,7 @@ import { SettingsScreen } from "./src/Settings";
 import { c, f } from "./src/theme";
 import { RestBar } from "./src/Workout";
 import { AnalyticsScreen } from "./src/Analytics";
-import { PlayerScreen, WorkoutBar } from "./src/Player";
+import { OutboxNote, PlayerScreen, WorkoutBar } from "./src/Player";
 import { RoutineScreen } from "./src/Routines";
 import { Icon, type IconName, Tap } from "./src/ui";
 
@@ -184,6 +184,8 @@ function Tabs() {
           openExercise={history.openExercise}
         />
       )}
+      {/* Workout changes still on the phone, or refused, wherever the person is. */}
+      <OutboxNote />
       {/* A running workout, minimised: tap to go back to it. */}
       <WorkoutBar onOpen={train.openPlayer} />
       {/* The rest timer sits above the tab bar on every tab, so a rest is never lost by looking elsewhere. */}

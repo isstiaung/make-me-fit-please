@@ -356,12 +356,17 @@ function ReviewCard({ data, onWrite }: { data: Data; onWrite: () => Promise<bool
   const review = data.reviews[0];
   const isThisWeek = review?.week_start === data.week_start;
   const write = () => runAction(onWrite);
+  // On Monday, one that wrote itself can still be redone for the week that ended.
+  const redoLast = !isThisWeek && !!review?.auto && data.today === data.week_start;
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>Sunday review</Text>
       {review && (
         <>
-          <Text style={s.dim}>Week of {short(review.week_start)}</Text>
+          <Text style={s.dim}>
+            Week of {short(review.week_start)}
+            {review.auto ? ". It wrote itself on Sunday night" : ""}
+          </Text>
           <Text style={[s.mid, OFF_COURSE.includes(review.verdict) && s.warn]}>
             {VERDICT[review.verdict]}
           </Text>
@@ -384,10 +389,10 @@ function ReviewCard({ data, onWrite }: { data: Data; onWrite: () => Promise<bool
         {busy ? (
           <ActivityIndicator color={c.accentInk} />
         ) : (
-          <Text style={s.buttonText}>{isThisWeek ? "Rewrite this week's review" : "Write this week's review"}</Text>
+          <Text style={s.buttonText}>{isThisWeek ? "Rewrite this week's review" : redoLast ? "Rewrite last week's review" : "Write this week's review"}</Text>
         )}
       </Tap>
-      {!review && <Text style={s.dim}>The coach reads the week, sets next week's targets and says what it changed.</Text>}
+      {!review && <Text style={s.dim}>The coach reads the week, sets next week's targets and says what it changed. If you do not ask, it writes itself on Sunday at 23:30.</Text>}
     </View>
   );
 }
