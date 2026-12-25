@@ -5,6 +5,10 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
+  // Two addresses for the same Worker. The app uses the workers.dev one, and adding
+  // a route turns that off unless workers_dev says otherwise, so keep this true.
+  "workers_dev": true,
+  "routes": [{ "pattern": "fit.example.com", "custom_domain": true }],
   // Exercise photos from the library (public domain), served as plain files at /exercises/<id>/<n>.jpg.
   "assets": { "directory": "./public" },
   // Auto-close, in UTC: 18:00 is 23:30 in India, 18:35 is 00:05. The first is
