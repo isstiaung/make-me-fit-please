@@ -11,7 +11,8 @@ export type StakeWeek = { week_start: string; misses: number; owed_inr: number }
 
 /**
  * Walks every day from the program start to `until` (inclusive). A day with no type is a
- * miss; a kept day resets the ladder. Each week's total is capped. `rulesOn` gives the rules
+ * miss; a kept day resets the ladder; a day off does neither, so the ladder waits where it
+ * was. Each week's total is capped. `rulesOn` gives the rules
  * in force on a date, so a rule change never re-prices earlier weeks.
  */
 export function stakeLedger(
@@ -25,7 +26,10 @@ export function stakeLedger(
   for (let d = start; d <= until; d = addDays(d, 1)) {
     const key = weekStart(d);
     const week = weeks.get(key) ?? { week_start: key, misses: 0, owed_inr: 0 };
-    if (types.has(d)) {
+    const type = types.get(d);
+    if (type === "off") {
+      // Neither kept nor missed: no fine, and the run of misses is not reset.
+    } else if (type) {
       run = 0;
     } else {
       const rules = rulesOn(d);

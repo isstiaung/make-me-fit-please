@@ -2,7 +2,7 @@
 // the Progress tab, the widget) reads these instead of working the rules out again.
 // The diagrams are in docs/10-state-machines.md.
 import type { Rules } from "./config";
-import { addDays, DAY_TYPES, type DayType } from "./streak";
+import { addDays, KEPT_TYPES, type DayType, type KeptType } from "./streak";
 
 // --- Program phase -------------------------------------------------------------------------
 
@@ -26,9 +26,10 @@ export function programPhase(today: string, programStart: string, maintenanceFro
  * open         today, not closed yet
  * late         yesterday, not closed; can still be closed until the end of today
  * kept         closed as full, light or floor
+ * off          a day off: nothing expected, neither kept nor missed
  * miss         not closed and now locked
  */
-export type DayStatus = "future" | "practice" | "open" | "late" | "kept" | "miss";
+export type DayStatus = "future" | "practice" | "open" | "late" | "kept" | "off" | "miss";
 
 export type StatusContext = {
   today: string;
@@ -39,6 +40,7 @@ export type StatusContext = {
 export function dayStatus(date: string, type: DayType | null, ctx: StatusContext): DayStatus {
   if (date > ctx.today) return "future";
   if (date < ctx.programStart) return "practice";
+  if (type === "off") return "off";
   if (type) return "kept";
   if (date === ctx.today) return "open";
   if (date === addDays(ctx.today, -1)) return "late";
@@ -76,7 +78,7 @@ export type CloseFacts = {
 };
 
 export type CloseOption = {
-  type: DayType;
+  type: KeptType;
   allowed: boolean;
   /** Why it is not allowed yet, written for the person closing the day. Null when allowed. */
   blocked_by: string | null;
@@ -93,7 +95,7 @@ export const hasMoved = (f: MoveFacts, rules: Rules): boolean => f.sets > 0 || f
  * none. A light day's exercises are on their word, which the person gives by closing it themselves; when
  * nobody is there to give it, `moved` false leaves light out.
  */
-export function bestClose(options: CloseOption[], moved = true): DayType | null {
+export function bestClose(options: CloseOption[], moved = true): KeptType | null {
   for (const type of ["full", "light", "floor"] as const) {
     if (type === "light" && !moved) continue;
     if (options.some((o) => o.type === type && o.allowed)) return type;
@@ -105,7 +107,7 @@ export function bestClose(options: CloseOption[], moved = true): DayType | null 
  * What a day would close itself as if it were left now, and, when light is held back only
  * because nothing shows the person moved, a sentence saying so.
  */
-export function autoClose(options: CloseOption[], moved: boolean, rules: Rules): { type: DayType | null; held_back: string | null } {
+export function autoClose(options: CloseOption[], moved: boolean, rules: Rules): { type: KeptType | null; held_back: string | null } {
   const type = bestClose(options, moved);
   const held = type !== "full" && !moved && options.some((o) => o.type === "light" && o.allowed);
   return {
@@ -121,7 +123,7 @@ export const setsNeededForFull = (planned: number, rules: Rules) => Math.ceil(pl
 export const proteinNeeded = (target: number, rules: Rules) => rules.protein_floor_g ?? Math.ceil(target * rules.protein_share);
 
 /** The first thing standing between this day and being closed as `type`, or null. */
-export function closeBlocker(type: DayType, f: CloseFacts, rules: Rules): string | null {
+export function closeBlocker(type: KeptType, f: CloseFacts, rules: Rules): string | null {
   if (f.date > f.today) return "That day has not happened yet.";
   if (isLocked(f.date, f.today)) {
     return "That day is locked. A day can be closed or changed until the end of the next day.";
@@ -153,8 +155,34 @@ export function closeBlocker(type: DayType, f: CloseFacts, rules: Rules): string
 }
 
 export function closeOptions(f: CloseFacts, rules: Rules): CloseOption[] {
-  return DAY_TYPES.map((type) => {
+  return KEPT_TYPES.map((type) => {
     const blocked_by = closeBlocker(type, f, rules);
     return { type, allowed: blocked_by === null, blocked_by };
   });
+}
+
+// --- A day off -----------------------------------------------------------------------------
+
+export type DayOffFacts = {
+  date: string;
+  today: string;
+  programStart: string;
+  /** Days off already marked in this day's calendar month, not counting this day. */
+  used_this_month: number;
+};
+
+/**
+ * What stands between this day and being marked as a day off, or null. A day off needs
+ * nothing logged, not even the weigh-in: it is for a day spent travelling or away. The only
+ * limits are the same window as closing (today or yesterday) and the month's allowance.
+ */
+export function dayOffBlocker(f: DayOffFacts, rules: Rules): string | null {
+  if (f.date > f.today) return "That day has not happened yet.";
+  if (isLocked(f.date, f.today)) return "That day is locked. A day can be closed or changed until the end of the next day.";
+  if (f.date < f.programStart) return "Counting has not started, so this day needs no day off.";
+  if (rules.max_days_off_per_month <= 0) return "Days off are switched off. Settings, Rules, has the number allowed each month.";
+  if (f.used_this_month >= rules.max_days_off_per_month) {
+    return `You have used all ${rules.max_days_off_per_month} days off this month.`;
+  }
+  return null;
 }

@@ -431,6 +431,8 @@ export function buildRecap(input: {
     days,
     kept: days.filter((d) => d.status === "kept").length,
     missed: days.filter((d) => d.status === "miss").length,
+    /** Days off: neither kept nor missed. */
+    off: days.filter((d) => d.status === "off").length,
     /** True while every day so far is practice, so the card does not call them kept or missed. */
     practice: days.every((d) => d.status === "practice" || d.status === "future"),
     training_days: new Set(inWeek.map((w) => w.date)).size,

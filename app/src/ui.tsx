@@ -70,7 +70,7 @@ export function WeekStrip(props: { week: Day["week"]; selected: string; onSelect
             style={u.weekDay}
             disabled={future}
             onPress={() => props.onSelect(d.date)}
-            accessibilityLabel={`${fromKey(d.date).toLocaleDateString(undefined, { weekday: "long" })}, ${d.status}`}
+            accessibilityLabel={`${fromKey(d.date).toLocaleDateString(undefined, { weekday: "long" })}, ${d.status === "off" ? "day off" : d.status}`}
           >
             <Text style={[u.weekLetter, on && u.weekLetterOn]}>
               {fromKey(d.date).toLocaleDateString(undefined, { weekday: "narrow" })}
@@ -80,6 +80,7 @@ export function WeekStrip(props: { week: Day["week"]; selected: string; onSelect
                 u.disc,
                 d.status === "kept" && u.discKept,
                 d.status === "miss" && u.discMiss,
+                d.status === "off" && u.discOff,
                 d.status === "late" && u.discLate,
                 d.status === "open" && u.discOpen,
                 d.status === "practice" && u.discPractice,
@@ -87,6 +88,7 @@ export function WeekStrip(props: { week: Day["week"]; selected: string; onSelect
             >
               {d.status === "kept" && <Icon name="check-bold" size={16} color={c.accentInk} />}
               {d.status === "miss" && <Icon name="close-thick" size={14} color={c.bg} />}
+              {d.status === "off" && <Icon name="minus" size={16} color={c.dim} />}
             </View>
             <View style={[u.marker, on && u.markerOn]} />
           </Tap>
@@ -160,6 +162,8 @@ const u = StyleSheet.create({
   },
   discKept: { backgroundColor: c.accent, borderColor: c.accent },
   discMiss: { backgroundColor: c.warn, borderColor: c.warn },
+  /** A day off: filled quietly, neither the accent of a kept day nor the warning of a miss. */
+  discOff: { backgroundColor: c.line, borderColor: c.line },
   discLate: { borderColor: c.warn },
   discOpen: { borderColor: c.text },
   discPractice: { borderStyle: "dashed" },

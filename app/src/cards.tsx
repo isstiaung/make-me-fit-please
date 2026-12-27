@@ -15,7 +15,7 @@ import {
   View,
 } from "react-native";
 import { choosePlan } from "./workoutSync";
-import { api, type Day, type DayType } from "./api";
+import { api, type Day, type DayType, type KeptType } from "./api";
 import { longDate } from "./dates";
 import type { HealthState } from "./health";
 import { sendOnWhatsApp } from "./share";
@@ -126,6 +126,7 @@ export function Standing({ day }: { day: Day }) {
     return <Text style={s.standing}>Practice day. Counting starts {longDate(day.program_start)}.</Text>;
   }
   if (!started) return null;
+  if (day.status === "off") return <Text style={s.standing}>Day off. Nothing is expected, and it is not a miss.</Text>;
   if (!day.day_type && misses_before_today >= 2) return null;
   if (!day.day_type && misses_before_today > 0) {
     return (
@@ -321,15 +322,19 @@ export function PlanAhead({ day }: { day: Day }) {
   );
 }
 
-const DAY_OPTIONS: { type: DayType; title: string; detail: string }[] = [
+const DAY_OPTIONS: { type: KeptType; title: string; detail: string }[] = [
   { type: "full", title: "Full day", detail: "Did the coach's plan" },
   { type: "light", title: "Light day", detail: "Yoga, push-ups, abs, calf raises, 20-min walk" },
   { type: "floor", title: "Emergency floor", detail: "Weigh-in, protein, 10-minute circuit" },
 ];
 
 function dayMessage(day: Day): string {
-  const type = DAY_OPTIONS.find((o) => o.type === day.day_type)?.title ?? "Open";
+  const type = day.day_type === "off" ? "Day off" : (DAY_OPTIONS.find((o) => o.type === day.day_type)?.title ?? "Open");
   const p = day.session_progress;
+  if (day.day_type === "off") {
+    const left = Math.max(day.day_off.max_per_month - day.day_off.used_this_month - 1, 0);
+    return `${longDate(day.date)}: ${type}. Travelling or away, so nothing was expected. ${left} left this month.`;
+  }
   return [
     `${longDate(day.date)}: ${type}.`,
     day.weight_kg != null ? `Weight ${day.weight_kg.toFixed(1)} kg${day.weight_avg_7d != null ? ` (7-day average ${day.weight_avg_7d.toFixed(1)})` : ""}.` : null,
@@ -339,6 +344,33 @@ function dayMessage(day: Day): string {
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+/**
+ * A day off, under the three ways to keep a day: for a day spent travelling or away. It needs
+ * nothing, and the backend says whether one is left this month. Tapping it again undoes it.
+ */
+function DayOffOption({ day, onPick }: { day: Day; onPick: (type: DayType | null) => void }) {
+  const off = day.day_off;
+  const on = day.day_type === "off";
+  // Nothing to offer on a locked day, or when days off are switched off in Settings.
+  if (!off || (!on && (day.locked || off.max_per_month <= 0))) return null;
+  const blocked = !on && !off.allowed;
+  const left = Math.max(off.max_per_month - off.used_this_month - (on ? 1 : 0), 0);
+  return (
+    <Tap
+      style={[s.option, on && s.optionOn, blocked && s.optionBlocked]}
+      disabled={blocked || day.locked}
+      onPress={() => onPick(on ? null : "off")}
+      accessibilityRole="button"
+      accessibilityState={{ selected: on, disabled: blocked || day.locked }}
+    >
+      <Text style={[s.optionTitle, on && s.chipTextOn, blocked && s.optionTitleBlocked]}>Day off</Text>
+      <Text style={[s.dim, on && s.chipTextOn]}>
+        {blocked ? off.blocked_by : `Travelling or away. Needs nothing, and is not a miss · ${left} left this month`}
+      </Text>
+    </Tap>
+  );
 }
 
 export function CloseDay({ day, isToday, onPick }: { day: Day; isToday: boolean; onPick: (type: DayType | null) => void }) {
@@ -356,7 +388,9 @@ export function CloseDay({ day, isToday, onPick }: { day: Day; isToday: boolean;
       <Tap style={[s.card, s.folded]} onPress={() => setOpened(true)} accessibilityRole="button" accessibilityLabel="Close the day. Show what each kind of day needs">
         <View style={s.flex}>
           <Text style={s.foldedTitle}>Close the day</Text>
-          <Text style={s.dim}>{day.auto_close?.held_back ?? "At midnight it closes itself as the best it qualifies for."} Tap to see what each kind of day needs.</Text>
+          <Text style={s.dim}>
+            {day.auto_close?.held_back ?? "At midnight it closes itself as the best it qualifies for."} Tap to see what each kind of day needs{day.day_off?.allowed ? ", or to mark a day off" : ""}.
+          </Text>
         </View>
         <Icon name="chevron-down" size={22} color={c.dim} />
       </Tap>
@@ -396,6 +430,10 @@ export function CloseDay({ day, isToday, onPick }: { day: Day; isToday: boolean;
           </Tap>
         );
       })}
+      <DayOffOption day={day} onPick={onPick} />
+      {day.status === "off" && !day.locked && (
+        <Text style={s.dim}>Nothing is expected on a day off, and reminders stay quiet. Your streak and the stake ladder wait where they were. Tap Day off again to undo it, until the day locks.</Text>
+      )}
       {day.closed_by === "auto" && !day.locked && (
         <Text style={s.dim}>Closed for you at midnight, as the best this day qualified for. You can change it until midnight tonight, when it locks.</Text>
       )}

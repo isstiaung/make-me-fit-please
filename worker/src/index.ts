@@ -25,6 +25,7 @@ import {
   bestClose,
   closeOptions,
   dayStatus,
+  dayOffBlocker,
   hasMoved,
   isLocked,
   validDate,
@@ -34,6 +35,7 @@ import {
 import {
   addDays,
   DAY_TYPES,
+  monthBounds,
   standing,
   weekStart,
   type DayType,
@@ -67,10 +69,11 @@ const LOCKED_MESSAGE = "That day is locked. Nothing on it can be changed after t
  * - a day the person closed that no longer earns its type drops to the best type it still earns;
  * - a day that earns nothing any more is reopened, with the reason kept on it.
  * So a day can never stay "kept" on evidence that is gone, and is never lost while it earns something.
+ * A day off rests on no evidence, so nothing logged on it changes it.
  */
 async function reopenIfUnearned(db: D1Database, date: string) {
   const day = await loadDay(db, date);
-  if (!day.day_type || day.locked) return day;
+  if (!day.day_type || day.day_type === "off" || day.locked) return day;
   const by = day.closed_by ?? "hand";
   // A day the person closed keeps the word the person gave about a light day's exercises; one closed for them has no such word.
   const best = by === "auto" ? day.auto_close.type : bestClose(day.close_options);
@@ -91,13 +94,26 @@ async function reopenIfUnearned(db: D1Database, date: string) {
 /**
  * Closes a day as a type, by hand or for them. Closing clears any reopened note. An emergency
  * floor checks the weekly limit inside the update itself, so two closes arriving together cannot
- * both take the last one. False only when the floors are used up. The caller has checked the
- * day qualifies.
+ * both take the last one, and a day off checks the month's allowance the same way. False only
+ * when that limit is used up. The caller has checked the day qualifies.
  */
 async function closeAs(db: D1Database, date: string, type: DayType, by: "hand" | "auto", onlyIfOpen = false): Promise<boolean> {
   // `onlyIfOpen`: the cron's close, which must not overwrite a close or reopen that landed
   // between its read and its write.
   const open = onlyIfOpen ? " AND day_type IS NULL" : "";
+  if (type === "off") {
+    const cfg = await Config.load(db);
+    const month = monthBounds(date);
+    const countFrom = [month.first, cfg.get("program", todayKey()).start].sort()[1];
+    const marked = await db
+      .prepare(
+        `UPDATE day SET day_type = 'off', closed_by = ?5, reopened_note = NULL, updated_at = datetime('now')
+         WHERE date = ?1${open} AND (SELECT COUNT(*) FROM day WHERE day_type = 'off' AND date >= ?2 AND date <= ?3 AND date != ?1) < ?4`,
+      )
+      .bind(date, countFrom, month.last, cfg.get("rules", date).max_days_off_per_month, by)
+      .run();
+    return marked.meta.changes > 0;
+  }
   if (type !== "floor") {
     const r = await db
       .prepare(`UPDATE day SET day_type = ?, closed_by = ?, reopened_note = NULL, updated_at = datetime('now') WHERE date = ?${open}`)
@@ -336,7 +352,8 @@ app.get("/r/:token", async (c) => {
     renderPage({
       today,
       streak: snapshot.standing.streak,
-      misses_in_a_row: snapshot.day_type ? 0 : snapshot.standing.misses_before_today,
+      // A day off today does not end a run of misses; only a kept day does.
+      misses_in_a_row: snapshot.day_type && snapshot.day_type !== "off" ? 0 : snapshot.standing.misses_before_today,
       started: snapshot.standing.started,
       weight_avg_7d: snapshot.weight_avg_7d,
       weight_first: (firstWeight.results[0] as { weight_kg: number } | undefined)?.weight_kg ?? null,
@@ -471,7 +488,8 @@ async function loadDay(db: D1Database, date: string) {
   const habits = cfg.get("habits", date);
   const monday = weekStart(date);
   const sunday = addDays(monday, 6);
-  const [day, entries, targets, weights, types, brief, sets, ticks, weekFood, weekTargets, lastMeasure, lastBench, weekReview] = await db.batch([
+  const month = monthBounds(date);
+  const [day, entries, targets, weights, types, brief, sets, ticks, weekFood, weekTargets, lastMeasure, lastBench, weekReview, monthOff] = await db.batch([
     db.prepare("SELECT date, weight_kg, notes, day_type, steps, sleep_hours, lights_out, session_started_at, session_finished_at, reopened_note, closed_by FROM day WHERE date = ?").bind(date),
     db.prepare("SELECT * FROM food_entry WHERE date = ? ORDER BY id").bind(date),
     db
@@ -495,6 +513,8 @@ async function loadDay(db: D1Database, date: string) {
     db.prepare("SELECT date FROM measurement WHERE waist_cm IS NOT NULL ORDER BY date DESC LIMIT 1"),
     db.prepare("SELECT date FROM benchmark ORDER BY date DESC LIMIT 1"),
     db.prepare("SELECT week_start FROM review WHERE week_start = ?").bind(monday),
+    // Days off already marked this month, not counting this day or practice days.
+    db.prepare("SELECT COUNT(*) AS n FROM day WHERE day_type = 'off' AND date >= ? AND date <= ? AND date != ?").bind([month.first, programStart].sort()[1], month.last, date),
   ]);
   const ticked = new Set((ticks.results as { key: string }[]).map((r) => r.key));
   const doseRows = await db.prepare("SELECT moment, supplement, status FROM supplement_dose WHERE date = ?").bind(date).all<{ moment: string; supplement: string; status: string }>();
@@ -597,6 +617,8 @@ async function loadDay(db: D1Database, date: string) {
     sets_done: progress.done,
     sets_planned: progress.planned,
   }, rules);
+  const offUsed = (monthOff.results[0] as { n: number } | undefined)?.n ?? 0;
+  const offBlocker = dayOffBlocker({ date, today, programStart, used_this_month: offUsed }, rules);
   const moved = hasMoved(
     {
       sets: setRows.filter((r) => r.set_type !== "warmup").length + extraRows.results.reduce((n, w) => n + w.sets, 0),
@@ -633,6 +655,11 @@ async function loadDay(db: D1Database, date: string) {
     }),
     locked: isLocked(date, today),
     close_options: options,
+    /**
+     * Whether this day can be marked as a day off, and the month's allowance.
+     * `used_this_month` does not count this day.
+     */
+    day_off: { allowed: offBlocker === null, blocked_by: offBlocker, used_this_month: offUsed, max_per_month: rules.max_days_off_per_month },
     /** What it would close itself as if left now, and why light is held back when it is. */
     auto_close: autoClose(options, moved, rules),
     /** When the person trains, if not straight after waking: evening training, or a session reminder the person set. */
@@ -753,7 +780,7 @@ app.put("/v1/day/:date", async (c) => {
     return c.json({ error: "steps, sleep_hours or lights_out out of range" }, 400);
   }
   if (body.day_type != null && !DAY_TYPES.includes(body.day_type)) {
-    return c.json({ error: "day_type must be full, light or floor" }, 400);
+    return c.json({ error: "day_type must be full, light, floor or off" }, 400);
   }
   // Changing the type of a locked day is refused before anything is written.
   if ("day_type" in body && isLocked(date, todayKey())) {
@@ -793,14 +820,22 @@ app.put("/v1/day/:date", async (c) => {
   if ("day_type" in body) {
     if (body.day_type != null) {
       const current = await loadDay(c.env.DB, date);
-      const option = current.close_options.find((o) => o.type === body.day_type);
-      if (option?.blocked_by) return c.json({ error: option.blocked_by, day: current }, 409);
+      const blocked = body.day_type === "off" ? current.day_off.blocked_by : current.close_options.find((o) => o.type === body.day_type)?.blocked_by;
+      if (blocked) return c.json({ error: blocked, day: current }, 409);
     }
     if (body.day_type == null) {
       await c.env.DB.prepare("UPDATE day SET day_type = NULL, closed_by = NULL, updated_at = datetime('now') WHERE date = ?").bind(date).run();
     } else if (!(await closeAs(c.env.DB, date, body.day_type, "hand"))) {
-      const limit = (await Config.load(c.env.DB)).get("rules", date).max_floors_per_week;
-      return c.json({ error: `You have used all ${limit} emergency floors this week. Today needs a light day or more to count.` }, 409);
+      const rules = (await Config.load(c.env.DB)).get("rules", date);
+      return c.json(
+        {
+          error:
+            body.day_type === "off"
+              ? `You have used all ${rules.max_days_off_per_month} days off this month.`
+              : `You have used all ${rules.max_floors_per_week} emergency floors this week. Today needs a light day or more to count.`,
+        },
+        409,
+      );
     }
     return c.json(await loadDay(c.env.DB, date));
   }

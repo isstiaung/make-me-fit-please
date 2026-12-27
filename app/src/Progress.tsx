@@ -82,13 +82,14 @@ export function ProgressScreen() {
 function Week({ data }: { data: Data }) {
   const kept = data.week.filter((d) => d.status === "kept").length;
   const missed = data.week.filter((d) => d.status === "miss").length;
+  const off = data.week.filter((d) => d.status === "off").length;
   const late = data.week.some((d) => d.status === "late");
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>This week</Text>
       <WeekStrip week={data.week} selected={data.today} onSelect={() => {}} />
       <Text style={s.body}>
-        {kept} kept{missed ? `, ${missed} missed` : ""}
+        {kept} kept{missed ? `, ${missed} missed` : ""}{off ? `, ${off} off` : ""}
         {data.standing.streak ? ` · ${data.standing.streak} in a row` : ""}
       </Text>
       {late && <Text style={[s.dim, s.warn]}>Yesterday is still open. Close it today or it becomes a miss.</Text>}

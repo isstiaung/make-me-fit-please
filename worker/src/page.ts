@@ -42,6 +42,7 @@ const STATUS_LABEL: Record<DayStatus, string> = {
   open: "Not closed yet",
   late: "Not closed, can still be closed today",
   kept: "",
+  off: "Day off",
   miss: "Miss",
 };
 const fmt = (date: string) =>
@@ -74,7 +75,7 @@ export function renderPage(d: PageData): string {
       const evidence = [
         day.weight_kg != null ? `${day.weight_kg.toFixed(1)} kg` : "No weigh-in",
         `Protein ${day.protein_g}/${day.protein_target}g`,
-        day.sets_planned ? `${day.sets_done}/${day.sets_planned} sets` : "No session planned",
+        day.sets_planned ? `${day.sets_done}/${day.sets_planned} sets` : day.status === "off" ? "Nothing expected" : "No session planned",
         ...(day.habits_total ? [`Habits ${day.habits_done}/${day.habits_total}`] : []),
       ];
       return `<li class="${cls}"><div><strong>${esc(fmt(day.date))}</strong><span class="tag">${esc(label)}</span></div>
@@ -119,6 +120,6 @@ footer{margin-top:28px;color:var(--dim);font-size:13px}
 ${owedWeeks ? `<h2>What is owed</h2><ul class="owed">${owedWeeks}</ul>` : ""}
 <h2>Last 14 days</h2>
 <ul class="days">${rows}</ul>
-<footer>The label on each day is what the person picked or, when the person did not close it, what the app closed it as at midnight from what the person recorded. The line under it is what the app recorded: weigh-in, protein logged against target, and sets ticked off in that day's session. A full day needs ${protein(d.rules)} and ${pct(d.rules.set_share)} of the sets; a light day needs ${protein(d.rules)}. A day left open by the end of the next day is a miss. First miss is free, the second in a row is ${esc(inr(d.rules.stake_second_miss_inr))}, the third ${esc(inr(d.rules.stake_second_miss_inr * 2))}, then it doubles, capped at ${esc(inr(d.rules.stake_weekly_cap_inr))} a week.</footer>
+<footer>The label on each day is what the person picked or, when the person did not close it, what the app closed it as at midnight from what the person recorded. The line under it is what the app recorded: weigh-in, protein logged against target, and sets ticked off in that day's session. A full day needs ${protein(d.rules)} and ${pct(d.rules.set_share)} of the sets; a light day needs ${protein(d.rules)}. A day left open by the end of the next day is a miss. First miss is free, the second in a row is ${esc(inr(d.rules.stake_second_miss_inr))}, the third ${esc(inr(d.rules.stake_second_miss_inr * 2))}, then it doubles, capped at ${esc(inr(d.rules.stake_weekly_cap_inr))} a week.${d.rules.max_days_off_per_month > 0 ? ` A day off is a day the person marked as travelling or away: nothing is expected on it, and it is neither kept nor missed. The person can mark ${d.rules.max_days_off_per_month} a month.` : ""}</footer>
 </main></body></html>`;
 }

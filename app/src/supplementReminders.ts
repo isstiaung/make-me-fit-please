@@ -7,7 +7,7 @@ import * as TaskManager from "expo-task-manager";
 import { Platform } from "react-native";
 import { api, type Day, type Supplements } from "./api";
 import { shift, toKey } from "./dates";
-import { dayOf, NUDGE, nudgeAt, nudgeLabels, nudgeText, supplementDays } from "./cadence";
+import { dayOf, NUDGE, nudgeAt, nudgeLabels, nudgeText, quietDay, supplementDays } from "./cadence";
 import { useSavedReminderSettings } from "./notifications";
 import { syncNotifications } from "./notifications";
 import { serial } from "./serial";
@@ -162,7 +162,7 @@ export async function syncSupplementReminders(today: Day): Promise<void> {
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   await Promise.all(
     dueToday(today).map(async (moment) => {
-      if (moment.answered) return cancelMoment(today.date, moment.key);
+      if (moment.answered || quietDay(today)) return cancelMoment(today.date, moment.key);
       const [first] = momentOccurrences(today.date, moment, "once");
       // Repeats left by an older version of the app are removed; a "Later" re-ask is kept.
       const prefix = momentPrefix(today.date, moment.key);
