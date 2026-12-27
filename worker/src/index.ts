@@ -6,6 +6,7 @@ import { ahead, choices, firstPlan, position, roundOf, atPosition, REST, session
 import { estimateFood, RefusedError, type FoodImage } from "./claude";
 import { carriedKcal, suggestedToday } from "./budget";
 import { Config, eveningTimes, kitNow, profileText, type PlannedSession, type Rules } from "./config";
+import { signedIn, type AccessApp } from "./access";
 import { BACKUP_TABLES, backupRoutes, exportAll, saveBackup } from "./backup";
 import { renderPage, type PageDay } from "./page";
 import { fastingRoutes, runningFast } from "./fasting";
@@ -54,6 +55,15 @@ type Env = {
   /** The link code and PIN of their own test checklist page. Separate from the partner page's. */
   TESTS_TOKEN?: string;
   TESTS_PIN?: string;
+  /**
+   * Cloudflare Access in front of the two pages: the team's address, the host
+   * the pages are served on, and each page's own Access application. A page whose audience
+   * tag is set asks for the Access sign-in and no PIN; one without keeps its PIN.
+   */
+  ACCESS_ISSUER?: string;
+  PAGES_HOST?: string;
+  ACCESS_AUD_PARTNER?: string;
+  ACCESS_AUD_TESTS?: string;
   HEVY_API_KEY?: string;
   /** Where the weekly copies are kept. Without it the app works and no copies are made. */
   BACKUPS?: R2Bucket;
@@ -181,13 +191,15 @@ const wrongPins = async (db: D1Database, door: string) =>
 const LOCKED_PIN = `Too many wrong PINs. Try again in ${PIN_WINDOW_MINUTES} minutes.`;
 
 /**
- * A page that opens with a secret code in its link and then a PIN. There are two, with
- * separate codes, PINs and cookies, so being let into one never lets anyone into the other.
+ * A page that opens with a secret code in its link and then either a Cloudflare Access
+ * sign-in or a PIN. There are two, with separate codes, Access applications,
+ * PINs and cookies, so being let into one never lets anyone into the other.
  */
-type Door = { prefix: "r" | "t"; token?: string; pin?: string; cookie: string };
-const partnerDoor = (env: Env): Door => ({ prefix: "r", token: env.VIEW_TOKEN, pin: env.VIEW_PIN, cookie: PIN_COOKIE });
-/** Their own checklist. Unlike the partner page it is never served without a PIN. */
-const testsDoor = (env: Env): Door => ({ prefix: "t", token: env.TESTS_TOKEN, pin: env.TESTS_PIN, cookie: "fit_tests" });
+type Door = { prefix: "r" | "t"; token?: string; pin?: string; cookie: string; access: AccessApp | null };
+const accessApp = (env: Env, aud: string | undefined): AccessApp | null => (env.ACCESS_ISSUER && env.PAGES_HOST && aud ? { issuer: env.ACCESS_ISSUER, aud } : null);
+const partnerDoor = (env: Env): Door => ({ prefix: "r", token: env.VIEW_TOKEN, pin: env.VIEW_PIN, cookie: PIN_COOKIE, access: accessApp(env, env.ACCESS_AUD_PARTNER) });
+/** Their own checklist. Unlike the partner page it is never served without a sign-in or a PIN. */
+const testsDoor = (env: Env): Door => ({ prefix: "t", token: env.TESTS_TOKEN, pin: env.TESTS_PIN, cookie: "fit_tests", access: accessApp(env, env.ACCESS_AUD_TESTS) });
 const homeOf = (door: Door) => `/${door.prefix}/${door.token}`;
 
 /** Works out where this visitor stands at a door. The rules are `doorState` in pin.ts. */
@@ -205,8 +217,26 @@ async function standingAt(c: Context<{ Bindings: Env }>, door: Door): Promise<Do
   });
 }
 
+/**
+ * A door behind Cloudflare Access. The page lives only on the host Access covers: asked for
+ * anywhere else (the workers.dev address), a link is sent on to that host, where Access asks
+ * for the sign-in. On that host the request must carry Access's token for this door's own
+ * application, and then the code in the link still has to be right. No PIN is asked.
+ */
+async function accessGate(c: Context<{ Bindings: Env }>, door: Door & { access: AccessApp }): Promise<Response | null> {
+  const url = new URL(c.req.url);
+  if (url.host !== c.env.PAGES_HOST) {
+    return c.req.method === "GET" ? c.redirect(`https://${c.env.PAGES_HOST}${url.pathname}`, 302) : c.text("Not found", 404);
+  }
+  if ((await signedIn(c.req.header("Cf-Access-Jwt-Assertion"), door.access)) === null) {
+    return c.text("This page opens only through its Cloudflare Access sign-in.", 403, PAGE_HEADERS);
+  }
+  return door.token && sameText(c.req.param("token") ?? "", door.token) ? null : c.text("Not found", 404);
+}
+
 /** Returns the response to send when the visitor may not pass, or null when they may. */
 async function gate(c: Context<{ Bindings: Env }>, door: Door): Promise<Response | null> {
+  if (door.access) return accessGate(c, { ...door, access: door.access });
   const state = await standingAt(c, door);
   if (state === "open") return null;
   if (state === "not_found") return c.text("Not found", 404);
@@ -216,6 +246,8 @@ async function gate(c: Context<{ Bindings: Env }>, door: Door): Promise<Response
 
 /** Handles the PIN box of a door: a right PIN sets that door's cookie; a wrong one is counted. */
 async function enterPin(c: Context<{ Bindings: Env }>, door: Door): Promise<Response> {
+  // Behind Access there is no PIN box: whoever may pass is sent to the page, nobody else learns anything.
+  if (door.access) return (await accessGate(c, { ...door, access: door.access })) ?? c.redirect(homeOf(door), 303);
   const state = await standingAt(c, door);
   if (state === "not_found") return c.text("Not found", 404);
   const home = homeOf(door);
