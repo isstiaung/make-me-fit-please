@@ -41,7 +41,8 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
     between(v?.max_floors_per_week, 0, 4) &&
     between(v?.stake_second_miss_inr, 0, 10000) &&
     between(v?.stake_weekly_cap_inr, v.stake_second_miss_inr, 50000) &&
-    (v.auto_light_steps === undefined || between(v.auto_light_steps, 1000, 30000))
+    (v.auto_light_steps === undefined || between(v.auto_light_steps, 1000, 30000)) &&
+    (v.max_days_off_per_month === undefined || between(v.max_days_off_per_month, 0, 10))
       ? {
           protein_share: v.protein_share,
           ...(v.protein_floor_g != null ? { protein_floor_g: Math.round(v.protein_floor_g) } : {}),
@@ -52,8 +53,9 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
           stake_weekly_cap_inr: Math.round(v.stake_weekly_cap_inr),
           // An app build from before this rule does not send it; it keeps its value.
           auto_light_steps: Math.round(v.auto_light_steps ?? current.auto_light_steps),
+          max_days_off_per_month: Math.round(v.max_days_off_per_month ?? current.max_days_off_per_month),
         }
-      : "Shares must be between 50% and 100%, protein to close 40 to 200g, floor ticks 1 to 6, floors a week 0 to 4, steps 1,000 to 30,000, and the weekly cap at least the cost of one miss.",
+      : "Shares must be between 50% and 100%, protein to close 40 to 200g, floor ticks 1 to 6, floors a week 0 to 4, steps 1,000 to 30,000, days off a month 0 to 10, and the weekly cap at least the cost of one miss.",
   checklist: (v: ChecklistItem[]) =>
     Array.isArray(v) &&
     v.length >= 1 &&

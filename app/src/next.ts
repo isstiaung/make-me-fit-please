@@ -9,6 +9,7 @@ export type NextStep = { text: string; detail: string; go: "home" | "train" | "e
 /** The one thing to do next and where it is done. The headline stays short; the detail carries the rest. */
 export function nextStep(day: Day, now: Date): NextStep {
   const hour = now.getHours() + now.getMinutes() / 60;
+  if (day.day_type === "off") return { text: "Day off", detail: "Nothing is expected today", go: "home" };
   if (day.day_type) return { text: "Day kept", detail: TYPE_LABEL[day.day_type], go: "home" };
   if (day.reopened_note) return { text: "Close again", detail: "This day was reopened. See why below", go: "home", focus: "close" };
   if (day.weight_kg == null) {
@@ -49,6 +50,7 @@ export const nextAction = (day: Day, now: Date) => {
 export function standingLine(day: Day): { text: string; warn: boolean } {
   const { streak, misses_before_today, started } = day.standing;
   if (!started) return { text: "Practice. Counting starts soon", warn: false };
+  if (day.day_type === "off") return { text: "Day off. Not a miss", warn: false };
   if (streak === 0 && misses_before_today === 0) return { text: "Day one. Start with the scale", warn: false };
   if (!day.day_type && misses_before_today > 0) {
     return {

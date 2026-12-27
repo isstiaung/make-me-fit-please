@@ -3,7 +3,7 @@ import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import type { Day, ReminderId, Reminders, Supplements } from "./api";
 import { shift, toKey } from "./dates";
-import { DAYS_AHEAD, dayOf, isDaily, isLoud, LOUD_MINUTES, NUDGE, nudgeId, nudges, nudgeText, reminderOn, ringOn, ringTimes, SPARSE_DAYS, type OpenItem, type Ring } from "./cadence";
+import { DAYS_AHEAD, dayOf, isDaily, isLoud, LOUD_MINUTES, NUDGE, nudgeId, nudges, nudgeText, quietDay, reminderOn, ringOn, ringTimes, SPARSE_DAYS, type OpenItem, type Ring } from "./cadence";
 import { REMINDER_LINK, SUPPLEMENT_LINK } from "./links";
 import { dueOn, dueToday, supplementNudgeItems, type DueMoment } from "./supplements";
 
@@ -321,6 +321,8 @@ function openItems(dateKey: string, day: Day | null, moments: DueMoment[]): Open
 }
 
 async function scheduleNudges(dateKey: string, day: Day | null, moments: DueMoment[], now: number) {
+  // Nothing is still to do on a day off.
+  if (quietDay(day)) return;
   const [y, m, d] = dateKey.split("-").map(Number);
   await Promise.all(
     nudges(openItems(dateKey, day, moments)).map((nudge) => {
@@ -340,6 +342,7 @@ async function scheduleNudges(dateKey: string, day: Day | null, moments: DueMome
 export function skippable(day: Day, now: Date): { id: ReminderId; label: string; skipped: boolean; link: (typeof REMINDER_LINK)[ReminderId] }[] {
   const minutes = now.getHours() * 60 + now.getMinutes();
   const weekday = now.getDay();
+  if (quietDay(day)) return [];
   return anchors()
     .filter((a) => SKIPPABLE.includes(a.id) && (!a.onlyOn || a.onlyOn.includes(weekday)) && a.hour * 60 + a.minute <= minutes)
     .map((a) => ({ id: a.id, label: a.short, skipped: day.skipped.includes(a.id), done: a.cleared({ ...day, skipped: [] }), link: REMINDER_LINK[a.id] }))
@@ -355,8 +358,9 @@ const SKIPPABLE: ReminderId[] = ["whey", "meal", "check", "sunday"];
  */
 async function tidyShade(today: Day) {
   const shown = await Notifications.getPresentedNotificationsAsync();
-  const answered = new Set(anchors().filter((a) => a.cleared(today)).map((a) => `${today.date}:${a.id}:`));
-  const taken = today.supplements.moments.filter((moment) => moment.answered).map((moment) => `${today.date}:supp:${moment.key}:`);
+  const quiet = quietDay(today);
+  const answered = new Set(anchors().filter((a) => quiet || a.cleared(today)).map((a) => `${today.date}:${a.id}:`));
+  const taken = today.supplements.moments.filter((moment) => quiet || moment.answered).map((moment) => `${today.date}:supp:${moment.key}:`);
   await Promise.all(
     shown
       .map((n) => n.request.identifier)
@@ -408,7 +412,7 @@ export async function syncNotifications(today: Day, list: Supplements | null = n
       occurrences(today.date, anchor, "full")
         .filter((o) => o.at.getTime() > now)
         .map((o) =>
-          anchor.cleared(today)
+          anchor.cleared(today) || quietDay(today)
             ? Notifications.cancelScheduledNotificationAsync(o.id)
             : schedule(anchor, o.id, o.at, today),
         ),

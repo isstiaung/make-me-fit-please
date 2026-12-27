@@ -68,6 +68,12 @@ export const reminderOn = (id: string, saved: Partial<Record<string, { enabled: 
 /** The date part of a reminder's id, which always starts with the day it is for. */
 export const dayOf = (id: string): string => id.slice(0, 10);
 
+/**
+ * A day off rings nothing: every reminder and nudge for that day counts as answered, so
+ * marking one quiets the phone for the rest of it. Undoing it brings back what is still to come.
+ */
+export const quietDay = (day: { day_type: string | null } | null | undefined): boolean => day?.day_type === "off";
+
 /** Something a reminder is about, as the nudge sees it. */
 export type OpenItem = {
   /** A few words for the list, such as "Weigh in". */

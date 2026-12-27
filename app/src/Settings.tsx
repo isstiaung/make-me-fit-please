@@ -578,6 +578,7 @@ function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void 
     stake: String(r.stake_second_miss_inr),
     cap: String(r.stake_weekly_cap_inr),
     steps: String(r.auto_light_steps),
+    off: String(r.max_days_off_per_month ?? 4),
   });
   const [v, setV] = useState(toForm(shown));
   const set = (k: keyof typeof v) => (value: string) => setV({ ...v, [k]: value });
@@ -600,6 +601,7 @@ function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void 
             stake_second_miss_inr: num(v.stake),
             stake_weekly_cap_inr: num(v.cap),
             auto_light_steps: num(v.steps),
+            max_days_off_per_month: num(v.off),
           },
           `Rule change saved. It starts on ${day(data.rules_change_from)}.`,
         )
@@ -625,6 +627,11 @@ function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void 
       <Num label="Steps for a light day to close itself" value={v.steps} onChange={set("steps")} />
       <Text style={s.dim}>
         A day left open closes itself as light only if something shows you moved: a ticked set, a watch session, or this many steps. Closing it yourself never needs that.
+      </Text>
+      <Text style={s.label}>Days off</Text>
+      <Num label="Days off allowed a month" value={v.off} onChange={set("off")} />
+      <Text style={s.dim}>
+        For a day spent travelling or away. A day off needs nothing, is neither kept nor missed, and costs nothing: your streak and the stake ladder wait where they were. Mark it on the day or the day after, under Close the day. 0 switches days off away.
       </Text>
       <Text style={s.label}>Stake</Text>
       <View style={s.row}>

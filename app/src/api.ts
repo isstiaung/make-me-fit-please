@@ -25,7 +25,10 @@ export type ChecklistItem = {
   done: boolean;
 };
 
-export type DayType = "full" | "light" | "floor";
+/** The three ways a day is kept. */
+export type KeptType = "full" | "light" | "floor";
+/** "off" is a day off: travelling or away, nothing expected, neither kept nor missed. */
+export type DayType = KeptType | "off";
 
 /** `ramp` steps sets or the target up block by block; entry 0 is block 1 and the last holds after. */
 export type PlannedExercise = {
@@ -171,8 +174,8 @@ export type Training = { days: number[]; order: string[]; optional: string[]; se
 export type ProgramPhase = "practice" | "active" | "maintenance";
 /** Once the person is maintaining: the band their 7-day average should stay inside, and where it sits. */
 export type Maintenance = { since: string; hold_kg: number; low_kg: number; high_kg: number; position: "inside" | "above" | "below" | "unknown" };
-export type DayStatus = "future" | "practice" | "open" | "late" | "kept" | "miss";
-export type CloseOption = { type: DayType; allowed: boolean; blocked_by: string | null };
+export type DayStatus = "future" | "practice" | "open" | "late" | "kept" | "off" | "miss";
+export type CloseOption = { type: KeptType; allowed: boolean; blocked_by: string | null };
 
 export type Day = {
   date: string;
@@ -192,6 +195,8 @@ export type Day = {
   /** True once the day can no longer be closed, changed or reopened. */
   locked: boolean;
   close_options: CloseOption[];
+  /** Whether this day can be marked as a day off, and the month's allowance (not counting this day). */
+  day_off: { allowed: boolean; blocked_by: string | null; used_this_month: number; max_per_month: number };
   /** Monday to Sunday of this day's week. */
   week: { date: string; day_type: DayType | null; status: DayStatus }[];
   weight_kg: number | null;
@@ -236,7 +241,7 @@ export type Day = {
   workout: { status: "planned" | "active" | "finished"; started_at: string | null; finished_at: string | null; elapsed_seconds: number };
   plan: DayPlan;
   /** What the day would close itself as if left now, and why not light when only movement is missing. */
-  auto_close: { type: DayType | null; held_back: string | null };
+  auto_close: { type: KeptType | null; held_back: string | null };
   /** When the person trains, if not straight after waking. */
   train_at: { hour: number; minute: number } | null;
   weight_avg_7d: number | null;
@@ -356,6 +361,8 @@ export type Rules = {
   stake_weekly_cap_inr: number;
   /** Steps that show the person moved, for a day that closes itself as light. */
   auto_light_steps: number;
+  /** Days off the person can mark in a calendar month. 0 switches them off. */
+  max_days_off_per_month: number;
 };
 export type ReminderId = "wake" | "session" | "whey" | "meal" | "check" | "window" | "close" | "sunday";
 /** A named time of day supplements are taken at. One reminder is sent per moment. */
@@ -431,6 +438,8 @@ export type Recap = {
   days: { date: string; status: DayStatus }[];
   kept: number;
   missed: number;
+  /** Days off: neither kept nor missed. */
+  off: number;
   /** Every day so far is practice, so nothing is called kept or missed. */
   practice: boolean;
   training_days: number;

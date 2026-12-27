@@ -133,13 +133,14 @@ function Calendar({ today, first, openDay, openWorkout }: { today: string; first
               style={s.cell}
               disabled={d.status === "future"}
               onPress={() => setSelected(on ? null : d.date)}
-              accessibilityLabel={`${shortDate(d.date)}, ${d.status}${d.workout ? `, ${d.workout.title}` : ""}`}
+              accessibilityLabel={`${shortDate(d.date)}, ${d.status === "off" ? "day off" : d.status}${d.workout ? `, ${d.workout.title}` : ""}`}
             >
               <View
                 style={[
                   s.day,
                   d.status === "kept" && s.dayKept,
                   d.status === "miss" && s.dayMiss,
+                  d.status === "off" && s.dayOff,
                   d.status === "late" && s.dayLate,
                   d.date === today && s.dayToday,
                   on && s.dayOn,
@@ -340,6 +341,7 @@ const s = StyleSheet.create({
   day: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "transparent" },
   dayKept: { backgroundColor: c.accent },
   dayMiss: { backgroundColor: c.warn },
+  dayOff: { backgroundColor: c.line },
   dayLate: { borderColor: c.warn },
   dayToday: { borderColor: c.text },
   dayOn: { borderColor: c.accent },

@@ -73,9 +73,10 @@ function Picture({ data }: { data: Data }) {
         {data.days.map((d) => (
           <View key={d.date} style={s.dayCol}>
             <Text style={s.dayLetter}>{letter(d.date)}</Text>
-            <View style={[s.disc, d.status === "kept" && s.discKept, d.status === "miss" && s.discMiss, d.status === "practice" && s.discPractice]}>
+            <View style={[s.disc, d.status === "kept" && s.discKept, d.status === "miss" && s.discMiss, d.status === "off" && s.discOff, d.status === "practice" && s.discPractice]}>
               {d.status === "kept" && <Icon name="check-bold" size={14} color={c.accentInk} />}
               {d.status === "miss" && <Icon name="close-thick" size={12} color={c.bg} />}
+              {d.status === "off" && <Icon name="minus" size={14} color={c.dim} />}
             </View>
           </View>
         ))}
@@ -119,6 +120,7 @@ const s = StyleSheet.create({
   disc: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: c.line, alignItems: "center", justifyContent: "center" },
   discKept: { backgroundColor: c.accent, borderColor: c.accent },
   discMiss: { backgroundColor: c.warn, borderColor: c.warn },
+  discOff: { backgroundColor: c.line, borderColor: c.line },
   discPractice: { borderStyle: "dashed" },
   facts: { flexDirection: "row", flexWrap: "wrap", rowGap: 12 },
   fact: { width: "50%" },
