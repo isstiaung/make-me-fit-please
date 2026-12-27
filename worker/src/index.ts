@@ -5,7 +5,7 @@ import { plannedSets, workingSetCount, writeNote, type Brief } from "./brief";
 import { ahead, choices, firstPlan, position, roundOf, atPosition, REST, sessionAt, sessionByKey, type PlanRecord } from "./plan";
 import { estimateFood, RefusedError, type FoodImage } from "./claude";
 import { carriedKcal, suggestedToday } from "./budget";
-import { Config, eveningTimes, profileText, type PlannedSession, type Rules } from "./config";
+import { Config, eveningTimes, kitNow, profileText, type PlannedSession, type Rules } from "./config";
 import { BACKUP_TABLES, backupRoutes, exportAll, saveBackup } from "./backup";
 import { renderPage, type PageDay } from "./page";
 import { fastingRoutes, runningFast } from "./fasting";
@@ -14,7 +14,8 @@ import { renderTestsPage, TEST_KEYS } from "./checklist";
 import { daySupplements, dosesLine, supplementRoutes, SUPPLEMENTS_SINCE } from "./supplements";
 import { aimsFrom, applyActivities, historyRoutes, lastTimes, loadWorkouts, trainingByDay } from "./history";
 import { workoutRoutes } from "./workoutRoutes";
-import { kindFor, loadCustoms, resolveId } from "./library";
+import { EQUIPMENT_NAME, kindFor, loadCustoms, resolveId, type Customs, type Equipment } from "./library";
+import { fitExercises } from "./swaps";
 import { doorState, guessesLeft, passValue, PIN_MAX_WRONG, type DoorState, PIN_COOKIE, PIN_REMEMBER_DAYS, PIN_WINDOW_MINUTES, readCookie, renderPinPage, sameText } from "./pin";
 import { maintenanceState } from "./maintenance";
 import { profileRoutes } from "./profile";
@@ -448,10 +449,36 @@ async function planRecords(db: D1Database, cfg: Config, before: string): Promise
   });
 }
 
-/** A session from the plan as stored in a day's brief: as it is done in `block`, with that block's ramp applied. */
-function sessionCopy(s: PlannedSession, block: number): Brief["session"] {
+/**
+ * A session from the plan as stored in a day's brief: as it is done in `block`, with that
+ * block's ramp applied, and fitted to what the person has right now when that is not their usual kit
+ * (`has`, decision 184).
+ */
+function sessionCopy(s: PlannedSession, block: number, has: Equipment[] | null = null, customs?: Customs): Brief["session"] {
   const at = sessionAt(s, block);
-  return { title: at.title, place: at.place, minutes: at.minutes, exercises: at.exercises };
+  return { title: at.title, place: at.place, minutes: at.minutes, exercises: fitExercises(at.exercises, has, customs) };
+}
+
+/**
+ * After what the person has to train with changes: gives `date` its session again, fitted to the kit
+ * now in force. Only when the plan is exactly as it was handed out under `before` (the kit in
+ * force until now), with nothing ticked and the day open, so nothing the person did or changed is lost.
+ */
+async function refitPlan(db: D1Database, date: string, before: Equipment[] | null): Promise<void> {
+  const row = await db.prepare("SELECT body FROM brief WHERE date = ?").bind(date).first<{ body: string }>();
+  if (!row) return;
+  const stored = JSON.parse(row.body) as Brief;
+  if (!stored.key) return;
+  const day = await loadDay(db, date);
+  if (day.day_type || day.locked || day.workout.status !== "planned" || day.session_sets.length) return;
+  const cfg = await Config.load(db);
+  const session = sessionByKey(cfg.get("training", date), stored.key);
+  if (!session) return;
+  const customs = await loadCustoms(db);
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(JSON.parse(JSON.stringify(b)));
+  if (!same(stored.session, sessionCopy(session, day.plan.round, before, customs))) return;
+  const copy = sessionCopy(session, day.plan.round, kitNow(cfg, date)?.has ?? null, customs);
+  await db.prepare("UPDATE brief SET body = ? WHERE date = ?").bind(JSON.stringify({ ...stored, session: copy, planned_sets: workingSetCount(copy.exercises) }), date).run();
 }
 
 /**
@@ -471,7 +498,8 @@ async function ensurePlan(db: D1Database, date: string): Promise<void> {
   const key = firstPlan(training, date, n);
   const session = sessionByKey(training, key);
   if (!session) return;
-  const copy = sessionCopy(session, roundOf(training, n));
+  const now = kitNow(cfg, date);
+  const copy = sessionCopy(session, roundOf(training, n), now?.has ?? null, now ? await loadCustoms(db) : undefined);
   const body: Brief = { key, session: copy, planned_sets: workingSetCount(copy.exercises), opening: "", focus: "", protein_plan: "" };
   // OR IGNORE: two requests opening the day at once give it one plan.
   await db.prepare("INSERT OR IGNORE INTO brief (date, body) VALUES (?, ?)").bind(date, JSON.stringify(body)).run();
@@ -577,6 +605,9 @@ async function loadDay(db: D1Database, date: string) {
   const training = cfg.get("training", date);
   const placeInOrder = position(training, await planRecords(db, cfg, date), date);
   const planKey = parsedBrief?.key ?? null;
+  const kitToday = kitNow(cfg, date);
+  // Their own exercises matter to the days ahead only while sessions are being fitted to other kit.
+  const aheadCustoms = cfg.get("kit_now", date).since ? await loadCustoms(db) : undefined;
 
   // Calories are budgeted across the week (Monday to Sunday): a big day is absorbed by the
   // days that remain, so one meal out is never a failure on its own.
@@ -662,6 +693,8 @@ async function loadDay(db: D1Database, date: string) {
     day_off: { allowed: offBlocker === null, blocked_by: offBlocker, used_this_month: offUsed, max_per_month: rules.max_days_off_per_month },
     /** What it would close itself as if left now, and why light is held back when it is. */
     auto_close: autoClose(options, moved, rules),
+    /** What the person has to train with on this day, while that is not their usual kit; null otherwise. */
+    kit_now: kitToday ? { ...kitToday, text: kitToday.has.length ? kitToday.has.map((x) => EQUIPMENT_NAME[x]).join(", ") : "no equipment" } : null,
     /** When the person trains, if not straight after waking: evening training, or a session reminder the person set. */
     train_at: sessionReminder.enabled ? { hour: sessionReminder.hour, minute: sessionReminder.minute } : null,
     weight_kg: dayRow?.weight_kg ?? null,
@@ -715,7 +748,8 @@ async function loadDay(db: D1Database, date: string) {
         : null,
       /** What this day's plan can be changed to, with names. */
       choices: choices(training, placeInOrder, planKey).map((key) => ({ key, title: sessionByKey(training, key)!.title, optional: training.optional.includes(key) })),
-      ahead: ahead(training, date, placeInOrder, planKey),
+      // Each day ahead as it will be done: fitted to what the person has on that day.
+      ahead: ahead(training, date, placeInOrder, planKey).map((d) => ({ ...d, exercises: fitExercises(d.exercises, kitNow(cfg, d.date)?.has ?? null, aheadCustoms) })),
       days: training.days,
     },
     session_progress: progress,
@@ -863,7 +897,7 @@ app.post("/v1/day/:date/log", async (c) => {
     result = await estimateFood(
       { apiKey: c.env.ANTHROPIC_API_KEY, authToken: c.env.ANTHROPIC_AUTH_TOKEN },
       body,
-      profileText(cfg.get("profile", date), cfg.get("goal", date), before.maintenance, eveningTimes(cfg, date)),
+      profileText(cfg.get("profile", date), cfg.get("goal", date), before.maintenance, eveningTimes(cfg, date), kitNow(cfg, date)),
       {
         ticked: before.checklist.filter((i) => i.done).map((i) => `${i.label} (${i.quantity}, ${i.protein_g}g protein)`),
         logged: before.entries.filter((e) => e.source !== "checklist").map((e) => `${e.description}${e.quantity ? ` (${e.quantity})` : ""}`),
@@ -1011,7 +1045,7 @@ app.post("/v1/day/:date/brief", async (c) => {
         weight_kg: today.weight_kg,
         weight_avg_7d: today.weight_avg_7d,
         week_budget: today.week_budget,
-        profile: profileText(briefCfg.get("profile", date), briefCfg.get("goal", date), today.maintenance, eveningTimes(briefCfg, date)),
+        profile: profileText(briefCfg.get("profile", date), briefCfg.get("goal", date), today.maintenance, eveningTimes(briefCfg, date), kitNow(briefCfg, date)),
         maintenance: today.maintenance,
         watch_today: describeWatched(date),
         last_night: { sleep_hours: today.sleep_hours, lights_out: today.lights_out },
@@ -1062,7 +1096,8 @@ app.post("/v1/day/:date/plan", async (c) => {
   const session = sessionByKey(cfg.get("training", date), body.key)!;
   const block = day.plan.round;
   const note = day.brief ? { opening: day.brief.opening, focus: day.brief.focus, protein_plan: day.brief.protein_plan } : { opening: "", focus: "", protein_plan: "" };
-  const copy = sessionCopy(session, block);
+  const now = kitNow(cfg, date);
+  const copy = sessionCopy(session, block, now?.has ?? null, now ? await loadCustoms(c.env.DB) : undefined);
   const next: Brief = { ...note, key: body.key, session: copy, planned_sets: workingSetCount(copy.exercises) };
   await c.env.DB.batch([
     c.env.DB.prepare(
@@ -1350,7 +1385,7 @@ app.post("/v1/import", async (c) => {
   return c.json({ restored: counts });
 });
 
-app.route("/v1", settingsRoutes({ todayKey }));
+app.route("/v1", settingsRoutes({ todayKey, refitPlan }));
 app.route("/v1", profileRoutes({ todayKey }));
 app.route("/v1", supplementRoutes({ todayKey }));
 app.route("/v1", historyRoutes({ dateOf: dateKey, today: todayKey }));

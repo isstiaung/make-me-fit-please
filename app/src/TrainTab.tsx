@@ -5,6 +5,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { Alert, StyleSheet, Text, View } from "react-native";
 import { api, type Day, type PlannedSession, type WorkoutReply } from "./api";
 import { useDay } from "./DayContext";
+import { fromKey } from "./dates";
 import { ExerciseThumb } from "./ExerciseBits";
 import { PLACE_NAME, useLibrary } from "./exerciseLibrary";
 import { noteRunning, running } from "./liveWorkout";
@@ -81,6 +82,11 @@ export function TodayWorkout({ day, links, onError }: { day: Day; links: TrainLi
         {PLACE_NAME[session.place]}, about {session.minutes} minutes
         {p.planned ? `, ${p.planned} sets` : ""}
       </Text>
+      {day.kit_now && !day.plan?.is_rest && (
+        <Text style={t.dim}>
+          Fitted to what you have right now ({day.kit_now.text}){day.kit_now.until ? `, until ${fromKey(day.kit_now.until).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}` : ""}. Change it in Settings, Training plan.
+        </Text>
+      )}
       <View style={t.exList}>
         {session.exercises.map((e, i) => {
           const id = e.id ?? null;

@@ -4,7 +4,7 @@
 import { Hono } from "hono";
 import { trainingAnalytics } from "./analytics";
 import { plannedSets, type Brief } from "./brief";
-import { Config, type PlannedExercise, type PlannedSession, type Training } from "./config";
+import { Config, kitOn, type PlannedExercise, type PlannedSession, type Training } from "./config";
 import { fetchHevyRoutines, routineFromHevy } from "./hevy";
 import { aimsFrom, lastTimes, loadWorkouts } from "./history";
 import {
@@ -451,7 +451,7 @@ export function workoutRoutes(deps: Deps) {
   app.get("/library", async (c) => {
     const customs = await loadCustoms(c.env.DB);
     const cfg = await Config.load(c.env.DB);
-    return c.json({ exercises: [...LIBRARY_EXERCISES, ...customs.values()], kit: cfg.get("kit", deps.todayKey()) });
+    return c.json({ exercises: [...LIBRARY_EXERCISES, ...customs.values()], kit: kitOn(cfg, deps.todayKey()) });
   });
 
   app.post("/library/custom", async (c) => {
