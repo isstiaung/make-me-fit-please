@@ -215,6 +215,7 @@ export function Routines({ day, links, onError }: { day: Day; links: TrainLinks;
       <LoadNotice state={state} onRetry={reload} compact />
       {listed.map((r) => {
         const flags = data?.kit_flags[r.key] ?? [];
+        const swaps = data?.kit_swaps?.[r.key] ?? 0;
         return (
           <View key={r.key} style={t.routine}>
             <Tap style={t.routineHead} onPress={() => links.openRoutine(r.key)} accessibilityRole="button" accessibilityLabel={`Edit ${r.title}`}>
@@ -228,6 +229,11 @@ export function Routines({ day, links, onError }: { day: Day; links: TrainLinks;
               {r.exercises.length > 1 && (
                 <Text style={t.routineList} numberOfLines={1}>
                   {r.exercises.map((e) => e.name).join(", ")}
+                </Text>
+              )}
+              {swaps > 0 && (
+                <Text style={t.dim}>
+                  {swaps === 1 ? "1 exercise is" : `${swaps} exercises are`} swapped for what you have right now
                 </Text>
               )}
               {flags.length > 0 && (

@@ -205,6 +205,8 @@ async function snapshot(db: D1Database, today: string) {
      * While the person has other kit right now, an exercise with a stand-in the person can do is not flagged.
      */
     kit_flags: kitFlags(cfg.get("training", today), kitOn(cfg, today), await loadCustoms(db), kitNow(cfg, today)?.has ?? null),
+    /** How many exercises in each routine are done as a stand-in while the person has other kit right now, keyed by routine. */
+    kit_swaps: kitSwaps(cfg.get("training", today), await loadCustoms(db), kitNow(cfg, today)?.has ?? null),
     program,
     program_started: today >= program.start,
     phase: programPhase(today, program.start, program.maintenance_from),
@@ -231,6 +233,17 @@ export function kitFlags(training: Training, kit: Kit, customs: Customs, now: Eq
       return missing.length ? [{ index, name: e.name, missing: missing.map((m) => EQUIPMENT_NAME[m]) }] : [];
     });
     if (flags.length) out[s.key] = flags;
+  }
+  return out;
+}
+
+/** For each routine, how many of its exercises are swapped for a stand-in with what the person has right now. */
+export function kitSwaps(training: Training, customs: Customs, now: Equipment[] | null): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!now) return out;
+  for (const s of training.sessions) {
+    const n = s.exercises.filter((e) => fitExercise(e, now, customs) !== e).length;
+    if (n) out[s.key] = n;
   }
   return out;
 }

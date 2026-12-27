@@ -406,6 +406,8 @@ export type Settings = {
   kit: Kit;
   /** Exercises in each routine that need equipment its place lacks, keyed by routine. */
   kit_flags: Record<string, { index: number; name: string; missing: string[] }[]>;
+  /** How many exercises in each routine are done as a stand-in while the person has other kit right now. */
+  kit_swaps: Record<string, number>;
   program: { start: string; maintenance_from: string | null; maintenance_hold_kg: number | null };
   program_started: boolean;
   phase: ProgramPhase;
