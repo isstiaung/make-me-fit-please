@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { plannedSets, type Brief } from "./brief";
-import { Config, eveningTimes, profileText } from "./config";
+import { Config, eveningTimes, kitNow, profileText } from "./config";
 import { loadWorkouts, summarise, trainingByDay, type HistoryWorkout } from "./history";
 import { goalReached, maintenanceState } from "./maintenance";
 import { recordEvents } from "./records";
@@ -246,7 +246,7 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
         owed_unpaid_total_inr: progress.stake.owed_inr,
         previous_reviews: progress.reviews.slice(0, 2).map((r) => ({ week_start: r.week_start, verdict: r.verdict, change: r.change, diet_break: r.diet_break })),
       },
-      profileText(reviewCfg.get("profile", today), reviewCfg.get("goal", today), progress.maintenance, eveningTimes(reviewCfg, today)),
+      profileText(reviewCfg.get("profile", today), reviewCfg.get("goal", today), progress.maintenance, eveningTimes(reviewCfg, today), kitNow(reviewCfg, today)),
     );
   } catch (error) {
     const failure = deps.coachFailure(error);

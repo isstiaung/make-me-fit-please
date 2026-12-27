@@ -4,7 +4,8 @@
 import { Hono } from "hono";
 import { trainingAnalytics } from "./analytics";
 import { plannedSets, type Brief } from "./brief";
-import { Config, type PlannedExercise, type PlannedSession, type Training } from "./config";
+import { Config, kitNow, kitOn, type PlannedExercise, type PlannedSession, type Training } from "./config";
+import { fitExercises } from "./swaps";
 import { fetchHevyRoutines, routineFromHevy } from "./hevy";
 import { aimsFrom, lastTimes, loadWorkouts } from "./history";
 import {
@@ -353,7 +354,9 @@ export function workoutRoutes(deps: Deps) {
     if (body?.key != null && !routine) return c.json({ error: "No such routine." }, 404);
     const day = await deps.loadDay(c.env.DB, date);
     const id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
-    const exercises = routine ? sessionAt(routine, day.plan.round).exercises : [];
+    // A routine done as an extra is fitted to what the person has on that day, as the plan's sessions are.
+    const now = kitNow(cfg, date);
+    const exercises = routine ? fitExercises(sessionAt(routine, day.plan.round).exercises, now?.has ?? null, now ? await loadCustoms(c.env.DB) : undefined) : [];
     await c.env.DB.prepare(
       "INSERT INTO extra_workout (id, date, routine_key, title, place, exercises, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
@@ -379,6 +382,8 @@ export function workoutRoutes(deps: Deps) {
     if (body?.mode === "update") {
       const routine = stored.routine_key ? sessionByKey(training, stored.routine_key) : null;
       if (!routine) return c.json({ error: "This workout did not come from a routine." }, 409);
+      // Its exercises may be stand-ins, which must not replace the routine's own.
+      if (kitNow(cfg, date)) return c.json({ error: "This workout was fitted to what you have right now, so saving it over the routine would replace your usual exercises. Save it as a new routine instead." }, 409);
       key = routine.key;
       next = { ...training, sessions: training.sessions.map((s) => (s.key === key ? updatedRoutine(s, stored.state.exercises, day.plan.round) : s)) };
     } else if (body?.mode === "new") {
@@ -451,7 +456,7 @@ export function workoutRoutes(deps: Deps) {
   app.get("/library", async (c) => {
     const customs = await loadCustoms(c.env.DB);
     const cfg = await Config.load(c.env.DB);
-    return c.json({ exercises: [...LIBRARY_EXERCISES, ...customs.values()], kit: cfg.get("kit", deps.todayKey()) });
+    return c.json({ exercises: [...LIBRARY_EXERCISES, ...customs.values()], kit: kitOn(cfg, deps.todayKey()) });
   });
 
   app.post("/library/custom", async (c) => {

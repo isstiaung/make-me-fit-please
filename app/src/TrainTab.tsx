@@ -5,6 +5,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { Alert, StyleSheet, Text, View } from "react-native";
 import { api, type Day, type PlannedSession, type WorkoutReply } from "./api";
 import { useDay } from "./DayContext";
+import { fromKey } from "./dates";
 import { ExerciseThumb } from "./ExerciseBits";
 import { PLACE_NAME, useLibrary } from "./exerciseLibrary";
 import { noteRunning, running } from "./liveWorkout";
@@ -81,6 +82,11 @@ export function TodayWorkout({ day, links, onError }: { day: Day; links: TrainLi
         {PLACE_NAME[session.place]}, about {session.minutes} minutes
         {p.planned ? `, ${p.planned} sets` : ""}
       </Text>
+      {day.kit_now && !day.plan?.is_rest && (
+        <Text style={t.dim}>
+          Fitted to what you have right now ({day.kit_now.text}){day.kit_now.until ? `, until ${fromKey(day.kit_now.until).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}` : ""}. Change it in Settings, Training plan.
+        </Text>
+      )}
       <View style={t.exList}>
         {session.exercises.map((e, i) => {
           const id = e.id ?? null;
@@ -209,6 +215,7 @@ export function Routines({ day, links, onError }: { day: Day; links: TrainLinks;
       <LoadNotice state={state} onRetry={reload} compact />
       {listed.map((r) => {
         const flags = data?.kit_flags[r.key] ?? [];
+        const swaps = data?.kit_swaps?.[r.key] ?? 0;
         return (
           <View key={r.key} style={t.routine}>
             <Tap style={t.routineHead} onPress={() => links.openRoutine(r.key)} accessibilityRole="button" accessibilityLabel={`Edit ${r.title}`}>
@@ -222,6 +229,11 @@ export function Routines({ day, links, onError }: { day: Day; links: TrainLinks;
               {r.exercises.length > 1 && (
                 <Text style={t.routineList} numberOfLines={1}>
                   {r.exercises.map((e) => e.name).join(", ")}
+                </Text>
+              )}
+              {swaps > 0 && (
+                <Text style={t.dim}>
+                  {swaps === 1 ? "1 exercise is" : `${swaps} exercises are`} swapped for what you have right now
                 </Text>
               )}
               {flags.length > 0 && (

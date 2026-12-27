@@ -242,6 +242,8 @@ export type Day = {
   plan: DayPlan;
   /** What the day would close itself as if left now, and why not light when only movement is missing. */
   auto_close: { type: KeptType | null; held_back: string | null };
+  /** What the person has to train with on this day, while that is not their usual kit; null otherwise. */
+  kit_now: { has: Equipment[]; until: string | null; text: string } | null;
   /** When the person trains, if not straight after waking. */
   train_at: { hour: number; minute: number } | null;
   weight_avg_7d: number | null;
@@ -396,12 +398,16 @@ export type Settings = {
   reminders: Reminders;
   /** Evening training: the day it was switched on, or null while the person trains in the morning. */
   evening_since: string | null;
+  /** What the person has to train with right now, while that is not their usual kit; null otherwise. */
+  kit_now: { has: Equipment[]; until: string | null } | null;
   /** The times switching it on sets. */
   evening_times: Record<"wake" | "session" | "after", { hour: number; minute: number }>;
   training: Training;
   kit: Kit;
   /** Exercises in each routine that need equipment its place lacks, keyed by routine. */
   kit_flags: Record<string, { index: number; name: string; missing: string[] }[]>;
+  /** How many exercises in each routine are done as a stand-in while the person has other kit right now. */
+  kit_swaps: Record<string, number>;
   program: { start: string; maintenance_from: string | null; maintenance_hold_kg: number | null };
   program_started: boolean;
   phase: ProgramPhase;
@@ -530,6 +536,9 @@ export const api = {
   deleteFast: (id: number) => request<Fasting>(`/v1/fasts/${id}`, { method: "DELETE" }),
   settings: () => request<Settings>("/v1/settings"),
   setEvening: (on: boolean) => request<Settings>("/v1/settings/evening", { method: "POST", body: JSON.stringify({ on }) }),
+  /** Says what the person has to train with right now (`until` null runs until switched off), or goes back to the usual kit. */
+  setKitNow: (body: { on: true; has: Equipment[]; until: string | null } | { on: false }) =>
+    request<Settings>("/v1/settings/kit-now", { method: "POST", body: JSON.stringify(body) }),
   /** The weekly copies kept in the cloud: whether they are on, how many, and the newest. */
   backups: () => request<{ on: boolean; count: number; last: { saved_at: string; size: number } | null }>("/v1/backups"),
   setMaintenance: (on: boolean) => request<Settings>("/v1/settings/maintenance", { method: "POST", body: JSON.stringify({ on }) }),

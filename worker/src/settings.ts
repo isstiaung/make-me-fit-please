@@ -5,6 +5,8 @@ import {
   CONFIG_KEYS,
   DEFAULTS,
   EVENING_TIMES,
+  kitNow,
+  kitOn,
   nextMonday,
   type ChecklistItem,
   type ConfigKey,
@@ -17,13 +19,19 @@ import {
   type Rules,
   type Supplements,
   type Kit,
+  type KitNow,
   type Training,
 } from "./config";
-import { EQUIPMENT, EQUIPMENT_NAME, exerciseById, loadCustoms, missingKit, resolveId, type Customs } from "./library";
+import { EQUIPMENT, EQUIPMENT_NAME, exerciseById, loadCustoms, missingKit, resolveId, type Customs, type Equipment } from "./library";
+import { fitExercise } from "./swaps";
 import { trainingProblem } from "./plan";
 
 type Env = { DB: D1Database };
-type Deps = { todayKey: () => string };
+type Deps = {
+  todayKey: () => string;
+  /** Fits today's plan to a change in what the person has to train with, if the person has not touched it. */
+  refitPlan: (db: D1Database, date: string, before: Equipment[] | null) => Promise<void>;
+};
 
 import { cleanSupplements } from "./supplements";
 import { goalReached, maintenanceKcal, maintenanceState } from "./maintenance";
@@ -98,6 +106,7 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
   },
   // Switching it moves reminders and a supplement moment with it, so it has its own route.
   evening: () => "Evening training is switched on and off, not edited.",
+  kit_now: () => "What you have right now is switched on and off, not edited.",
   program: (v: Program, today, current) => {
     // Only the start date is set here. Maintenance has its own route, because starting it also sets calories.
     if (today >= current.start) return "The program has started, so its start date can no longer be moved.";
@@ -187,8 +196,17 @@ async function snapshot(db: D1Database, today: string) {
     evening_times: EVENING_TIMES,
     training: cfg.get("training", today),
     kit: cfg.get("kit", today),
-    /** Exercises in each routine that need something its place does not have, keyed by routine. */
-    kit_flags: kitFlags(cfg.get("training", today), cfg.get("kit", today), await loadCustoms(db)),
+    /** What the person has to train with right now, while that is not their usual kit; null otherwise. */
+    kit_now: kitNow(cfg, today),
+    /** Everything the person can say the person has. */
+    equipment: EQUIPMENT.map((key) => ({ key, name: EQUIPMENT_NAME[key] })),
+    /**
+     * Exercises in each routine that need something the person does not have there, keyed by routine.
+     * While the person has other kit right now, an exercise with a stand-in the person can do is not flagged.
+     */
+    kit_flags: kitFlags(cfg.get("training", today), kitOn(cfg, today), await loadCustoms(db), kitNow(cfg, today)?.has ?? null),
+    /** How many exercises in each routine are done as a stand-in while the person has other kit right now, keyed by routine. */
+    kit_swaps: kitSwaps(cfg.get("training", today), await loadCustoms(db), kitNow(cfg, today)?.has ?? null),
     program,
     program_started: today >= program.start,
     phase: programPhase(today, program.start, program.maintenance_from),
@@ -206,14 +224,26 @@ async function snapshot(db: D1Database, today: string) {
 }
 
 /** For each routine, the exercises that need equipment its place lacks. */
-export function kitFlags(training: Training, kit: Kit, customs: Customs): Record<string, { index: number; name: string; missing: string[] }[]> {
+export function kitFlags(training: Training, kit: Kit, customs: Customs, now: Equipment[] | null = null): Record<string, { index: number; name: string; missing: string[] }[]> {
   const out: Record<string, { index: number; name: string; missing: string[] }[]> = {};
   for (const s of training.sessions) {
-    const flags = s.exercises.flatMap((e, index) => {
+    const flags = s.exercises.flatMap((planned, index) => {
+      const e = fitExercise(planned, now, customs);
       const missing = missingKit(exerciseById(resolveId(e.name, e.id, customs), customs), kit[s.place] ?? []);
       return missing.length ? [{ index, name: e.name, missing: missing.map((m) => EQUIPMENT_NAME[m]) }] : [];
     });
     if (flags.length) out[s.key] = flags;
+  }
+  return out;
+}
+
+/** For each routine, how many of its exercises are swapped for a stand-in with what the person has right now. */
+export function kitSwaps(training: Training, customs: Customs, now: Equipment[] | null): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!now) return out;
+  for (const s of training.sessions) {
+    const n = s.exercises.filter((e) => fitExercise(e, now, customs) !== e).length;
+    if (n) out[s.key] = n;
   }
   return out;
 }
@@ -363,6 +393,34 @@ export function settingsRoutes(deps: Deps) {
           .bind(key, today, JSON.stringify(next[key])),
       ),
     );
+    return c.json(await snapshot(db, today));
+  });
+
+  // Says what the person has to train with right now, or goes back to their usual kit.
+  // While it is on, each day's session is fitted to it and the coach is told. Today's plan is
+  // fitted at once if the person has not started or changed it.
+  app.post("/settings/kit-now", async (c) => {
+    const body = await c.req.json<{ on?: unknown; has?: unknown; until?: unknown }>().catch(() => null);
+    if (typeof body?.on !== "boolean") return c.json({ error: "Say whether this is on or off." }, 400);
+    const today = deps.todayKey();
+    const db = c.env.DB;
+    const cfg = await Config.load(db);
+    let next: KitNow = { since: null, until: null, has: [] };
+    if (body.on) {
+      const has = body.has ?? [];
+      if (!Array.isArray(has) || has.length > EQUIPMENT.length || !has.every((x) => EQUIPMENT.includes(x))) return c.json({ error: "Pick what you have from the list." }, 400);
+      const until = body.until ?? null;
+      if (until !== null && !(validDate(until) && until >= today && until <= addDays(today, 90))) {
+        return c.json({ error: "The last day must be a real date from today to 90 days ahead, or left empty to run until you switch it off." }, 400);
+      }
+      next = { since: today, until, has: EQUIPMENT.filter((x) => has.includes(x)) };
+    }
+    const before = kitNow(cfg, today)?.has ?? null;
+    await db
+      .prepare("INSERT INTO config (key, effective_from, body) VALUES ('kit_now', ?, ?) ON CONFLICT (key, effective_from) DO UPDATE SET body = excluded.body, updated_at = datetime('now')")
+      .bind(today, JSON.stringify(next))
+      .run();
+    await deps.refitPlan(db, today, before);
     return c.json(await snapshot(db, today));
   });
 

@@ -611,6 +611,41 @@
   "images": 2
  },
  {
+  "id": "x_backpack_curl",
+  "name": "Backpack Curl",
+  "kind": "reps",
+  "equipment": [],
+  "primary": [
+   "biceps"
+  ],
+  "secondary": [
+   "forearms"
+  ],
+  "category": "strength",
+  "level": "beginner",
+  "mechanic": "isolation",
+  "instructions": [],
+  "images": 0
+ },
+ {
+  "id": "x_backpack_row",
+  "name": "Backpack Row",
+  "kind": "reps",
+  "equipment": [],
+  "primary": [
+   "middle_back"
+  ],
+  "secondary": [
+   "lats",
+   "biceps"
+  ],
+  "category": "strength",
+  "level": "beginner",
+  "mechanic": "compound",
+  "instructions": [],
+  "images": 0
+ },
+ {
   "id": "Backward_Drag",
   "name": "Backward Drag",
   "kind": "weight_reps",
@@ -11238,6 +11273,24 @@
   "images": 2
  },
  {
+  "id": "x_prone_y_raise",
+  "name": "Prone Y Raise",
+  "kind": "reps",
+  "equipment": [],
+  "primary": [
+   "shoulders"
+  ],
+  "secondary": [
+   "middle_back",
+   "traps"
+  ],
+  "category": "strength",
+  "level": "beginner",
+  "mechanic": "isolation",
+  "instructions": [],
+  "images": 0
+ },
+ {
   "id": "Prowler_Sprint",
   "name": "Prowler Sprint",
   "kind": "cardio",
@@ -11955,6 +12008,24 @@
   "images": 2
  },
  {
+  "id": "x_reverse_lunge",
+  "name": "Reverse Lunge (Bodyweight)",
+  "kind": "reps",
+  "equipment": [],
+  "primary": [
+   "quadriceps"
+  ],
+  "secondary": [
+   "glutes",
+   "hamstrings"
+  ],
+  "category": "strength",
+  "level": "beginner",
+  "mechanic": "compound",
+  "instructions": [],
+  "images": 2
+ },
+ {
   "id": "Reverse_Machine_Flyes",
   "name": "Reverse Machine Flyes",
   "kind": "weight_reps",
@@ -11989,6 +12060,25 @@
   "mechanic": "isolation",
   "instructions": [],
   "images": 2
+ },
+ {
+  "id": "x_reverse_snow_angel",
+  "name": "Reverse Snow Angel",
+  "kind": "reps",
+  "equipment": [],
+  "primary": [
+   "middle_back"
+  ],
+  "secondary": [
+   "shoulders",
+   "traps",
+   "lower_back"
+  ],
+  "category": "strength",
+  "level": "beginner",
+  "mechanic": "isolation",
+  "instructions": [],
+  "images": 0
  },
  {
   "id": "Reverse_Triceps_Bench_Press",
@@ -13737,6 +13827,24 @@
   "images": 2
  },
  {
+  "id": "x_bodyweight_single_leg_rdl",
+  "name": "Single-Leg Romanian Deadlift (Bodyweight)",
+  "kind": "reps",
+  "equipment": [],
+  "primary": [
+   "hamstrings"
+  ],
+  "secondary": [
+   "glutes",
+   "lower_back"
+  ],
+  "category": "strength",
+  "level": "beginner",
+  "mechanic": "compound",
+  "instructions": [],
+  "images": 2
+ },
+ {
   "id": "x_single_leg_romanian_deadlift",
   "name": "Single-Leg Romanian Deadlift (Dumbbell)",
   "kind": "weight_reps",
@@ -14731,6 +14839,24 @@
   ],
   "category": "olympic weightlifting",
   "level": "expert",
+  "mechanic": "compound",
+  "instructions": [],
+  "images": 2
+ },
+ {
+  "id": "x_split_squat",
+  "name": "Split Squat",
+  "kind": "reps",
+  "equipment": [],
+  "primary": [
+   "quadriceps"
+  ],
+  "secondary": [
+   "glutes",
+   "hamstrings"
+  ],
+  "category": "strength",
+  "level": "beginner",
   "mechanic": "compound",
   "instructions": [],
   "images": 2
