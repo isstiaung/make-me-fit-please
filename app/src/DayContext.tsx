@@ -248,7 +248,10 @@ export function DayProvider({ children }: { children: ReactNode }) {
     <Ctx.Provider
       value={{
         date,
-        setDate,
+        // A day ahead can show in the week strip (a day off marked ahead) but has nothing to open.
+        setDate: (next: string) => {
+          if (next <= toKey(new Date())) setDate(next);
+        },
         isToday,
         day,
         setDay: show,

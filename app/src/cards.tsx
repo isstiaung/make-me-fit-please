@@ -16,7 +16,7 @@ import {
 } from "react-native";
 import { choosePlan } from "./workoutSync";
 import { api, type Day, type DayType, type KeptType } from "./api";
-import { longDate } from "./dates";
+import { fromKey, longDate, toKey } from "./dates";
 import type { HealthState } from "./health";
 import { sendOnWhatsApp } from "./share";
 import { briefPhase } from "./briefPhase";
@@ -346,34 +346,39 @@ function dayMessage(day: Day): string {
     .join("\n");
 }
 
+/** "Sun 3 Jan" */
+const shortDay = (key: string) => fromKey(key).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+
 /**
- * A day off, under the three ways to keep a day: for a day spent travelling or away. It needs
- * nothing, and the backend says whether one is left this month. Tapping it again undoes it.
+ * The one way into everything about being away: days off and what the person has to
+ * train with. Always under the week strip, and it says what is in force.
  */
-function DayOffOption({ day, onPick }: { day: Day; onPick: (type: DayType | null) => void }) {
-  const off = day.day_off;
-  const on = day.day_type === "off";
-  // Nothing to offer on a locked day, or when days off are switched off in Settings.
-  if (!off || (!on && (day.locked || off.max_per_month <= 0))) return null;
-  const blocked = !on && !off.allowed;
-  const left = Math.max(off.max_per_month - off.used_this_month - (on ? 1 : 0), 0);
+export function AwayRow({ day, onPress }: { day: Day; onPress: () => void }) {
+  // An older backend does not send it.
+  if (!day.away) return null;
+  const today = toKey(new Date());
+  const offToday = day.away.days_off.includes(today);
+  const next = day.away.days_off.filter((d) => d > today).sort()[0];
+  const kit = day.date === today ? day.kit_now : null;
+  const parts = [
+    offToday ? "Day off today" : null,
+    kit ? `${kit.text}${kit.until ? ` until ${shortDay(kit.until)}` : ""}` : null,
+    !offToday && next ? `day off ${shortDay(next)}` : null,
+  ].filter(Boolean) as string[];
+  const on = parts.length > 0;
   return (
-    <Tap
-      style={[s.option, on && s.optionOn, blocked && s.optionBlocked]}
-      disabled={blocked || day.locked}
-      onPress={() => onPick(on ? null : "off")}
-      accessibilityRole="button"
-      accessibilityState={{ selected: on, disabled: blocked || day.locked }}
-    >
-      <Text style={[s.optionTitle, on && s.chipTextOn, blocked && s.optionTitleBlocked]}>Day off</Text>
-      <Text style={[s.dim, on && s.chipTextOn]}>
-        {blocked ? off.blocked_by : `Travelling or away. Needs nothing, and is not a miss · ${left} left this month`}
-      </Text>
+    <Tap style={[s.away, on && s.awayOn]} onPress={onPress} accessibilityRole="button" accessibilityLabel={on ? `Away: ${parts.join(", ")}. Change it` : "Travelling or away? Set days off and what you have"}>
+      <Icon name="airplane" size={20} color={on ? c.accent : c.dim} />
+      <View style={s.flex}>
+        <Text style={s.awayTitle}>{on ? "Away" : "Travelling or away?"}</Text>
+        <Text style={s.dim}>{on ? parts.join(" · ").replace(/^./, (ch) => ch.toUpperCase()) : "Days off, and workouts for the kit you have"}</Text>
+      </View>
+      <Icon name="chevron-right" size={22} color={c.dim} />
     </Tap>
   );
 }
 
-export function CloseDay({ day, isToday, onPick }: { day: Day; isToday: boolean; onPick: (type: DayType | null) => void }) {
+export function CloseDay({ day, isToday, onPick, onAway }: { day: Day; isToday: boolean; onPick: (type: DayType | null) => void; onAway: () => void }) {
   const floorsLeft = day.max_floors_per_week - day.standing.floors_this_week;
   const { focus } = useDay();
   const [opened, setOpened] = useState(false);
@@ -389,7 +394,7 @@ export function CloseDay({ day, isToday, onPick }: { day: Day; isToday: boolean;
         <View style={s.flex}>
           <Text style={s.foldedTitle}>Close the day</Text>
           <Text style={s.dim}>
-            {day.auto_close?.held_back ?? "At midnight it closes itself as the best it qualifies for."} Tap to see what each kind of day needs{day.day_off?.allowed ? ", or to mark a day off" : ""}.
+            {day.auto_close?.held_back ?? "At midnight it closes itself as the best it qualifies for."} Tap to see what each kind of day needs.
           </Text>
         </View>
         <Icon name="chevron-down" size={22} color={c.dim} />
@@ -430,9 +435,17 @@ export function CloseDay({ day, isToday, onPick }: { day: Day; isToday: boolean;
           </Tap>
         );
       })}
-      <DayOffOption day={day} onPick={onPick} />
-      {day.status === "off" && !day.locked && (
-        <Text style={s.dim}>Nothing is expected on a day off, and reminders stay quiet. Your streak and the stake ladder wait where they were. Tap Day off again to undo it, until the day locks.</Text>
+      {day.status === "off" ? (
+        <Tap style={[s.option, s.optionOn]} onPress={onAway} disabled={day.locked} accessibilityRole="button">
+          <Text style={[s.optionTitle, s.chipTextOn]}>Day off</Text>
+          <Text style={[s.dim, s.chipTextOn]}>Nothing is expected, and it is not a miss.{day.locked ? "" : " Tap to change it in Away."}</Text>
+        </Tap>
+      ) : (
+        !day.locked && (
+          <Tap style={s.swapChip} onPress={onAway} accessibilityRole="button">
+            <Text style={s.chipText}>Travelling or away? Mark a day off</Text>
+          </Tap>
+        )
       )}
       {day.closed_by === "auto" && !day.locked && (
         <Text style={s.dim}>Closed for you at midnight, as the best this day qualified for. You can change it until midnight tonight, when it locks.</Text>
@@ -978,6 +991,9 @@ export const s = StyleSheet.create({
   optionTitle: { color: c.text, fontSize: 16, fontFamily: f.bold },
   card: { backgroundColor: c.card, borderRadius: 22, padding: 18, gap: 10 },
   folded: { flexDirection: "row", alignItems: "center", gap: 12 },
+  away: { flexDirection: "row", alignItems: "center", gap: 12, borderColor: c.line, borderWidth: 1, borderRadius: 16, paddingVertical: 12, paddingHorizontal: 16, minHeight: 56 },
+  awayOn: { borderColor: c.accent },
+  awayTitle: { color: c.text, fontSize: 16, fontFamily: f.semi },
   foldedTitle: { color: c.text, fontSize: 17, fontFamily: f.semi },
   cardTitle: {
     color: c.dim,

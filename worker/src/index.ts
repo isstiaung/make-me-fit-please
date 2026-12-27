@@ -28,6 +28,7 @@ import {
   closeOptions,
   dayStatus,
   dayOffBlocker,
+  DAYS_OFF_AHEAD,
   hasMoved,
   isLocked,
   validDate,
@@ -522,7 +523,8 @@ async function ensurePlan(db: D1Database, date: string): Promise<void> {
   if (date !== todayKey()) return;
   const existing = await db.prepare("SELECT 1 AS x FROM brief WHERE date = ?").bind(date).first();
   if (existing) return;
-  const closed = await db.prepare("SELECT day_type FROM day WHERE date = ? AND day_type IS NOT NULL").bind(date).first();
+  // A day off marked ahead still gets its plan, so it is there if the person undoes the day off.
+  const closed = await db.prepare("SELECT day_type FROM day WHERE date = ? AND day_type IS NOT NULL AND day_type != 'off'").bind(date).first();
   if (closed) return;
   const cfg = await Config.load(db);
   const training = cfg.get("training", date);
@@ -549,7 +551,7 @@ async function loadDay(db: D1Database, date: string) {
   const monday = weekStart(date);
   const sunday = addDays(monday, 6);
   const month = monthBounds(date);
-  const [day, entries, targets, weights, types, brief, sets, ticks, weekFood, weekTargets, lastMeasure, lastBench, weekReview, monthOff] = await db.batch([
+  const [day, entries, targets, weights, types, brief, sets, ticks, weekFood, weekTargets, lastMeasure, lastBench, weekReview, monthOff, awayDays] = await db.batch([
     db.prepare("SELECT date, weight_kg, notes, day_type, steps, sleep_hours, lights_out, session_started_at, session_finished_at, reopened_note, closed_by FROM day WHERE date = ?").bind(date),
     db.prepare("SELECT * FROM food_entry WHERE date = ? ORDER BY id").bind(date),
     db
@@ -575,6 +577,8 @@ async function loadDay(db: D1Database, date: string) {
     db.prepare("SELECT week_start FROM review WHERE week_start = ?").bind(monday),
     // Days off already marked this month, not counting this day or practice days.
     db.prepare("SELECT COUNT(*) AS n FROM day WHERE day_type = 'off' AND date >= ? AND date <= ? AND date != ?").bind([month.first, programStart].sort()[1], month.last, date),
+    // For the Away screen: days off and kept days from the start of yesterday's month to the end of the month a day off can reach.
+    db.prepare("SELECT date, day_type FROM day WHERE day_type IS NOT NULL AND date >= ? AND date <= ?").bind([monthBounds(addDays(todayKey(), -1)).first, programStart].sort()[1], monthBounds(addDays(todayKey(), DAYS_OFF_AHEAD)).last),
   ]);
   const ticked = new Set((ticks.results as { key: string }[]).map((r) => r.key));
   const doseRows = await db.prepare("SELECT moment, supplement, status FROM supplement_dose WHERE date = ?").bind(date).all<{ moment: string; supplement: string; status: string }>();
@@ -723,6 +727,18 @@ async function loadDay(db: D1Database, date: string) {
      * `used_this_month` does not count this day.
      */
     day_off: { allowed: offBlocker === null, blocked_by: offBlocker, used_this_month: offUsed, max_per_month: rules.max_days_off_per_month },
+    /**
+     * Being away, in one place, whichever day this is: the days a day off can
+     * be marked or undone on (yesterday until it locks, to 30 days ahead), the days off in
+     * those months, and the days already kept, which the app does not offer to turn off.
+     */
+    away: {
+      from: addDays(today, -1),
+      until: addDays(today, DAYS_OFF_AHEAD),
+      days_off: (awayDays.results as { date: string; day_type: DayType }[]).filter((r) => r.day_type === "off").map((r) => r.date),
+      kept: (awayDays.results as { date: string; day_type: DayType }[]).filter((r) => r.day_type !== "off" && r.date >= addDays(today, -1)).map((r) => r.date),
+      max_days_off_per_month: cfg.get("rules", today).max_days_off_per_month,
+    },
     /** What it would close itself as if left now, and why light is held back when it is. */
     auto_close: autoClose(options, moved, rules),
     /** What the person has to train with on this day, while that is not their usual kit; null otherwise. */

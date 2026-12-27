@@ -413,7 +413,8 @@ export function settingsRoutes(deps: Deps) {
       if (until !== null && !(validDate(until) && until >= today && until <= addDays(today, 90))) {
         return c.json({ error: "The last day must be a real date from today to 90 days ahead, or left empty to run until you switch it off." }, 400);
       }
-      next = { since: today, until, has: EQUIPMENT.filter((x) => has.includes(x)) };
+      // Changing what the person has or the last day while it is on keeps the day it began.
+      next = { since: kitNow(cfg, today) ? cfg.get("kit_now", today).since : today, until, has: EQUIPMENT.filter((x) => has.includes(x)) };
     }
     const before = kitNow(cfg, today)?.has ?? null;
     await db

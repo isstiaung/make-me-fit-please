@@ -7,7 +7,7 @@ import * as TaskManager from "expo-task-manager";
 import { Platform } from "react-native";
 import { api, type Day, type Supplements } from "./api";
 import { shift, toKey } from "./dates";
-import { dayOf, NUDGE, nudgeAt, nudgeLabels, nudgeText, quietDay, supplementDays } from "./cadence";
+import { dayOf, NUDGE, nudgeAt, nudgeLabels, nudgeText, quietAhead, quietDay, supplementDays } from "./cadence";
 import { useSavedReminderSettings } from "./notifications";
 import { syncNotifications } from "./notifications";
 import { serial } from "./serial";
@@ -38,6 +38,8 @@ const TASK = "fit-supplement-buttons";
 
 let config: Supplements | null = null;
 let futureScheduledFor: string | null = null;
+/** The days off ahead that the schedule was last laid down around. */
+let quietBefore = "";
 /** Called after a button press is saved while the app is open, so the screen shows it. */
 let onTaken: (() => void) | null = null;
 export const whenSupplementsChange = (listener: (() => void) | null) => {
@@ -175,6 +177,10 @@ export async function syncSupplementReminders(today: Day): Promise<void> {
     }),
   );
   const list = currentSupplements();
+  const quiet = quietAhead(today);
+  // Marking or undoing a day off ahead lays the days ahead down again.
+  if (quiet.join() !== quietBefore) futureScheduledFor = null;
+  quietBefore = quiet.join();
   if (!list || futureScheduledFor === today.date) return;
   // The days ahead are laid down afresh: cleared first, so nothing from an older schedule is left at its old times.
   await Promise.all(
@@ -182,6 +188,7 @@ export async function syncSupplementReminders(today: Day): Promise<void> {
   );
   for (let n = 1; n < supplementDays(list.moments.length); n++) {
     const dateKey = shift(today.date, n);
+    if (quiet.includes(dateKey)) continue;
     await Promise.all(dueOn(list, dateKey).flatMap((moment) => momentOccurrences(dateKey, moment, "once").map((o) => schedule(o.id, o.at, dateKey, moment))));
   }
   futureScheduledFor = today.date;

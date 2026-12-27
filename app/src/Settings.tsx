@@ -11,6 +11,7 @@ import { c, f } from "./theme";
 import { SupplementsSettings } from "./SupplementsSettings";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
+import { closeDay } from "./workoutSync";
 import type { SettingsSection } from "./nav";
 import { Icon, IconButton, LoadNotice, Tap, type IconName } from "./ui";
 
@@ -34,6 +35,13 @@ const REMINDER_LABEL: Record<ReminderId, string> = {
 };
 
 const SECTIONS: { id: SettingsSection; title: string; icon: IconName; group: string; summary: (d: Settings) => string }[] = [
+  {
+    id: "away",
+    title: "Away",
+    icon: "airplane",
+    group: "Your plan",
+    summary: (d) => (d.kit_now ? `Sessions fitted to ${kitWords(d.kit_now.has)}${d.kit_now.until ? ` until ${shortDate(d.kit_now.until)}` : ""}` : "Days off, and workouts for the kit you have"),
+  },
   {
     id: "targets",
     title: "Daily targets",
@@ -60,7 +68,7 @@ const SECTIONS: { id: SettingsSection; title: string; icon: IconName; group: str
     icon: "dumbbell",
     group: "Your plan",
     summary: (d) =>
-      `${d.training.order.length} sessions in order, on ${d.training.days.map((n) => WEEKDAYS[n].slice(0, 3)).join(", ")}${d.kit_now ? `. Fitted to ${kitWords(d.kit_now.has)} for now` : ""}`,
+      `${d.training.order.length} sessions in order, on ${d.training.days.map((n) => WEEKDAYS[n].slice(0, 3)).join(", ")}`,
   },
   { id: "checklist", title: "Protein checklist", icon: "food-drumstick-outline", group: "Your day", summary: (d) => `${d.checklist.length} items you tick on the Eat tab` },
   { id: "habits", title: "Daily habits", icon: "checkbox-marked-circle-outline", group: "Your day", summary: (d) => `${d.habits.length} habits you tick on Home` },
@@ -190,11 +198,21 @@ export function SettingsScreen(props: {
           )}
         </>
       )}
-      {data && section === "training" && (
-        <KitNowCard
-          key={`kit-${JSON.stringify(data.kit_now)}`}
+      {data && section === "away" && (
+        <AwayPage
           data={data}
-          onChange={async (body) => {
+          onMark={async (date, off) => {
+            // The page's data is settings, so they are read again after the day is marked.
+            const ok = await run(async () => {
+              await closeDay(date, off ? "off" : null);
+              return api.settings();
+            });
+            setSaved(ok ? (off ? "Marked as a day off." : "No longer a day off.") : null);
+            // Also after a refusal, so the page shows what is really marked.
+            await reload();
+            if (ok) await refreshReminders();
+          }}
+          onKit={async (body) => {
             const ok = await run(() => api.setKitNow(body));
             setSaved(ok ? (body.on ? "Your sessions are fitted to what you have. The coach knows too." : "Back to your usual kit.") : null);
             if (!ok) return;
@@ -362,42 +380,98 @@ const kitWords = (has: Equipment[]) => {
   return list.length === 0 ? "no equipment" : list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
 };
 
-const KIT_FOR = [
-  { label: "3 days", days: 3 },
-  { label: "1 week", days: 7 },
-  { label: "2 weeks", days: 14 },
-  { label: "Until I switch it off", days: null },
-] as const;
+/** "Sun 3 Jan" */
+const shortDate = (key: string) => fromKey(key).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+const monthName = (key: string) => fromKey(key).toLocaleDateString(undefined, { month: "long" });
+
+type KitBody = { on: true; has: Equipment[]; until: string | null } | { on: false };
 
 /**
- * What the person has to train with right now, when that is not their usual kit: away from home, say.
- * While it is on, each session swaps what the person cannot do for something the person can, and the coach is told.
+ * Everything about being away, in one place: which days are days off, and what
+ * the person has to train with on the others. Opened from the Away row on Home.
  */
-function KitNowCard({ data, onChange }: { data: Settings; onChange: (body: { on: true; has: Equipment[]; until: string | null } | { on: false }) => Promise<void> }) {
+function AwayPage({ data, onMark, onKit }: { data: Settings; onMark: (date: string, off: boolean) => Promise<void>; onKit: (body: KitBody) => Promise<void> }) {
+  return (
+    <>
+      <DaysOffCard today={data.today} onMark={onMark} />
+      <KitNowCard key={`kit-${JSON.stringify(data.kit_now)}`} data={data} onChange={onKit} />
+    </>
+  );
+}
+
+/** How many days the card shows before "Show more": yesterday, today and the fortnight ahead. */
+const AWAY_DAYS = 16;
+
+function DaysOffCard({ today, onMark }: { today: string; onMark: (date: string, off: boolean) => Promise<void> }) {
+  const { day } = useDay();
+  const { busy, run } = useAction();
+  const [all, setAll] = useState(false);
+  const away = day?.away;
+  if (!away) return null;
+  const days: string[] = [];
+  for (let d = away.from; d <= away.until && (all || days.length < AWAY_DAYS); d = shift(d, 1)) days.push(d);
+  const months = [...new Set(days.map((d) => d.slice(0, 7)))];
+  const used = (month: string) => away.days_off.filter((d) => d.startsWith(month)).length;
+  return (
+    <Card
+      title="Days off"
+      hint="For a day you cannot do any of it, like a long drive. A day off expects nothing: no weigh-in, no food log, no training. It is not a miss, your streak waits where it was, and the phone stays quiet that day. Tap a day to mark it, and again to undo it."
+    >
+      <View style={s.chips}>
+        {days.map((d) => {
+          const off = away.days_off.includes(d);
+          const kept = !off && away.kept.includes(d);
+          const full = !off && used(d.slice(0, 7)) >= away.max_days_off_per_month;
+          return (
+            <Tap
+              key={d}
+              style={[s.chip, s.dayChip, off && s.chipOn, (kept || full) && s.chipOff]}
+              disabled={busy || kept || full}
+              onPress={() => run(() => onMark(d, !off))}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: off, disabled: kept || full }}
+              accessibilityLabel={`${shortDate(d)}${off ? ", day off" : kept ? ", already kept" : ""}`}
+            >
+              <Text style={[s.chipSmall, off && s.chipTextOn]}>{d === today ? "Today" : d === shift(today, -1) ? "Yesterday" : fromKey(d).toLocaleDateString(undefined, { weekday: "short" })}</Text>
+              <Text style={[s.chipText, off && s.chipTextOn]}>{kept ? "Kept" : fromKey(d).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</Text>
+            </Tap>
+          );
+        })}
+      </View>
+      {!all && (
+        <Tap style={s.ghost} onPress={() => setAll(true)}>
+          <Text style={s.ghostText}>Show the next 30 days</Text>
+        </Tap>
+      )}
+      <Text style={s.dim}>
+        {months.map((m) => `${monthName(`${m}-01`)}: ${used(m)} of ${away.max_days_off_per_month} used`).join(". ")}. The number allowed each month is in Settings, Rules.
+      </Text>
+    </Card>
+  );
+}
+
+/**
+ * What the person has to train with while away, when that is not their usual kit. While it is on, each
+ * session swaps what the person cannot do for something the person can, and the coach is told. The last day
+ * moves with the two buttons either side of it, so a longer trip is one tap and Save.
+ */
+function KitNowCard({ data, onChange }: { data: Settings; onChange: (body: KitBody) => Promise<void> }) {
   const { busy, run } = useAction();
   const now = data.kit_now;
   const [has, setHas] = useState<Equipment[]>(now?.has ?? []);
-  const [days, setDays] = useState<number | null>(7);
+  // A week by default, counting today.
+  const [until, setUntil] = useState<string | null>(now ? now.until : shift(data.today, 6));
   const toggle = (x: Equipment) => setHas(has.includes(x) ? has.filter((y) => y !== x) : [...has, x]);
-  // Today counts as the first day, so "1 week" ends six days from now.
-  const until = days == null ? null : shift(data.today, days - 1);
-  if (now) {
-    return (
-      <Card
-        title="What you have right now"
-        hint={`On${now.until ? ` until ${day(now.until)}` : ", until you switch it off"}: you have ${kitWords(now.has)}. Each session swaps what you cannot do for something you can, and the coach knows. ${now.until ? "It ends by itself after that day." : ""}`}
-      >
-        <Tap style={s.ghost} disabled={busy} onPress={() => run(() => onChange({ on: false }))}>
-          <Text style={s.ghostText}>{busy ? "Putting your plan back" : "Back to my usual kit"}</Text>
-        </Tap>
-        <Text style={s.dim}>A workout you have already started today stays as it is.</Text>
-      </Card>
-    );
-  }
+  const changed = !now || JSON.stringify([...has].sort()) !== JSON.stringify([...now.has].sort()) || until !== now.until;
+  const lastDay = until ?? shift(data.today, 6);
   return (
     <Card
-      title="What you have right now"
-      hint="For when you are away from your usual kit. Tick what you do have, or nothing at all, and for how long. Each session then swaps what you cannot do for something you can, with the same number of sets, and the coach is told."
+      title="What you have with you"
+      hint={
+        now
+          ? `On${now.until ? ` until ${day(now.until)}` : ", until you switch it off"}: your sessions are fitted to ${kitWords(now.has)}, and the coach knows.${now.until ? " It ends by itself after that day." : ""}`
+          : "For days away when you can still train. Tick what you have with you, or nothing for bodyweight only. Each session then swaps what you cannot do for something you can, with the same number of sets, and the coach is told."
+      }
     >
       <Text style={s.label}>I have</Text>
       <View style={s.chips}>
@@ -408,17 +482,24 @@ function KitNowCard({ data, onChange }: { data: Settings; onChange: (body: { on:
         ))}
       </View>
       <Text style={s.dim}>{has.length ? `You have ${kitWords(has)}.` : "Nothing ticked: bodyweight only."}</Text>
-      <Text style={s.label}>For</Text>
-      <View style={s.chips}>
-        {KIT_FOR.map((o) => (
-          <Tap key={o.label} style={[s.chip, days === o.days && s.chipOn]} onPress={() => setDays(o.days)} accessibilityRole="radio" accessibilityState={{ checked: days === o.days }}>
-            <Text style={[s.chipText, days === o.days && s.chipTextOn]}>{o.label}</Text>
-          </Tap>
-        ))}
+      <Text style={s.label}>Last day away</Text>
+      <View style={s.stepper}>
+        <IconButton name="minus" label="A day earlier" disabled={until == null || until <= data.today} onPress={() => setUntil(shift(lastDay, -1))} />
+        <Text style={[s.stepperText, until == null && s.stepperOff]}>{until == null ? "No end date" : shortDate(until)}</Text>
+        <IconButton name="plus" label="A day later" disabled={until == null || until >= shift(data.today, 90)} onPress={() => setUntil(shift(lastDay, 1))} />
       </View>
-      <Tap style={s.button} disabled={busy} onPress={() => run(() => onChange({ on: true, has, until }))}>
-        <Text style={s.buttonText}>{busy ? "Fitting your sessions" : until ? `Use this until ${day(until)}` : "Use this for now"}</Text>
+      <Tap style={[s.chip, s.chipWide, until == null && s.chipOn]} onPress={() => setUntil(until == null ? shift(data.today, 6) : null)} accessibilityRole="checkbox" accessibilityState={{ checked: until == null }}>
+        <Text style={[s.chipText, until == null && s.chipTextOn]}>No end date: until I switch it off</Text>
       </Tap>
+      <Tap style={[s.button, !changed && s.buttonOff]} disabled={busy || !changed} onPress={() => run(() => onChange({ on: true, has, until }))}>
+        <Text style={s.buttonText}>{busy ? "Fitting your sessions" : now ? (changed ? "Save changes" : "Saved") : until ? `Start, until ${shortDate(until)}` : "Start"}</Text>
+      </Tap>
+      {now && (
+        <Tap style={s.ghost} disabled={busy} onPress={() => run(() => onChange({ on: false }))}>
+          <Text style={s.ghostText}>I am back: use my usual kit</Text>
+        </Tap>
+      )}
+      <Text style={s.dim}>A workout you have already started today stays as it is.</Text>
     </Card>
   );
 }
@@ -901,6 +982,14 @@ const s = StyleSheet.create({
   chipOn: { backgroundColor: c.accent, borderColor: c.accent },
   chipText: { color: c.text, fontSize: 15, fontFamily: f.semi },
   chipTextOn: { color: c.accentInk },
+  chipSmall: { color: c.dim, fontSize: 12, fontFamily: f.medium },
+  dayChip: { minWidth: 76, paddingVertical: 6 },
+  chipOff: { opacity: 0.4 },
+  chipWide: { alignSelf: "flex-start", paddingHorizontal: 14 },
+  stepper: { flexDirection: "row", alignItems: "center", gap: 12 },
+  stepperText: { color: c.text, fontSize: 20, fontFamily: f.bold, minWidth: 130, textAlign: "center" },
+  stepperOff: { color: c.dim },
+  buttonOff: { opacity: 0.5 },
   button: { backgroundColor: c.accent, borderRadius: 12, paddingHorizontal: 18, minHeight: 48, alignItems: "center", justifyContent: "center" },
   buttonText: { color: c.accentInk, fontSize: 16, fontFamily: f.bold },
   ghost: { borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, minHeight: 44, alignItems: "center", justifyContent: "center", alignSelf: "flex-start" },

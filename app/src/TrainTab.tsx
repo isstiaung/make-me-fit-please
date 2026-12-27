@@ -84,7 +84,7 @@ export function TodayWorkout({ day, links, onError }: { day: Day; links: TrainLi
       </Text>
       {day.kit_now && !day.plan?.is_rest && (
         <Text style={t.dim}>
-          Fitted to what you have right now ({day.kit_now.text}){day.kit_now.until ? `, until ${fromKey(day.kit_now.until).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}` : ""}. Change it in Settings, Training plan.
+          Fitted to what you have right now ({day.kit_now.text}){day.kit_now.until ? `, until ${fromKey(day.kit_now.until).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}` : ""}. Change it in Away, on Home.
         </Text>
       )}
       <View style={t.exList}>

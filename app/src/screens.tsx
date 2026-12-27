@@ -15,6 +15,7 @@ import {
   BriefCard,
   PlanAhead,
   Checklist,
+  AwayRow,
   CloseDay,
   Entries,
   Habits,
@@ -136,7 +137,7 @@ function DayScreen(props: { title?: string; right?: ReactNode; children: (day: D
   );
 }
 
-export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openSettings: () => void }) {
+export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => void; openSettings: () => void; openAway: () => void }) {
   const { date, setDate, isToday, run, health, connectHealth, reminders, watch, connectWatchWorkouts, focusOn } = useDay();
   return (
     <DayScreen right={<IconButton name="cog-outline" label="Settings" onPress={openSettings} />}>
@@ -160,6 +161,8 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
               <WeekStrip week={day.week} selected={date} onSelect={setDate} />
               <Standing day={day} />
             </View>
+
+            <AwayRow day={day} onPress={openAway} />
 
             {isToday && <Restart day={day} />}
 
@@ -325,7 +328,7 @@ export function HomeScreen({ go, openSettings }: { go: (tab: Tab) => void; openS
             />
 
             <FocusPoint id="close">
-              <CloseDay day={day} isToday={isToday} onPick={(type) => run(() => closeDay(date, type))} />
+              <CloseDay day={day} isToday={isToday} onPick={(type) => run(() => closeDay(date, type))} onAway={openAway} />
             </FocusPoint>
           </>
         );

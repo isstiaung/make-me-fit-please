@@ -5,7 +5,8 @@ export type Tab = "home" | "train" | "eat" | "progress" | "you";
 /**
  * tabs       one of the five tabs
  * settings   opens over a tab and returns to it. With no `section` it is the list of
- *            sections; with one it is that section's page, which returns to the list
+ *            sections; with one it is that section's page, which returns to the list,
+ *            or straight to the tab when it was opened from there (`direct`, as Away is from Home)
  * workouts   every past workout; opens over a tab
  * exercises  every exercise on record; opens over a tab
  * workout    one workout, set by set; returns to whatever opened it
@@ -16,7 +17,7 @@ export type Tab = "home" | "train" | "eat" | "progress" | "you";
  */
 export type Screen =
   | { name: "tabs"; tab: Tab }
-  | { name: "settings"; from: Tab; section?: SettingsSection }
+  | { name: "settings"; from: Tab; section?: SettingsSection; direct?: boolean }
   | { name: "workouts"; from: Tab }
   | { name: "exercises"; from: Tab }
   | { name: "workout"; id: string; back: Screen }
@@ -25,7 +26,7 @@ export type Screen =
   | { name: "routine"; key: string | null; back: Screen }
   | { name: "analytics"; from: Tab };
 
-export type SettingsSection = "targets" | "goal" | "program" | "training" | "checklist" | "habits" | "supplements" | "reminders" | "coach" | "rules" | "backup";
+export type SettingsSection = "away" | "targets" | "goal" | "program" | "training" | "checklist" | "habits" | "supplements" | "reminders" | "coach" | "rules" | "backup";
 
 export const START: Screen = { name: "tabs", tab: "home" };
 
@@ -43,6 +44,9 @@ export const closeSettings = (screen: Screen): Screen =>
   screen.name === "settings" ? { name: "tabs", tab: screen.from } : screen;
 export const openSettingsSection = (screen: Screen, section: SettingsSection): Screen =>
   screen.name === "settings" ? { name: "settings", from: screen.from, section } : screen;
+
+/** Being away: days off and what the person has to train with, in one page. Opened from Home, it returns there. */
+export const openAway = (screen: Screen): Screen => ({ name: "settings", from: tabOf(screen), section: "away", direct: true });
 
 export const openWorkouts = (screen: Screen): Screen => ({ name: "workouts", from: tabOf(screen) });
 export const openExercises = (screen: Screen): Screen => ({ name: "exercises", from: tabOf(screen) });
@@ -62,7 +66,7 @@ export const openAnalytics = (screen: Screen): Screen => ({ name: "analytics", f
  */
 export function back(screen: Screen): Screen | null {
   if (screen.name === "workout" || screen.name === "exercise" || screen.name === "player" || screen.name === "routine") return screen.back;
-  if (screen.name === "settings" && screen.section) return { name: "settings", from: screen.from };
+  if (screen.name === "settings" && screen.section && !screen.direct) return { name: "settings", from: screen.from };
   if (screen.name !== "tabs") return { name: "tabs", tab: screen.from };
   if (screen.tab !== "home") return START;
   return null;
