@@ -3,7 +3,7 @@ import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import type { Day, ReminderId, Reminders, Supplements } from "./api";
 import { shift, toKey } from "./dates";
-import { DAYS_AHEAD, dayOf, isDaily, isLoud, LOUD_MINUTES, NUDGE, nudgeId, nudges, nudgeText, quietDay, reminderOn, ringOn, ringTimes, SPARSE_DAYS, type OpenItem, type Ring } from "./cadence";
+import { DAYS_AHEAD, dayOf, isDaily, isLoud, LOUD_MINUTES, NUDGE, nudgeId, nudges, nudgeText, quietAhead, quietDay, reminderOn, ringOn, ringTimes, SPARSE_DAYS, type OpenItem, type Ring } from "./cadence";
 import { REMINDER_LINK, SUPPLEMENT_LINK } from "./links";
 import { dueOn, dueToday, supplementNudgeItems, type DueMoment } from "./supplements";
 
@@ -220,6 +220,8 @@ function writeSaved(reminders: Reminders) {
 const RETURN_BODY = "It has been a while. One emergency floor gets you back: weigh in, protein, 10 minutes.";
 const enabled = Platform.OS === "android";
 let futureScheduledFor: string | null = null;
+/** The days off ahead that the schedule was last laid down around. */
+let quietBefore = "";
 
 /**
  * unsupported  not an Android phone
@@ -405,6 +407,10 @@ export async function syncNotifications(today: Day, list: Supplements | null = n
   const plannedBefore = JSON.stringify([...sessions]);
   rememberSessions(today);
   if (JSON.stringify([...sessions]) !== plannedBefore) futureScheduledFor = null;
+  // So does marking or undoing a day off ahead: nothing rings on one.
+  const quiet = quietAhead(today);
+  if (quiet.join() !== quietBefore) futureScheduledFor = null;
+  quietBefore = quiet.join();
   await tidyShade(today).catch(() => {});
 
   await Promise.all(
@@ -431,6 +437,7 @@ export async function syncNotifications(today: Day, list: Supplements | null = n
   await cancelWhere((id) => dayOf(id) > today.date || (dayOf(id) === today.date && !id.includes(NUDGE) && !todays.has(id)));
   for (let n = 1; n < DAYS_AHEAD; n++) {
     const dateKey = shift(today.date, n);
+    if (quiet.includes(dateKey)) continue;
     await Promise.all(
       anchors().flatMap((anchor) =>
         occurrences(dateKey, anchor, ringOn(n)).map((o) => schedule(anchor, o.id, o.at, null)),
@@ -444,6 +451,7 @@ export async function syncNotifications(today: Day, list: Supplements | null = n
   const sparse = anchors().filter((a) => a.id === "wake" || a.id === "close");
   for (let n = DAYS_AHEAD; n < DAYS_AHEAD + SPARSE_DAYS; n++) {
     const dateKey = shift(today.date, n);
+    if (quiet.includes(dateKey)) continue;
     await Promise.all(
       sparse.map((anchor) => {
         const first = occurrences(dateKey, anchor, "once")[0];

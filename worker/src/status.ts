@@ -21,7 +21,7 @@ export function programPhase(today: string, programStart: string, maintenanceFro
 // --- Day status ----------------------------------------------------------------------------
 
 /**
- * future       after today
+ * future       after today (a day ahead already marked as a day off is `off`)
  * practice     before the program start; logged but never counted
  * open         today, not closed yet
  * late         yesterday, not closed; can still be closed until the end of today
@@ -38,7 +38,7 @@ export type StatusContext = {
 };
 
 export function dayStatus(date: string, type: DayType | null, ctx: StatusContext): DayStatus {
-  if (date > ctx.today) return "future";
+  if (date > ctx.today) return type === "off" && date >= ctx.programStart ? "off" : "future";
   if (date < ctx.programStart) return "practice";
   if (type === "off") return "off";
   if (type) return "kept";
@@ -172,12 +172,16 @@ export type DayOffFacts = {
 };
 
 /**
+/** How far ahead a day off can be marked: a trip the person knows is coming. */
+export const DAYS_OFF_AHEAD = 30;
+
+/**
  * What stands between this day and being marked as a day off, or null. A day off needs
- * nothing logged, not even the weigh-in: it is for a day spent travelling or away. The only
- * limits are the same window as closing (today or yesterday) and the month's allowance.
+ * nothing logged, not even the weigh-in: it is for a day spent travelling or away. It can be
+ * marked from yesterday (until that locks) to 30 days ahead, within the month's allowance.
  */
 export function dayOffBlocker(f: DayOffFacts, rules: Rules): string | null {
-  if (f.date > f.today) return "That day has not happened yet.";
+  if (f.date > addDays(f.today, DAYS_OFF_AHEAD)) return `A day off can be marked up to ${DAYS_OFF_AHEAD} days ahead.`;
   if (isLocked(f.date, f.today)) return "That day is locked. A day can be closed or changed until the end of the next day.";
   if (f.date < f.programStart) return "Counting has not started, so this day needs no day off.";
   if (rules.max_days_off_per_month <= 0) return "Days off are switched off. Settings, Rules, has the number allowed each month.";

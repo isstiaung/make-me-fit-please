@@ -27,6 +27,7 @@ import {
   openExercises,
   openPlayer,
   openRoutine,
+  openAway,
   openSettings,
   openSettingsSection,
   openTab,
@@ -163,7 +164,7 @@ function Tabs() {
     <View style={s.flex}>
       {/* The day tabs stay mounted so a half-typed log or weight survives a look elsewhere. */}
       <View style={[s.flex, tab !== "home" && s.hidden]}>
-        <HomeScreen go={setTab} openSettings={() => setScreen(openSettings(screen))} />
+        <HomeScreen go={setTab} openSettings={() => setScreen(openSettings(screen))} openAway={() => setScreen(openAway(screen))} />
       </View>
       <View style={[s.flex, tab !== "train" && s.hidden]}>
         <TrainScreen {...train} />

@@ -74,6 +74,9 @@ export const dayOf = (id: string): string => id.slice(0, 10);
  */
 export const quietDay = (day: { day_type: string | null } | null | undefined): boolean => day?.day_type === "off";
 
+/** The days ahead already marked as days off. Nothing is scheduled on them. */
+export const quietAhead = (day: { date: string; away?: { days_off: string[] } | null }): string[] => (day.away?.days_off ?? []).filter((d) => d > day.date).sort();
+
 /** Something a reminder is about, as the nudge sees it. */
 export type OpenItem = {
   /** A few words for the list, such as "Weigh in". */
