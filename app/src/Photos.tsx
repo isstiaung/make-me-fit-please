@@ -9,7 +9,7 @@ import { useAction } from "./useAction";
 
 // Progress photos never leave the phone unless the person copies them out: they are kept in the app's
 // private folder and are not uploaded, backed up to the server or shown on the partner page.
-// Android's own cloud backup is off for the app (`allowBackup` in app.json, decision 187).
+// Android's own cloud backup is off for the app (`allowBackup` in app.json).
 type Angle = "front" | "side";
 type Photo = { date: string; angle: Angle; uri: string };
 
@@ -55,8 +55,38 @@ async function copyPhotosOut(photos: Photo[]): Promise<{ copied: number; skipped
   return { copied, skipped: photos.length - copied };
 }
 
+/**
+ * Brings back photos copied out before, from this phone or another: any file named as the copy
+ * names them. One already here for that day and pose is left alone. Null if no folder was picked.
+ */
+async function bringPhotosIn(): Promise<{ added: number; skipped: number } | null> {
+  let source: Directory;
+  try {
+    source = await Directory.pickDirectoryAsync();
+  } catch {
+    return null;
+  }
+  const dir = folder();
+  if (!dir.exists) dir.create();
+  let added = 0;
+  let skipped = 0;
+  for (const entry of source.list()) {
+    const name = entry instanceof File ? entry.name.match(/^fit_(\d{4}-\d{2}-\d{2}_(?:front|side)\.jpg)$/)?.[1] : null;
+    if (!name) continue;
+    const target = new File(dir, name);
+    if (target.exists) {
+      skipped++;
+      continue;
+    }
+    target.create();
+    target.write(await (entry as File).bytes());
+    added++;
+  }
+  return { added, skipped };
+}
+
 export function Photos({ today }: { today: string }) {
-  const { busy: copying, run: runAction } = useAction((message) => Alert.alert("Could not copy the photos", message));
+  const { busy: copying, run: runAction } = useAction((message) => Alert.alert("That did not work", message));
   const [photos, setPhotos] = useState<Photo[]>([]);
   // Bumped on every save so a photo retaken on the same day is redrawn, not served from cache.
   const [version, setVersion] = useState(0);
@@ -103,6 +133,17 @@ export function Photos({ today }: { today: string }) {
       }
     });
 
+  const bringIn = () =>
+    runAction(async () => {
+      const result = await bringPhotosIn();
+      if (!result) return;
+      refresh();
+      Alert.alert(
+        result.added ? `${result.added} photo${result.added === 1 ? "" : "s"} brought in` : "No new photos there",
+        result.added || result.skipped ? (result.skipped ? `${result.skipped} already here ${result.skipped === 1 ? "was" : "were"} left alone.` : undefined) : "Pick the folder you copied your photos to. Their names start with fit_.",
+      );
+    });
+
   return (
     <View style={s.card}>
       <Text style={s.title}>Progress photos</Text>
@@ -138,6 +179,9 @@ export function Photos({ today }: { today: string }) {
           <Text style={s.buttonText}>Copy all {photos.length} to a folder</Text>
         </Tap>
       )}
+      <Tap style={[s.button, copying && s.busy]} disabled={copying} onPress={bringIn}>
+        <Text style={s.buttonText}>Bring photos in from a folder</Text>
+      </Tap>
     </View>
   );
 }

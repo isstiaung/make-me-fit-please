@@ -1,7 +1,7 @@
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Linking, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { api, type ChecklistDef, type Equipment, type ReminderId, type Rules, type Settings } from "./api";
 import { openAppSettings, setPhoneAlarm } from "./alarm";
 import { useDay } from "./DayContext";
@@ -12,6 +12,7 @@ import { connection, disconnect } from "./connection";
 import { money } from "./money";
 import { SupplementsSettings } from "./SupplementsSettings";
 import { useAction } from "./useAction";
+import { RELEASES, useUpdates, VERSION } from "./updates";
 import { useLoad } from "./useLoad";
 import { closeDay, outbox } from "./workoutSync";
 import type { SettingsSection } from "./nav";
@@ -381,13 +382,31 @@ function ServerCard({ coach }: { coach?: boolean }) {
       { text: "Forget this server", style: "destructive", onPress: () => disconnect() },
     ]);
   };
+  const updates = useUpdates();
   return (
+    <>
     <Card title="Server" hint={connection()?.url}>
       <Text style={s.body}>{coach === false ? "No AI key is set up, so there is no morning note and food is typed in by hand. Add one with npm run ai-key on your computer." : "The AI coach is on."}</Text>
       <Tap style={s.ghost} onPress={leave}>
         <Text style={s.ghostText}>Connect to a different server</Text>
       </Tap>
     </Card>
+    <Card title="This app" hint={`Version ${VERSION}`}>
+      {updates.available ? (
+        <>
+          <Text style={s.body}>Version {updates.available.replace(/^v/, "")} is out. Update your server first with npm run update, then the app.</Text>
+          <Tap style={s.button} onPress={() => Linking.openURL(RELEASES)}>
+            <Text style={s.buttonText}>See what is new</Text>
+          </Tap>
+        </>
+      ) : (
+        <Text style={s.dim}>{updates.on ? "You will see a line here when a newer version is out. The app asks GitHub once a day and sends nothing about you." : "The app does not look for new versions."}</Text>
+      )}
+      <Tap style={s.ghost} onPress={() => updates.setOn(!updates.on)}>
+        <Text style={s.ghostText}>{updates.on ? "Stop looking for updates" : "Look for updates"}</Text>
+      </Tap>
+    </Card>
+    </>
   );
 }
 

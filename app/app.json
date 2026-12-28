@@ -1,17 +1,14 @@
 {
   "expo": {
-    "name": "Fit",
+    "name": "Make Me Fit",
     "slug": "make-me-fit-please",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "ios": {
-      "supportsTablet": true
-    },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#0B0D0C",
+        "backgroundColor": "#11143A",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -28,17 +25,18 @@
         "android.permission.health.READ_EXERCISE",
         "android.permission.health.READ_DISTANCE",
         "com.android.alarm.permission.SET_ALARM"
-      ]
+      ],
+      "versionCode": 1
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "backgroundColor": "#0B0D0C",
+    "backgroundColor": "#11143A",
     "plugins": [
       [
         "expo-image-picker",
         {
-          "cameraPermission": "Fit uses the camera to log food from a photo.",
+          "cameraPermission": "The camera is used to log food from a photo and to take progress photos.",
           "photosPermission": false,
           "microphonePermission": false
         }
@@ -46,7 +44,7 @@
       [
         "expo-notifications",
         {
-          "color": "#C6F24E"
+          "color": "#FFB81C"
         }
       ],
       [
@@ -60,7 +58,7 @@
           "widgets": [
             {
               "name": "Fit",
-              "label": "Fit",
+              "label": "Make Me Fit",
               "description": "Streak, today's status and the next thing to do",
               "minWidth": "250dp",
               "minHeight": "110dp",
