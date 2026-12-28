@@ -526,7 +526,7 @@ export function settingsRoutes(deps: Deps) {
       kit: { home: has, gym: ["barbell", "dumbbell", "bench", "band"], park: [], anywhere: [] },
       training,
       checklist: foods,
-      reminders: { ...reminders, wake: { enabled: true, hour: wake.hour, minute: wake.minute }, session: b.evening === true ? { enabled: true, hour: 19, minute: 0 } : { ...reminders.session, enabled: false } },
+      reminders: { ...reminders, whey: { ...reminders.whey, enabled: foods.some((x) => /whey|protein powder/i.test(x.label)) }, wake: { enabled: true, hour: wake.hour, minute: wake.minute }, session: b.evening === true ? { enabled: true, hour: 19, minute: 0 } : { ...reminders.session, enabled: false } },
     };
     await db.batch([
       ...Object.entries(next).map(([key, value]) =>

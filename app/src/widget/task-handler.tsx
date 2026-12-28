@@ -1,6 +1,7 @@
 import { requestWidgetUpdate, type WidgetTaskHandlerProps } from "react-native-android-widget";
 import { Platform } from "react-native";
-import { api, isConfigured, type Day } from "../api";
+import { api, type Day } from "../api";
+import { connection } from "../connection";
 import { toKey } from "../dates";
 import { FitWidget } from "./FitWidget";
 
@@ -9,7 +10,7 @@ export const WIDGET_NAME = "Fit";
 /** Runs in the background when Android adds, resizes or refreshes the widget. */
 export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
   if (props.widgetAction === "WIDGET_DELETED") return;
-  if (!isConfigured) {
+  if (!connection()) {
     props.renderWidget(<FitWidget day={null} error="Not set up" />);
     return;
   }

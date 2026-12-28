@@ -64,15 +64,15 @@ const ANCHORS: Anchor[] = [
   },
   {
     id: "whey",
-    short: "Whey",
+    short: "Protein after training",
     hour: 8,
     minute: 0,
-    title: "Session done? Take your whey.",
-    body: () => "Tick scoop 1 so today's protein starts counting.",
+    title: "Session done? Have your protein.",
+    body: () => "Tick it on Eat, so today's protein starts counting.",
     channel: "anchors",
-    // Answered by finishing the workout or ticking any whey item, whatever its key, so
+    // Answered by finishing the workout or ticking any protein powder on the list, whatever its key, so
     // renaming or re-adding the checklist item cannot leave this reminder unanswerable.
-    cleared: (d) => d.skipped.includes("whey") || d.workout.status === "finished" || d.checklist.some((i) => i.done && /whey/i.test(i.label)),
+    cleared: (d) => d.skipped.includes("whey") || d.workout.status === "finished" || d.checklist.some((i) => i.done && /whey|protein|scoop/i.test(i.label)),
   },
   {
     id: "meal",
@@ -80,7 +80,7 @@ const ANCHORS: Anchor[] = [
     hour: 12,
     minute: 0,
     title: "First meal",
-    body: () => "Eating window is open. Log the meal with a sentence or a photo.",
+    body: () => "Log it now, while you remember what it was.",
     channel: "anchors",
     cleared: (d) => d.skipped.includes("meal") || d.entries.some((e) => e.source !== "checklist"),
   },
@@ -92,7 +92,7 @@ const ANCHORS: Anchor[] = [
     title: "Protein check",
     body: (d) => {
       const left = d ? d.targets.protein_g - d.totals.protein_g : 0;
-      return left > 0 ? `${left}g to go before 18:00. Steps too.` : "Where is protein at? Check steps too.";
+      return left > 0 ? `${left}g to go today. Steps too.` : "Where is protein at? Check steps too.";
     },
     channel: "anchors",
     cleared: (d) => d.skipped.includes("check") || d.totals.protein_g >= d.targets.protein_g,
@@ -102,8 +102,8 @@ const ANCHORS: Anchor[] = [
     short: "",
     hour: 20,
     minute: 0,
-    title: "Eating window closed",
-    body: (_day, dateKey) => (sessionTime() && sessionOn(dateKey) ? "Only your whey after training is left. " : "Nothing more today. "),
+    title: "Kitchen closed",
+    body: (_day, dateKey) => (sessionTime() && sessionOn(dateKey) ? "Only your protein after training is left." : "That is it for food today."),
     once: true,
     channel: "anchors",
     cleared: () => false,
@@ -113,7 +113,7 @@ const ANCHORS: Anchor[] = [
     short: "Close the day",
     hour: 21,
     minute: 30,
-    title: "Close the day.",
+    title: "Close the day",
     body: (d) =>
       d?.auto_close?.held_back
         ? "Log what is left, then pick full, light or floor. Nothing recorded shows you moved, so it will not close itself as light."
@@ -127,7 +127,7 @@ const ANCHORS: Anchor[] = [
     hour: 10,
     minute: 0,
     title: "Sunday review",
-    body: () => "Waist, neck and photos, then let the coach review the week and set the next one.",
+    body: () => "Waist, neck and photos, then the week's review.",
     channel: "anchors",
     cleared: (d) => d.skipped.includes("sunday") || !d.due.measurements && !d.due.review,
     onlyOn: [0],

@@ -378,7 +378,7 @@ export function EatScreen() {
           </FocusPoint>
           {!day.locked && (
             <FocusPoint id="log">
-              <LogBox date={date} onLogged={setDay} onError={setError} onFailed={reload} />
+              <LogBox date={date} coach={day.coach !== false} onLogged={setDay} onError={setError} onFailed={reload} />
             </FocusPoint>
           )}
           <Entries

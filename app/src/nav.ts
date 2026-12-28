@@ -26,7 +26,7 @@ export type Screen =
   | { name: "routine"; key: string | null; back: Screen }
   | { name: "analytics"; from: Tab };
 
-export type SettingsSection = "away" | "targets" | "goal" | "program" | "training" | "checklist" | "habits" | "supplements" | "reminders" | "coach" | "rules" | "backup";
+export type SettingsSection = "away" | "targets" | "goal" | "program" | "training" | "checklist" | "habits" | "supplements" | "reminders" | "coach" | "rules" | "backup" | "person" | "server";
 
 export const START: Screen = { name: "tabs", tab: "home" };
 

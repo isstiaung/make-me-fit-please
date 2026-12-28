@@ -161,7 +161,8 @@ export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: D
   const askNote = note.run;
   const askedFor = useRef<string | null>(null);
   const b = day.brief;
-  const wantsNote = isToday && !!b && !b.opening && day.weight_kg != null && !day.day_type && !day.locked;
+  // Without an AI key on the server there is no note to ask for.
+  const wantsNote = day.coach !== false && isToday && !!b && !b.opening && day.weight_kg != null && !day.day_type && !day.locked;
   useEffect(() => {
     if (!wantsNote || askedFor.current === day.date) return;
     askedFor.current = day.date;
@@ -457,9 +458,9 @@ export function CloseDay({ day, isToday, onPick, onAway }: { day: Day; isToday: 
         <Text style={[s.dim, s.warnText]}>Still open. You can close it until midnight tonight, when it locks; if it qualifies by then, it closes itself just before.{day.auto_close?.held_back ? ` ${day.auto_close.held_back}` : ""}</Text>
       )}
       {day.status === "miss" && <Text style={[s.dim, s.warnText]}>Counted as a miss.</Text>}
-      {day.day_type && (
+      {day.day_type && !!day.person?.partner && (
         <Tap style={s.swapChip} onPress={() => sendOnWhatsApp(dayMessage(day))}>
-          <Text style={s.chipText}>Send today to the partner</Text>
+          <Text style={s.chipText}>Send today to {day.person!.partner}</Text>
         </Tap>
       )}
     </View>
@@ -608,7 +609,7 @@ export function Checklist({ day, onToggle }: { day: Day; onToggle: (key: string)
   );
 }
 
-/** Supplement slots: one tap each. */
+/** The daily habits: one tap each. */
 export function Habits({ day, onToggle, onSkip }: { day: Day; onToggle: (key: string) => void; onSkip: (key: string, skipped: boolean) => void }) {
   if (!day.habits.length) return null;
   const done = day.habits.filter((h) => h.done).length;
@@ -684,14 +685,55 @@ export function StillOpen({ day, go, onSkip }: { day: Day; go: (link: { tab: Tab
   );
 }
 
+/** Food typed in with its own numbers. The whole card when the server has no AI key; a second way in otherwise. */
+function ByHand(props: { date: string; onLogged: (day: Day) => void; onDone?: () => void }) {
+  const [v, setV] = useState({ name: "", quantity: "", protein: "", kcal: "" });
+  const { busy, error, run, fail } = useAction();
+  const set = (k: keyof typeof v) => (value: string) => setV({ ...v, [k]: value });
+  const save = () => {
+    const kcal = Number(v.kcal);
+    const protein = Number(v.protein.replace(",", "."));
+    if (!v.name.trim()) return fail("What was it?");
+    if (!v.kcal.trim() || !v.protein.trim() || !(kcal >= 0 && kcal <= 5000) || !(protein >= 0 && protein <= 300)) return fail("Protein needs to be 0 to 300g and calories 0 to 5,000.");
+    run(async () => {
+      props.onLogged(await api.addFood(props.date, { description: v.name.trim(), quantity: v.quantity.trim() || null, kcal: Math.round(kcal), protein_g: protein }));
+      setV({ name: "", quantity: "", protein: "", kcal: "" });
+      props.onDone?.();
+    });
+  };
+  return (
+    <>
+      <TextInput style={s.input} value={v.name} onChangeText={set("name")} placeholder="What it was" placeholderTextColor={c.dim} maxLength={120} accessibilityLabel="Name" />
+      <TextInput style={s.input} value={v.quantity} onChangeText={set("quantity")} placeholder="How much, if you like" placeholderTextColor={c.dim} maxLength={60} accessibilityLabel="Quantity" />
+      <View style={s.row}>
+        <View style={s.flex}>
+          <Text style={s.dim}>Protein, g</Text>
+          <TextInput style={s.input} value={v.protein} onChangeText={set("protein")} keyboardType="decimal-pad" accessibilityLabel="Protein in grams" />
+        </View>
+        <View style={s.flex}>
+          <Text style={s.dim}>Calories</Text>
+          <TextInput style={s.input} value={v.kcal} onChangeText={set("kcal")} keyboardType="number-pad" returnKeyType="done" onSubmitEditing={save} accessibilityLabel="Calories" />
+        </View>
+      </View>
+      {error && <Text style={[s.dim, s.warnText]}>{error}</Text>}
+      <Tap style={[s.button, busy && s.buttonOff]} disabled={busy} onPress={save}>
+        <Text style={s.buttonText}>Add</Text>
+      </Tap>
+    </>
+  );
+}
+
 export function LogBox(props: {
   date: string;
+  /** False when the server has no AI key: food is typed in with its own numbers. */
+  coach: boolean;
   onLogged: (day: Day) => void;
   onError: (message: string) => void;
   /** Called after a failed log, to reload the day. */
   onFailed: () => void;
 }) {
   const [text, setText] = useState("");
+  const [byHand, setByHand] = useState(false);
   // idle: waiting for input. sending: the coach is estimating. logged: done, with what it assumed.
   const [state, setState] = useState<{ status: "idle" } | { status: "sending" } | { status: "logged"; note: string | null }>({
     status: "idle",
@@ -738,6 +780,19 @@ export function LogBox(props: {
     await send({ text: text.trim() || undefined, image: { media_type: "image/jpeg", data: saved.base64 } });
   };
 
+  if (!props.coach || byHand) {
+    return (
+      <View style={s.card}>
+        <Text style={s.cardTitle}>Log food</Text>
+        <ByHand date={props.date} onLogged={props.onLogged} onDone={() => setByHand(false)} />
+        {props.coach && (
+          <Tap onPress={() => setByHand(false)} accessibilityRole="button">
+            <Text style={s.dim}>Describe it to the coach instead</Text>
+          </Tap>
+        )}
+      </View>
+    );
+  }
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>Log food</Text>
@@ -745,7 +800,7 @@ export function LogBox(props: {
         style={[s.input, s.multiline]}
         value={text}
         onChangeText={setText}
-        placeholder="What did you eat? e.g. 2 eggs, toast and yoghurt"
+        placeholder="What did you eat? e.g. 2 eggs on toast and a banana"
         placeholderTextColor={c.dim}
         multiline
         editable={!busy}
@@ -767,6 +822,9 @@ export function LogBox(props: {
         </Tap>
       </View>
       {note && <Text style={s.note}>{note}</Text>}
+      <Tap onPress={() => setByHand(true)} accessibilityRole="button">
+        <Text style={s.dim}>I know the numbers: type them in</Text>
+      </Tap>
     </View>
   );
 }
@@ -812,7 +870,7 @@ export function Entries(props: { day: Day; onDelete: (id: number) => void; onEdi
               style={s.input}
               value={editing.quantity}
               onChangeText={set("quantity")}
-              placeholder="How much, e.g. 2 rotis"
+              placeholder="How much, e.g. 2 slices"
               placeholderTextColor={c.dim}
               maxLength={60}
               accessibilityLabel="Quantity"

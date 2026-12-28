@@ -11,7 +11,8 @@ import * as Notifications from "expo-notifications";
 import { useEffect, useRef, useState } from "react";
 import { BackHandler, Keyboard, KeyboardAvoidingView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import { isConfigured } from "./src/api";
+import { useConnection } from "./src/connection";
+import { ConnectScreen, SetupGate } from "./src/Welcome";
 import { DayProvider } from "./src/DayContext";
 import { useDay } from "./src/DayContext";
 import { toKey } from "./src/dates";
@@ -48,6 +49,7 @@ import { RoutineScreen } from "./src/Routines";
 import { Icon, type IconName, Tap } from "./src/ui";
 
 export default function App() {
+  const connected = useConnection();
   const [fontsReady] = useFonts({
     BigShoulders_600SemiBold,
     BigShoulders_800ExtraBold,
@@ -63,17 +65,20 @@ export default function App() {
       <StatusBar style="light" />
       {/* The bottom edge is left to the tab bar, which runs down behind Android's own buttons so the two read as one. */}
       <SafeAreaView style={s.safe} edges={["top", "left", "right"]}>
-        {isConfigured ? (
-          <DayProvider>
-            {/* The app draws edge to edge, so Android no longer shrinks the window for the keyboard.
-                This does it once, for every screen: whatever is on screen ends where the keyboard begins. */}
-            <KeyboardAvoidingView style={s.flex} behavior="padding">
-              <Tabs />
-            </KeyboardAvoidingView>
-          </DayProvider>
-        ) : (
-          <NotConfigured />
-        )}
+        {/* The app draws edge to edge, so Android no longer shrinks the window for the keyboard.
+            This does it once, for every screen: whatever is on screen ends where the keyboard begins. */}
+        <KeyboardAvoidingView style={s.flex} behavior="padding">
+          {connected ? (
+            // Keyed by server, so nothing of one is ever shown for another.
+            <SetupGate key={connected.url}>
+              <DayProvider>
+                <Tabs />
+              </DayProvider>
+            </SetupGate>
+          ) : (
+            <ConnectScreen />
+          )}
+        </KeyboardAvoidingView>
       </SafeAreaView>
     </SafeAreaProvider>
   );
@@ -228,18 +233,6 @@ function useKeyboardOpen(): boolean {
     };
   }, []);
   return open;
-}
-
-function NotConfigured() {
-  return (
-    <View style={s.center}>
-      <Text style={s.h1}>Not set up</Text>
-      <Text style={s.dim}>
-        This build has no backend address. Set EXPO_PUBLIC_API_URL and EXPO_PUBLIC_APP_TOKEN in
-        app/.env and rebuild.
-      </Text>
-    </View>
-  );
 }
 
 const s = StyleSheet.create({

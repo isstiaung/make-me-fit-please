@@ -14,6 +14,7 @@ import { useDay } from "./DayContext";
 import { fromKey } from "./dates";
 import { Photos } from "./Photos";
 import { RecapCard } from "./Recap";
+import { money } from "./money";
 import { sendOnWhatsApp } from "./share";
 import { c, f } from "./theme";
 import { useAction } from "./useAction";
@@ -21,7 +22,6 @@ import { useLoad } from "./useLoad";
 import { LoadNotice, Tap, WeekStrip } from "./ui";
 
 const short = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 const toNum = (v: string) => (v.trim() && !Number.isNaN(Number(v.replace(",", "."))) ? Number(v.replace(",", ".")) : null);
 
 const VERDICT = {
@@ -70,7 +70,7 @@ export function ProgressScreen() {
           <Measurements data={data} onSave={(b) => run(() => api.setMeasurement(data.today, b))} />
           <Benchmarks data={data} onSave={(b) => run(() => api.setBenchmark(data.today, b))} />
           <Photos today={data.today} />
-          <Stake data={data} onSettle={(week, paid) => run(() => api.settleWeek(week, paid))} />
+          {(data.fines || data.stake.owed_inr > 0) && <Stake data={data} onSettle={(week, paid) => run(() => api.settleWeek(week, paid))} />}
           <ReviewCard data={data} onWrite={() => run(api.writeReview)} />
           <RecapCard />
         </>
@@ -146,7 +146,7 @@ function Weight({ data }: { data: Data }) {
         </Text>
       ) : (
         <Text style={s.dim}>
-          {recent.length} weigh-in{recent.length === 1 ? "" : "s"} shown, goal {data.goal.weight_kg} kg
+          {recent.length} weigh-in{recent.length === 1 ? "" : "s"} shown{data.goal.weight_kg != null ? `, goal ${data.goal.weight_kg} kg` : ""}
         </Text>
       )}
     </View>
@@ -205,12 +205,15 @@ function Field(props: { label: string; value: string; onChange: (v: string) => v
 
 function Measurements(props: {
   data: Data;
-  onSave: (b: { waist_cm: number | null; neck_cm: number | null }) => Promise<boolean>;
+  onSave: (b: { waist_cm: number | null; neck_cm: number | null; hip_cm?: number | null }) => Promise<boolean>;
 }) {
   const latest = props.data.measurements[0];
   const first = props.data.measurements[props.data.measurements.length - 1];
   const [waist, setWaist] = useState("");
   const [neck, setNeck] = useState(latest?.neck_cm ? String(latest.neck_cm) : "");
+  // The body-fat formula for women needs the hips too.
+  const hips = props.data.person?.sex === "female";
+  const [hip, setHip] = useState(latest?.hip_cm ? String(latest.hip_cm) : "");
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>Waist and body fat</Text>
@@ -234,7 +237,7 @@ function Measurements(props: {
                 {latest.body_fat_pct}
                 <Text style={s.unit}>%</Text>
               </Text>
-              <Text style={s.dim}>estimated body fat · goal {props.data.goal.body_fat_pct}%</Text>
+              <Text style={s.dim}>estimated body fat{props.data.goal.body_fat_pct != null ? ` · goal ${props.data.goal.body_fat_pct}%` : ""}</Text>
             </View>
           )}
         </View>
@@ -244,11 +247,12 @@ function Measurements(props: {
       <View style={s.fields}>
         <Field label="Waist" value={waist} onChange={setWaist} unit="cm" />
         <Field label="Neck" value={neck} onChange={setNeck} unit="cm" />
+        {hips && <Field label="Hips" value={hip} onChange={setHip} unit="cm" />}
         <Tap
           style={[s.button, !toNum(waist) && s.off]}
           disabled={!toNum(waist)}
           onPress={async () => {
-            if (await props.onSave({ waist_cm: toNum(waist), neck_cm: toNum(neck) })) setWaist("");
+            if (await props.onSave({ waist_cm: toNum(waist), neck_cm: toNum(neck), ...(hips ? { hip_cm: toNum(hip) } : {}) })) setWaist("");
           }}
         >
           <Text style={[s.buttonText, !toNum(waist) && s.offText]}>Save</Text>
@@ -320,6 +324,7 @@ function Benchmarks(props: { data: Data; onSave: (b: Omit<Benchmark, "date">) =>
 }
 
 function Stake({ data, onSettle }: { data: Data; onSettle: (week: string, paid: boolean) => Promise<boolean> }) {
+  const inr = (n: number) => money(n, data.person?.currency);
   const weeks = data.stake.weeks.filter((w) => w.owed_inr > 0);
   // One week at a time; `busy` is the week being saved.
   const { runningKey: busy, run: runAction } = useAction();
@@ -329,7 +334,7 @@ function Stake({ data, onSettle }: { data: Data; onSettle: (week: string, paid: 
       <Text style={s.cardTitle}>Stake</Text>
       <Text style={[s.mid, data.stake.owed_inr > 0 && s.warn]}>
         {inr(data.stake.owed_inr)}
-        <Text style={s.unit}> owed to the partner</Text>
+        <Text style={s.unit}> owed{data.person?.paid_to ? ` to ${data.person.paid_to}` : ""}</Text>
       </Text>
       {weeks.map((w) => (
         <View key={w.week_start} style={s.stakeRow}>
@@ -347,7 +352,7 @@ function Stake({ data, onSettle }: { data: Data; onSettle: (week: string, paid: 
           </Tap>
         </View>
       ))}
-      {!weeks.length && <Text style={s.dim}>First miss is free. The second in a row costs ₹400.</Text>}
+      {!weeks.length && <Text style={s.dim}>First miss is free. The second in a row costs {inr(data.second_miss ?? 0)}.</Text>}
     </View>
   );
 }
@@ -381,9 +386,11 @@ function ReviewCard({ data, onWrite }: { data: Data; onWrite: () => Promise<bool
           <Text style={s.body}>{review.change}</Text>
           <Text style={s.label}>Focus</Text>
           <Text style={s.focus}>{review.next_week_focus}</Text>
-          <Tap style={s.ghost} onPress={() => sendOnWhatsApp(review.message_for_partner)}>
-            <Text style={s.ghostText}>Send summary to the partner</Text>
-          </Tap>
+          {!!review.message_for_partner && !!data.person?.partner && (
+            <Tap style={s.ghost} onPress={() => sendOnWhatsApp(review.message_for_partner)}>
+              <Text style={s.ghostText}>Send summary to {data.person.partner}</Text>
+            </Tap>
+          )}
         </>
       )}
       <Tap style={[s.button, busy && s.off]} disabled={busy} onPress={write}>
@@ -393,7 +400,7 @@ function ReviewCard({ data, onWrite }: { data: Data; onWrite: () => Promise<bool
           <Text style={s.buttonText}>{isThisWeek ? "Rewrite this week's review" : redoLast ? "Rewrite last week's review" : "Write this week's review"}</Text>
         )}
       </Tap>
-      {!review && <Text style={s.dim}>The coach reads the week, sets next week's targets and says what it changed. If you do not ask, it writes itself on Sunday at 23:30.</Text>}
+      {!review && <Text style={s.dim}>{data.coach === false ? "A plain summary of your week: days kept, weight and protein. Your targets stay as you set them." : "The coach reads the week, sets next week's targets and says what it changed."} If you do not ask, it writes itself on Sunday night.</Text>}
     </View>
   );
 }

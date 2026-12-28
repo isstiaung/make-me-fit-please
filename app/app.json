@@ -89,7 +89,8 @@
           "barStyle": "light"
         }
       ],
-      "expo-image"
+      "expo-image",
+      "expo-secure-store"
     ]
   }
 }

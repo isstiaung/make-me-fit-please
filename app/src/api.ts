@@ -1,10 +1,7 @@
-const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? "").replace(/\/$/, "");
-const APP_TOKEN = process.env.EXPO_PUBLIC_APP_TOKEN ?? "";
-
-export const isConfigured = Boolean(API_URL && APP_TOKEN);
+import { connection, type Connection } from "./connection";
 
 /** A library exercise's photo: 0 is the start position, 1 the end. Served as a public static file. */
-export const exerciseImage = (id: string, n: 0 | 1) => `${API_URL}/exercises/${encodeURIComponent(id)}/${n}.jpg`;
+export const exerciseImage = (id: string, n: 0 | 1) => `${connection()?.url ?? ""}/exercises/${encodeURIComponent(id)}/${n}.jpg`;
 
 export type FoodEntry = {
   id: number;
@@ -240,6 +237,9 @@ export type Day = {
   /** elapsed_seconds is measured by the backend at the moment it answered. */
   workout: { status: "planned" | "active" | "finished"; started_at: string | null; finished_at: string | null; elapsed_seconds: number };
   plan: DayPlan;
+  /** Who the app is for, and whether the server has an AI coach. Missing from a server older than this app. */
+  person?: Pick<Person, "name" | "partner" | "currency" | "paid_to">;
+  coach?: boolean;
   /** What the day would close itself as if left now, and why not light when only movement is missing. */
   auto_close: { type: KeptType | null; held_back: string | null };
   /**
@@ -257,7 +257,7 @@ export type Day = {
   totals: { kcal: number; protein_g: number };
   entries: FoodEntry[];
   checklist: ChecklistItem[];
-  /** Supplement slots: ticked but not part of closing the day. */
+  /** Daily habits: ticked but not part of closing the day. */
   habits: { key: string; label: string; detail: string; done: boolean; skipped: boolean }[];
 };
 
@@ -290,13 +290,14 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs?: number):
   }
 }
 
-async function send<T>(path: string, init: RequestInit): Promise<T> {
+async function send<T>(path: string, init: RequestInit, to: Connection | null = connection()): Promise<T> {
+  if (!to) throw new ApiError("This phone is not connected to a server yet.", null);
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${path}`, {
+    response = await fetch(`${to.url}${path}`, {
       ...init,
       headers: {
-        Authorization: `Bearer ${APP_TOKEN}`,
+        Authorization: `Bearer ${to.key}`,
         "Content-Type": "application/json",
         ...init?.headers,
       },
@@ -312,6 +313,45 @@ async function send<T>(path: string, init: RequestInit): Promise<T> {
   }
   return body;
 }
+
+/** Whether these connect: null when they do, otherwise a sentence saying what is wrong. */
+export async function tryConnection(to: Connection): Promise<string | null> {
+  try {
+    await send<unknown>("/v1/settings", { signal: AbortSignal.timeout(15_000) }, to);
+    return null;
+  } catch (e) {
+    const status = e instanceof ApiError ? e.status : null;
+    if (status === 401) return "That server answered, but the app key is not right. Copy it again, or make a new one with npm run new-key.";
+    return "Could not reach a server at that address. Check it for typos. A brand-new server can take a few minutes to answer.";
+  }
+}
+
+/** Who the app is for. */
+export type Person = {
+  name: string;
+  height_cm: number | null;
+  birth_year: number | null;
+  sex: "male" | "female" | null;
+  time_zone: string;
+  currency: string;
+  partner: string;
+  paid_to: string;
+  set_up: string | null;
+};
+export type Pace = "gentle" | "steady" | "fast";
+export type Proposal = { targets: { kcal: number; protein_g: number; steps: number }; weekly_loss_kg: number; how: { kcal: string; protein_g: string; steps: string } };
+export type SetupAnswers = {
+  person: Partial<Person>;
+  weight_kg: number;
+  goal_kg?: number;
+  pace?: Pace;
+  equipment: Equipment[];
+  days: number[];
+  foods: { label: string; quantity: string; protein_g: number; kcal: number }[];
+  wake: { hour: number; minute: number };
+  evening: boolean;
+  targets?: Proposal["targets"];
+};
 
 export type Review = {
   week_start: string;
@@ -337,12 +377,17 @@ export type Benchmark = {
 };
 
 export type Progress = {
+  person?: Pick<Person, "name" | "partner" | "currency" | "paid_to" | "sex">;
+  /** Whether fines are on, and what the second miss in a row costs. */
+  fines?: boolean;
+  second_miss?: number;
+  coach?: boolean;
   today: string;
   week_start: string;
   week: { date: string; day_type: DayType | null; status: DayStatus }[];
   standing: Day["standing"];
   weights: { date: string; weight_kg: number; avg_7d: number }[];
-  measurements: { date: string; waist_cm: number | null; neck_cm: number | null; body_fat_pct: number | null }[];
+  measurements: { date: string; waist_cm: number | null; neck_cm: number | null; hip_cm?: number | null; body_fat_pct: number | null }[];
   benchmarks: Benchmark[];
   reviews: Review[];
   goal: Goal;
@@ -382,7 +427,7 @@ export type SupplementHistory = { from: string; to: string; items: { key: string
 export type DoseStatus = "taken" | "skipped" | "none";
 export type Reminders = Record<ReminderId, { enabled: boolean; hour: number; minute: number }>;
 export type Profile = { about: string; equipment: string; diet: string; schedule: string; notes: string };
-export type Goal = { weight_kg: number; body_fat_pct: number; date: string; weekly_loss_kg: number };
+export type Goal = { weight_kg: number | null; body_fat_pct: number | null; date: string | null; weekly_loss_kg: number };
 export type ChecklistDef = Omit<ChecklistItem, "done">;
 
 export type Habit = { key: string; label: string; detail: string };
@@ -403,6 +448,9 @@ export type Settings = {
   reminders: Reminders;
   /** Evening training: the day it was switched on, or null while the person trains in the morning. */
   evening_since: string | null;
+  person: Person;
+  coach: boolean;
+  limits: { kcal_floor: number; protein: { low: number; high: number } };
   /** What the person has to train with right now, while that is not their usual kit; null otherwise. */
   kit_now: { has: Equipment[]; until: string | null } | null;
   /** The times switching it on sets. */
@@ -540,6 +588,10 @@ export const api = {
     request<Fasting>(`/v1/fasts/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteFast: (id: number) => request<Fasting>(`/v1/fasts/${id}`, { method: "DELETE" }),
   settings: () => request<Settings>("/v1/settings"),
+  addFood: (date: string, body: { description: string; quantity: string | null; kcal: number; protein_g: number }) =>
+    request<Day>(`/v1/day/${date}/food`, { method: "POST", body: JSON.stringify(body) }),
+  propose: (body: { weight_kg: number; pace: Pace | null; person: Partial<Person> }) => request<Proposal>("/v1/setup/propose", { method: "POST", body: JSON.stringify(body) }),
+  setup: (body: SetupAnswers) => request<Settings>("/v1/setup", { method: "POST", body: JSON.stringify(body) }),
   setEvening: (on: boolean) => request<Settings>("/v1/settings/evening", { method: "POST", body: JSON.stringify({ on }) }),
   /** Says what the person has to train with right now (`until` null runs until switched off), or goes back to the usual kit. */
   setKitNow: (body: { on: true; has: Equipment[]; until: string | null } | { on: false }) =>
@@ -550,11 +602,11 @@ export const api = {
   editEntry: (id: number, body: { description?: string; quantity?: string | null; kcal?: number; protein_g?: number }) =>
     request<Day>(`/v1/food/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   exportAll: () => request<Record<string, unknown>>("/v1/export"),
-  saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "habits" | "supplements" | "reminders" | "rules" | "program" | "training" | "kit", body: unknown) =>
+  saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "habits" | "supplements" | "reminders" | "rules" | "program" | "training" | "kit" | "person", body: unknown) =>
     request<Settings>(`/v1/settings/${key}`, { method: "PUT", body: JSON.stringify(body) }),
   cancelRuleChange: () => request<Settings>("/v1/settings/rules/pending", { method: "DELETE" }),
   progress: () => request<Progress>("/v1/progress"),
-  setMeasurement: (date: string, body: { waist_cm: number | null; neck_cm: number | null }) =>
+  setMeasurement: (date: string, body: { waist_cm: number | null; neck_cm: number | null; hip_cm?: number | null }) =>
     request<Progress>(`/v1/measurement/${date}`, { method: "PUT", body: JSON.stringify(body) }),
   setBenchmark: (date: string, body: Omit<Benchmark, "date">) =>
     request<Progress>(`/v1/benchmark/${date}`, { method: "PUT", body: JSON.stringify(body) }),

@@ -8,10 +8,12 @@ import { useDay } from "./DayContext";
 import { fromKey, shift, toKey } from "./dates";
 import { EQUIPMENT_LIST, EQUIPMENT_NAME, loadLibrary } from "./exerciseLibrary";
 import { c, f } from "./theme";
+import { connection, disconnect } from "./connection";
+import { money } from "./money";
 import { SupplementsSettings } from "./SupplementsSettings";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
-import { closeDay } from "./workoutSync";
+import { closeDay, outbox } from "./workoutSync";
 import type { SettingsSection } from "./nav";
 import { Icon, IconButton, LoadNotice, Tap, type IconName } from "./ui";
 
@@ -26,10 +28,10 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 const REMINDER_LABEL: Record<ReminderId, string> = {
   wake: "Wake up and weigh in",
   session: "Time to train (training days)",
-  whey: "Session done, take whey",
+  whey: "Protein after training",
   meal: "First meal",
   check: "Protein and steps check",
-  window: "Eating window closes",
+  window: "Last food of the day",
   close: "Close the day",
   sunday: "Sunday review (Sundays only)",
 };
@@ -49,7 +51,7 @@ const SECTIONS: { id: SettingsSection; title: string; icon: IconName; group: str
     group: "Your plan",
     summary: (d) => `${d.targets.kcal.toLocaleString()} kcal, ${d.targets.protein_g}g protein, ${d.targets.steps.toLocaleString()} steps`,
   },
-  { id: "goal", title: "Goal", icon: "flag-checkered", group: "Your plan", summary: (d) => `${d.goal.weight_kg} kg and ${d.goal.body_fat_pct}% body fat by ${shortDay(d.goal.date)}` },
+  { id: "goal", title: "Goal", icon: "flag-checkered", group: "Your plan", summary: (d) => (d.goal.weight_kg == null ? "Not set" : `${d.goal.weight_kg} kg${d.goal.body_fat_pct != null ? ` and ${d.goal.body_fat_pct}% body fat` : ""}${d.goal.date ? ` by ${shortDay(d.goal.date)}` : ""}`) },
   {
     id: "program",
     title: "Program and maintenance",
@@ -95,8 +97,10 @@ const SECTIONS: { id: SettingsSection; title: string; icon: IconName; group: str
     title: "Rules and stake",
     icon: "scale-balance",
     group: "Coach and rules",
-    summary: (d) => `Second miss ₹${d.rules.stake_second_miss_inr.toLocaleString("en-IN")}, at most ₹${d.rules.stake_weekly_cap_inr.toLocaleString("en-IN")} a week`,
+    summary: (d) => (d.rules.stake_second_miss_inr > 0 ? `Second miss ${money(d.rules.stake_second_miss_inr, d.person?.currency)}, at most ${money(d.rules.stake_weekly_cap_inr, d.person?.currency)} a week` : "What a day needs. No fines"),
   },
+  { id: "person", title: "About you", icon: "account-outline", group: "You and your server", summary: (d) => [d.person?.name || "No name", d.person?.time_zone?.replace(/_/g, " "), d.person?.partner && `partner ${d.person.partner}`].filter(Boolean).join(", ") },
+  { id: "server", title: "Server", icon: "server-network", group: "You and your server", summary: () => connection()?.url.replace(/^https?:\/\//, "") ?? "" },
   { id: "backup", title: "Backup", icon: "cloud-download-outline", group: "Your data", summary: () => "A weekly copy, and export everything as one file" },
 ];
 
@@ -125,7 +129,7 @@ export function SettingsScreen(props: {
       if (!ok) return;
       // The day is read again first: reminders are rebuilt from it, and a supplement list that
       // has just changed must not be scheduled from what was due before the change.
-      if (key === "targets" || key === "checklist" || key === "habits" || key === "supplements" || key === "training") await reload();
+      if (key === "targets" || key === "checklist" || key === "habits" || key === "supplements" || key === "training" || key === "person") await reload();
       if (key === "reminders" || key === "supplements") await refreshReminders();
     },
     [reload, refreshReminders, run],
@@ -223,6 +227,8 @@ export function SettingsScreen(props: {
       )}
       {data && section === "training" && <TrainingCard key={`training-${JSON.stringify(data.training.days)}`} data={data} save={save} />}
       {section === "backup" && <BackupCard />}
+      {data?.person && section === "person" && <PersonCard key={`person-${JSON.stringify(data.person)}`} data={data} save={save} />}
+      {section === "server" && <ServerCard coach={data?.coach} />}
     </ScrollView>
   );
 }
@@ -319,20 +325,87 @@ function Targets({ data, save }: CardProps) {
   );
 }
 
+/** A number that may be left empty. */
+const optional = (text: string) => (text.trim() ? num(text) : null);
+
+function PersonCard({ data, save }: CardProps) {
+  const p = data.person;
+  const [v, setV] = useState({ ...p, height_cm: String(p.height_cm ?? ""), birth_year: String(p.birth_year ?? "") });
+  const set = (k: keyof typeof v) => (value: string) => setV({ ...v, [k]: value });
+  const words = (label: string, key: "name" | "time_zone" | "currency" | "partner" | "paid_to", placeholder: string, capitals: "words" | "none" | "characters" = "words") => (
+    <View style={s.field}>
+      <Text style={s.label}>{label}</Text>
+      <TextInput style={s.input} value={v[key]} onChangeText={set(key)} placeholder={placeholder} placeholderTextColor={c.dim} autoCapitalize={capitals} autoCorrect={false} maxLength={60} accessibilityLabel={label} />
+    </View>
+  );
+  return (
+    <Card
+      title="About you"
+      hint="Kept on your own server. Your birth year and height make the calorie sums closer, and your height and sex the body-fat estimate."
+      onSave={() =>
+        save(
+          "person",
+          { ...v, height_cm: optional(v.height_cm), birth_year: optional(v.birth_year), currency: v.currency.trim().toUpperCase(), time_zone: v.time_zone.trim() },
+          "Saved.",
+        )
+      }
+    >
+      {words("Name", "name", "Your name")}
+      <View style={s.row}>
+        <Num label="Height" value={v.height_cm} onChange={set("height_cm")} unit="cm" />
+        <Num label="Year of birth" value={v.birth_year} onChange={set("birth_year")} />
+      </View>
+      <Text style={s.label}>Sex, for the formulas</Text>
+      <View style={s.chips}>
+        {([["female", "Female"], ["male", "Male"], [null, "Rather not say"]] as const).map(([id, label]) => (
+          <Tap key={label} style={[s.chip, v.sex === id && s.chipOn]} onPress={() => setV({ ...v, sex: id })} accessibilityRole="radio" accessibilityState={{ checked: v.sex === id }}>
+            <Text style={[s.chipText, v.sex === id && s.chipTextOn]}>{label}</Text>
+          </Tap>
+        ))}
+      </View>
+      {words("Time zone", "time_zone", "Europe/London", "none")}
+      <Text style={s.dim}>Your days start and end at midnight here, wherever your phone is.</Text>
+      {words("Currency", "currency", "USD", "characters")}
+      {words("Partner", "partner", "Nobody")}
+      <Text style={s.dim}>Someone who follows your progress. With a name here you can send them your day and your week. Their private page is made with npm run partner on your computer.</Text>
+      {words("Fines are paid to", "paid_to", "A person, a charity, a jar")}
+    </Card>
+  );
+}
+
+function ServerCard({ coach }: { coach?: boolean }) {
+  const leave = () => {
+    if (outbox.get().entries.length) return Alert.alert("Wait a moment", "Some workout changes have not reached your server yet. Open the app with a connection first, or they would be lost.");
+    Alert.alert("Connect to a different server?", "This phone forgets the address and the key, and asks for new ones. Nothing on your server changes. Progress photos stay on this phone.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Forget this server", style: "destructive", onPress: () => disconnect() },
+    ]);
+  };
+  return (
+    <Card title="Server" hint={connection()?.url}>
+      <Text style={s.body}>{coach === false ? "No AI key is set up, so there is no morning note and food is typed in by hand. Add one with npm run ai-key on your computer." : "The AI coach is on."}</Text>
+      <Tap style={s.ghost} onPress={leave}>
+        <Text style={s.ghostText}>Connect to a different server</Text>
+      </Tap>
+    </Card>
+  );
+}
+
 function GoalCard({ data, save }: CardProps) {
   const [v, setV] = useState({
-    weight_kg: String(data.goal.weight_kg),
-    body_fat_pct: String(data.goal.body_fat_pct),
+    weight_kg: String(data.goal.weight_kg ?? ""),
+    body_fat_pct: String(data.goal.body_fat_pct ?? ""),
     weekly_loss_kg: String(data.goal.weekly_loss_kg),
-    date: data.goal.date,
+    date: data.goal.date ?? "",
   });
   return (
     <Card
       title="Goal"
+      hint="Body fat and the date can be left empty."
       onSave={() =>
         save(
           "goal",
-          { weight_kg: num(v.weight_kg), body_fat_pct: num(v.body_fat_pct), weekly_loss_kg: num(v.weekly_loss_kg), date: v.date.trim() },
+          { weight_kg: optional(v.weight_kg), body_fat_pct: optional(v.body_fat_pct), weekly_loss_kg: num(v.weekly_loss_kg), date: v.date.trim() || null },
           "Goal saved. The coach uses it from the next brief.",
         )
       }
@@ -343,7 +416,7 @@ function GoalCard({ data, save }: CardProps) {
         <Num label="Loss a week" value={v.weekly_loss_kg} onChange={(weekly_loss_kg) => setV({ ...v, weekly_loss_kg })} unit="kg" />
       </View>
       <View style={s.field}>
-        <Text style={s.dim}>By (year-month-day)</Text>
+        <Text style={s.dim}>By (year-month-day), if you have a date in mind</Text>
         <TextInput style={s.input} value={v.date} onChangeText={(date) => setV({ ...v, date })} placeholder="2027-04-30" placeholderTextColor={c.dim} />
       </View>
     </Card>
@@ -363,7 +436,7 @@ function EveningCard({ data, onChange }: { data: Settings; onChange: (on: boolea
       hint={
         on
           ? `On since ${day(data.evening_since!)}. You wake at ${hhmm(data.reminders.wake)} and train at ${hhmm(data.reminders.session)}. Switching it off puts your morning times back.`
-          : `For when you are sleeping under seven hours. The wake-up moves to ${hhmm(t.wake)}, a reminder to train comes at ${hhmm(t.session)}, and whey and your after-training supplements move to ${hhmm(t.after)}. The coach plans around it.`
+          : `For when you are sleeping under seven hours. The wake-up moves to ${hhmm(t.wake)}, a reminder to train comes at ${hhmm(t.session)}, and your protein and supplements after training move to ${hhmm(t.after)}. The coach plans around it.`
       }
     >
       <Tap style={on ? s.ghost : s.button} disabled={busy} onPress={() => run(() => onChange(!on))}>
@@ -658,7 +731,7 @@ function HabitsCard({ data, save }: CardProps) {
   return (
     <Card
       title="Daily habits"
-      hint="The one-tap list on Home: stretching and anything else you want to tick each day. Supplements have their own section. The coach and the partner see how many you ticked; they do not decide whether a day counts."
+      hint="The one-tap list on Home: anything small you want to tick each day, such as stretching. Supplements have their own section. The coach sees how many you ticked; they do not decide whether a day counts."
       onSave={() => save("habits", rows, "Habits saved.")}
     >
       {rows.map((r, n) => (
@@ -798,10 +871,10 @@ function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void 
       </Text>
       <Text style={s.label}>Stake</Text>
       <View style={s.row}>
-        <Num label="Second miss in a row" value={v.stake} onChange={set("stake")} unit="₹" />
-        <Num label="Most in one week" value={v.cap} onChange={set("cap")} unit="₹" />
+        <Num label="Second miss in a row" value={v.stake} onChange={set("stake")} unit={data.person?.currency} />
+        <Num label="Most in one week" value={v.cap} onChange={set("cap")} unit={data.person?.currency} />
       </View>
-      <Text style={s.dim}>The first miss is always free. Each further miss in a row costs double the one before.</Text>
+      <Text style={s.dim}>Optional, and not for everyone: 0 switches fines off. The first miss is always free, and each further miss in a row costs double the one before. The app only keeps count; it never moves money.</Text>
     </Card>
   );
 }
