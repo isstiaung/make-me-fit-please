@@ -1,0 +1,30 @@
+// Puts a person's own values (server.json) over the public configuration (wrangler.jsonc). Kept
+// apart from the commands so it can be tested without touching Cloudflare.
+
+/** Reads JSON that may have whole-line // comments. */
+export const readJsonc = (text) => JSON.parse(text.replace(/^\s*\/\/.*$/gm, ""));
+
+const NAME = /^[a-z0-9](?:[a-z0-9-]{0,52}[a-z0-9])?$/;
+
+/** What is wrong with a server.json, or null. */
+export function problemWith(own) {
+  if (!own || typeof own !== "object") return "server.json is not readable.";
+  if (!NAME.test(own.name ?? "")) return "server.json needs a name: small letters, digits and dashes.";
+  if (!own.database_name || !/^[0-9a-f-]{36}$/.test(own.database_id ?? "")) return "server.json has no database.";
+  return null;
+}
+
+/** The configuration a deploy uses. Anything new in the public file comes through by itself. */
+export function deployConfig(shared, own) {
+  const problem = problemWith(own);
+  if (problem) throw new Error(problem);
+  return {
+    ...shared,
+    name: own.name,
+    ...(own.account_id ? { account_id: own.account_id } : {}),
+    d1_databases: [{ binding: "DB", database_name: own.database_name, database_id: own.database_id, migrations_dir: "migrations" }],
+    ...(own.backups_bucket ? { r2_buckets: [{ binding: "BACKUPS", bucket_name: own.backups_bucket }] } : {}),
+    ...(own.domain ? { routes: [{ pattern: own.domain, custom_domain: true }] } : {}),
+    ...(own.vars && Object.keys(own.vars).length ? { vars: { ...(shared.vars ?? {}), ...own.vars } } : {}),
+  };
+}

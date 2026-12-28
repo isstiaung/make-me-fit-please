@@ -1,0 +1,9 @@
+{
+  // Only for the tests: the same bindings as a server with weekly backups switched on.
+  "name": "tests",
+  "main": "../src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [{ "binding": "DB", "database_name": "fit" }],
+  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "tests" }]
+}

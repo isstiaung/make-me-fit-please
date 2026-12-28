@@ -1,0 +1,347 @@
+// Sets up, deploys and looks after your server on Cloudflare. Run from the worker folder:
+//
+//   npm run setup      first time: makes the database, the key and the server
+//   npm run deploy     sends the code as it is here to your server
+//   npm run update     gets the latest release, saves a copy of your data, and deploys
+//   npm run new-key    replaces the app key, for a new phone or a lost one
+//   npm run ai-key     adds, changes or removes the AI key
+//   npm run partner    makes a private page for someone who follows your progress
+//   npm run backups    switches weekly backups on
+//
+// Every command can be run again safely. Nothing is ever deleted.
+import { spawnSync } from "node:child_process";
+import { randomBytes, randomInt } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { deployConfig, problemWith, readJsonc } from "./config.mjs";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const OWN = join(ROOT, "server.json");
+const BUILT = join(ROOT, "wrangler.deploy.json");
+const APP_RELEASES = "https://github.com/isstiaung/make-me-fit-please/releases/latest";
+
+class Stop extends Error {}
+const stop = (message) => {
+  throw new Stop(message);
+};
+const say = (text = "") => console.log(text);
+
+// --- Questions --------------------------------------------------------------------------------
+
+let hidden = false;
+const output = new Writable({ write: (chunk, encoding, done) => (hidden || process.stdout.write(chunk, encoding), done()) });
+let questions = null;
+async function ask(question, fallback = "", { secret = false } = {}) {
+  questions ??= createInterface({ input: process.stdin, output, terminal: process.stdin.isTTY });
+  process.stdout.write(fallback ? `${question} [${fallback}] ` : `${question} `);
+  hidden = secret;
+  const answer = (await questions.question("")).trim();
+  hidden = false;
+  if (secret) say();
+  return answer || fallback;
+}
+const yes = async (question, fallback = "y") => /^y/i.test(await ask(`${question} (y/n)`, fallback));
+
+// --- Cloudflare -------------------------------------------------------------------------------
+
+const wranglerFile = join(ROOT, "node_modules", "wrangler", "bin", "wrangler.js");
+const account = () => (existsSync(OWN) ? own().account_id : undefined) ?? chosenAccount;
+let chosenAccount;
+/** Runs wrangler. `quiet` returns what it printed; otherwise it talks to the person directly. */
+function wrangler(args, { quiet = false, input, env = {}, allowFailure = false } = {}) {
+  if (!existsSync(wranglerFile)) stop("Run `npm install` in this folder first.");
+  const id = account();
+  const r = spawnSync(process.execPath, [wranglerFile, ...args], {
+    cwd: ROOT,
+    encoding: "utf8",
+    input,
+    stdio: quiet ? ["pipe", "pipe", "pipe"] : input === undefined ? "inherit" : ["pipe", "inherit", "inherit"],
+    env: { ...process.env, ...(id ? { CLOUDFLARE_ACCOUNT_ID: id } : {}), ...env },
+  });
+  if (r.status !== 0 && !allowFailure) stop(quiet ? `Cloudflare's tool said:\n${(r.stderr || r.stdout || "").trim()}` : "That step did not finish. What went wrong is printed above; nothing after it was done.");
+  return { ok: r.status === 0, out: r.stdout ?? "", err: r.stderr ?? "" };
+}
+/** The JSON in what wrangler printed, past any notices. */
+const json = (text) => {
+  const starts = [text.indexOf("["), text.indexOf("{")].filter((n) => n >= 0);
+  return JSON.parse(text.slice(Math.min(...starts)));
+};
+
+async function signIn() {
+  const who = () => {
+    const r = wrangler(["whoami", "--json"], { quiet: true, allowFailure: true });
+    try {
+      const info = json(r.out);
+      return info.loggedIn ? info : null;
+    } catch {
+      return null;
+    }
+  };
+  let info = who();
+  if (!info) {
+    say("You are not signed in to Cloudflare. A browser window will open; sign in, or make a free account there.");
+    wrangler(["login"]);
+    info = who() ?? stop("Still not signed in to Cloudflare. Run this again when you are.");
+  }
+  const accounts = info.accounts ?? [];
+  if (!accounts.length) stop("Your Cloudflare sign-in has no account. Open dash.cloudflare.com once, then run this again.");
+  if (accounts.length === 1) return accounts[0].id;
+  say("You have more than one Cloudflare account:");
+  accounts.forEach((a, n) => say(`  ${n + 1}. ${a.name}`));
+  const pick = Number(await ask("Which one should your server be in? Number:"));
+  return accounts[pick - 1]?.id ?? stop("Pick one of the numbers.");
+}
+
+// --- This server's own values -----------------------------------------------------------------
+
+function own() {
+  if (!existsSync(OWN)) stop("There is no server.json here, so this copy does not know your server. Run `npm run setup` first. If you already have a server, setup finds it and keeps its data.");
+  const values = JSON.parse(readFileSync(OWN, "utf8"));
+  const problem = problemWith(values);
+  if (problem) stop(`${problem} Run \`npm run setup\` to write it again.`);
+  return values;
+}
+const keep = (values) => writeFileSync(OWN, `${JSON.stringify(values, null, 2)}\n`);
+function build() {
+  const config = deployConfig(readJsonc(readFileSync(join(ROOT, "wrangler.jsonc"), "utf8")), own());
+  writeFileSync(BUILT, `${JSON.stringify(config, null, 2)}\n`);
+  return config;
+}
+
+/** Sends the code, with any secrets in the same step, so the server is never live without its key. Returns its addresses. */
+function send(secrets = null) {
+  build();
+  const work = join(tmpdir(), `fit-${randomBytes(6).toString("hex")}`);
+  mkdirSync(work, { mode: 0o700 });
+  try {
+    const report = join(work, "report.ndjson");
+    const args = ["deploy", "-c", BUILT];
+    if (secrets) {
+      const file = join(work, "secrets.json");
+      writeFileSync(file, JSON.stringify(secrets), { mode: 0o600 });
+      args.push("--secrets-file", file);
+    }
+    wrangler(args, { env: { WRANGLER_OUTPUT_FILE_PATH: report } });
+    const lines = existsSync(report) ? readFileSync(report, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
+    const targets = lines.filter((l) => l.type === "deploy").flatMap((l) => l.targets ?? []);
+    return targets.map((t) => (/^https?:/.test(t) ? t : `https://${t}`).replace(/ .*$/, "")).filter((t) => /^https:\/\/[^ ]+\.[a-z]/.test(t));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+const migrate = () => wrangler(["d1", "migrations", "apply", own().database_name, "--remote", "-c", BUILT], { env: { CI: "1" } });
+
+const newKey = () => randomBytes(24).toString("base64url");
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** The server must answer with the key and refuse without it. A new address can take a minute. */
+async function prove(address, key) {
+  const status = async (headers) => {
+    try {
+      return (await fetch(`${address}/v1/settings`, { headers, signal: AbortSignal.timeout(15_000) })).status;
+    } catch {
+      return 0;
+    }
+  };
+  for (let n = 0; n < 20; n++) {
+    if ((await status({ Authorization: `Bearer ${key}` })) === 200) {
+      if ((await status({})) !== 401) stop("Your server answered without the key, which it never should. Please report this before using it.");
+      return true;
+    }
+    await wait(5000);
+  }
+  return false;
+}
+
+function showConnection(address, key) {
+  say();
+  say("Type these two into the app on your phone, or copy them across:");
+  say();
+  say(`  Server address   ${address}`);
+  say(`  App key          ${key}`);
+  say();
+  say("The key opens all of your data, so treat it like a password. It is not saved anywhere on this");
+  say("computer. If you lose it, or your phone, `npm run new-key` makes another and shuts the old one out.");
+}
+
+async function askForAiKey() {
+  say("An AI coach is optional. With a Claude API key you get a morning note, food estimates from a sentence");
+  say("or a photo, and a written weekly review. Anthropic charges you for what you use. Without one,");
+  say("everything else works and you type food in by hand. You can add it later with `npm run ai-key`.");
+  const key = await ask("Claude API key (it will not show; press Enter for none):", "", { secret: true });
+  if (key && !key.startsWith("sk-ant-")) stop("That does not look like a Claude API key: they start with sk-ant-. Nothing was changed.");
+  return key;
+}
+
+// --- Commands --------------------------------------------------------------------------------
+
+async function setup() {
+  say("This makes your own server on Cloudflare: a database, and the program the app talks to.");
+  say();
+  const known = existsSync(OWN) ? JSON.parse(readFileSync(OWN, "utf8")) : {};
+  chosenAccount = known.account_id ?? (await signIn());
+
+  const name = known.name ?? (await ask("Name for your server (small letters, digits and dashes):", "make-me-fit"));
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,52}[a-z0-9])?$/.test(name)) stop("Use small letters, digits and dashes.");
+  const there = wrangler(["deployments", "list", "--name", name, "--json"], { quiet: true, allowFailure: true });
+  const exists = there.ok;
+  if (!exists && !/10007|does not exist|not found/i.test(there.err + there.out)) stop(`Could not check whether "${name}" is free:\n${(there.err || there.out).trim()}`);
+  if (exists && !known.name && !(await yes(`There is already something called "${name}" in this account. Is it your Make Me Fit Please server?`, "n"))) {
+    stop("Nothing was changed. Run this again and pick another name.");
+  }
+
+  const database = known.database_name ?? name;
+  const find = () => json(wrangler(["d1", "list", "--json"], { quiet: true }).out).find((d) => d.name === database);
+  let found = find();
+  if (found && !known.database_id && !exists && !(await yes(`There is already a database called "${database}". Use it, with whatever is in it?`, "n"))) stop("Nothing was changed. Run this again and pick another name.");
+  if (!found) {
+    say(`Making the database "${database}"...`);
+    wrangler(["d1", "create", database], { quiet: true });
+    found = find() ?? stop("The database was made but cannot be found yet. Run this again in a minute.");
+  }
+  keep({ ...known, account_id: chosenAccount, name, database_name: database, database_id: found.uuid });
+
+  build();
+  say("Preparing the database...");
+  migrate();
+
+  const secretNames = exists ? json(wrangler(["secret", "list", "--name", name], { quiet: true }).out).map((s) => s.name) : [];
+  const hasKey = secretNames.includes("APP_TOKEN");
+  const key = hasKey ? null : newKey();
+  const ai = secretNames.includes("ANTHROPIC_API_KEY") ? "" : await askForAiKey();
+  say();
+  say("Sending the server to Cloudflare. The first time also sends about 2,700 exercise photos, so it can");
+  say("take several minutes. If Cloudflare asks you to pick a workers.dev address, any free name will do.");
+  const secrets = { ...(key ? { APP_TOKEN: key } : {}), ...(ai ? { ANTHROPIC_API_KEY: ai } : {}) };
+  const addresses = send(Object.keys(secrets).length ? secrets : null);
+  const address = addresses.find((a) => a.includes(".workers.dev")) ?? addresses[0] ?? stop("Your server was sent, but Cloudflare did not say where it is. Look under Workers in dash.cloudflare.com.");
+  keep({ ...own(), address });
+
+  if (!key) {
+    say();
+    say(`Your server is up to date at ${address}. Its app key is unchanged. To connect another phone, run \`npm run new-key\`.`);
+    return;
+  }
+  say("Checking that it answers you and nobody else...");
+  const ok = await prove(address, key);
+  showConnection(address, key);
+  if (!ok) say("\nIt has not answered yet. A brand-new address can take a few minutes; if the app cannot connect, wait and try again.");
+  say(`\nGet the app: ${APP_RELEASES}`);
+}
+
+async function deploy() {
+  own();
+  build();
+  migrate();
+  const addresses = send();
+  say(`\nDone. Your server is at ${own().address ?? addresses[0] ?? own().name}.`);
+}
+
+async function update() {
+  const values = own();
+  const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
+  if (git("rev-parse", "--is-inside-work-tree").status !== 0) stop("This folder was not made with `git clone`, so it cannot update itself. Clone the project again and copy your server.json into its worker folder.");
+  if (git("status", "--porcelain", "--untracked-files=no").stdout.trim()) stop("Some of the project's files have been changed here, and an update would mix with them. Nothing was done. Commit or undo your changes first.");
+  say("Looking for a new release...");
+  if (git("fetch", "--tags", "--quiet", "origin").status !== 0) stop("Could not reach GitHub. Nothing was done.");
+  const latest = git("tag", "--list", "v*", "--sort=-v:refname").stdout.split("\n").find((t) => /^v\d+\.\d+(\.\d+)?$/.test(t));
+  if (!latest) stop("There is no release yet.");
+  const now = git("rev-parse", "HEAD").stdout.trim();
+  if (git("rev-list", "-n", "1", latest).stdout.trim() === now) return say(`You already have the latest release, ${latest}.`);
+  if (!(await yes(`Update to ${latest}?`))) return;
+
+  const folder = join(ROOT, "backups");
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, `before-${latest}-${new Date().toISOString().slice(0, 16).replace(":", "")}.sql`);
+  build();
+  say("Saving a copy of your data first...");
+  wrangler(["d1", "export", values.database_name, "--remote", "--output", file, "-c", BUILT]);
+  chmodSync(file, 0o600);
+  say(`Saved to ${file}`);
+
+  if (git("checkout", "--quiet", latest).status !== 0) stop(`Could not switch to ${latest}. Your server was not touched.`);
+  const install = spawnSync("npm", ["ci"], { cwd: ROOT, stdio: "inherit", shell: process.platform === "win32" });
+  if (install.status !== 0) {
+    git("checkout", "--quiet", now);
+    stop("Installing the new version failed, so this copy went back to the old one. Your server was not touched.");
+  }
+  // The new version's own deploy, in case how it is done has changed.
+  const done = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "deploy"], { cwd: ROOT, stdio: "inherit" });
+  if (done.status !== 0) stop(`The update did not finish. The old version still works with your data. Try \`npm run deploy\` again, or go back with \`git checkout ${now.slice(0, 9)}\` and \`npm run deploy\`.`);
+  say(`\nYour server is on ${latest}. Get the matching app: ${APP_RELEASES}`);
+}
+
+function setSecret(name, value) {
+  build();
+  wrangler(["secret", "put", name, "-c", BUILT], { quiet: true, input: `${value}\n` });
+}
+
+async function newKeyCommand() {
+  const { address } = own();
+  if (!(await yes("Make a new app key? Every phone using the old one stops working until you enter the new one."))) return;
+  const key = newKey();
+  setSecret("APP_TOKEN", key);
+  if (address) {
+    await prove(address, key);
+    showConnection(address, key);
+  } else say(`\n  App key   ${key}\n`);
+}
+
+async function aiKey() {
+  own();
+  const key = await askForAiKey();
+  build();
+  if (key) {
+    setSecret("ANTHROPIC_API_KEY", key);
+    return say("Done. The coach is on; open the app to see it.");
+  }
+  if (await yes("Remove the AI key from your server?", "n")) {
+    wrangler(["secret", "delete", "ANTHROPIC_API_KEY", "-c", BUILT], { env: { CI: "1" } });
+    say("Done. The coach is off.");
+  }
+}
+
+async function partner() {
+  const { address } = own();
+  say("This makes a read-only page of your progress for one other person: your streak, weight, and the last");
+  say("two weeks. It opens with a private link and then a PIN. Running it again replaces both.");
+  if (!(await yes("Make the page?"))) return;
+  const code = randomBytes(24).toString("hex");
+  const pin = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  setSecret("VIEW_PIN", pin);
+  setSecret("VIEW_TOKEN", code);
+  say(`\n  Link   ${address ?? "https://<your server>"}/r/${code}`);
+  say(`  PIN    ${pin}\n`);
+  say("Send the link and the PIN separately. Then put their name in the app: Settings, About you.");
+}
+
+async function backups() {
+  const values = own();
+  if (values.backups_bucket) return say("Weekly backups are already on.");
+  say("Every Monday a full copy of your data is saved to Cloudflare's file storage, R2. It has a free");
+  say("allowance far larger than this needs, but Cloudflare asks for a payment card to switch R2 on.");
+  if (!(await yes("Switch weekly backups on?"))) return;
+  const bucket = `${values.name}-backups`;
+  const made = wrangler(["r2", "bucket", "create", bucket], { quiet: true, allowFailure: true });
+  if (!made.ok && !/already exists|10004/i.test(made.err + made.out)) stop(`Could not make the storage. If R2 is not switched on yet, do that at dash.cloudflare.com under R2, then run this again.\n${made.err.trim()}`);
+  keep({ ...values, backups_bucket: bucket });
+  send();
+  say("Done. The first copy is made next Monday; Settings, Backup in the app shows the date.");
+}
+
+const COMMANDS = { setup, deploy, update, "new-key": newKeyCommand, "ai-key": aiKey, partner, backups };
+const command = COMMANDS[process.argv[2]];
+try {
+  if (!command) stop(`Use one of: ${Object.keys(COMMANDS).join(", ")}.`);
+  await command();
+} catch (error) {
+  if (!(error instanceof Stop)) throw error;
+  console.error(`\n${error.message}`);
+  process.exitCode = 1;
+} finally {
+  questions?.close();
+}

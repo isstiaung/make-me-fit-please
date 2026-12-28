@@ -1,3 +1,7 @@
 node_modules
 .wrangler
 .dev.vars
+# This server's own values, and what a deploy makes from them.
+server.json
+wrangler.deploy.json
+backups/
