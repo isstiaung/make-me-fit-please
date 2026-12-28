@@ -202,8 +202,9 @@ async function setup() {
   const name = known.name ?? (await ask("Name for your server (small letters, digits and dashes):", "make-me-fit"));
   if (!/^[a-z0-9](?:[a-z0-9-]{0,52}[a-z0-9])?$/.test(name)) stop("Use small letters, digits and dashes.");
   const there = wrangler(["deployments", "list", "--name", name, "--json"], { quiet: true, allowFailure: true });
-  const exists = there.ok;
-  if (!exists && !/10007|does not exist|not found/i.test(there.err + there.out)) stop(`Could not check whether "${name}" is free:\n${(there.err || there.out).trim()}`);
+  // A first upload that was cut off leaves a name with nothing behind it, which lists as empty.
+  const exists = there.ok && json(there.out).length > 0;
+  if (!there.ok && !/10007|does not exist|not found/i.test(there.err + there.out)) stop(`Could not check whether "${name}" is free:\n${(there.err || there.out).trim()}`);
   if (exists && !known.name && !(await yes(`There is already something called "${name}" in this account. Is it your Make Me Fit Please server?`, "n"))) {
     stop("Nothing was changed. Run this again and pick another name.");
   }
