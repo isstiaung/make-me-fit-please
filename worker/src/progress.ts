@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { plannedSets, type Brief } from "./brief";
-import { Config, eveningTimes, kitNow, profileText } from "./config";
+import { Config, eveningTimes, kitNow, money, profileText, type Person } from "./config";
+import { credentials, hasCoach, server } from "./server";
+import { plainReview } from "./summary";
 import { loadWorkouts, summarise, trainingByDay, type HistoryWorkout } from "./history";
 import { goalReached, maintenanceState } from "./maintenance";
 import { recordEvents } from "./records";
@@ -10,23 +12,31 @@ import { stakeLedger } from "./stake";
 import { dayStatus, programPhase, validDate } from "./status";
 import { addDays, standing, weekStart, type DayType } from "./streak";
 
-export const HEIGHT_CM = 180;
-
 /** How a day is described to the coach: its type if kept, otherwise its status. */
 export function describeDay(date: string, type: DayType | null, today: string, programStart: string): string {
   const status = dayStatus(date, type, { today, programStart });
   return status === "kept" && type ? type : status;
 }
 
-/** US Navy estimate for men, from waist, neck and height in centimetres. */
-export function bodyFatPct(waist_cm: number | null, neck_cm: number | null): number | null {
-  if (!waist_cm || !neck_cm || waist_cm <= neck_cm) return null;
+/**
+ * US Navy body-fat estimate, in centimetres: waist, neck and height, and for women the hips
+ * too. Null when a number it needs is missing, or when no sex is set, because the two formulas
+ * give very different answers and guessing one would be wrong for half of people.
+ */
+export function bodyFatPct(m: { waist_cm: number | null; neck_cm: number | null; hip_cm?: number | null }, person: Pick<Person, "height_cm" | "sex">): number | null {
+  const { waist_cm: waist, neck_cm: neck, hip_cm: hip } = m;
+  const height = person.height_cm;
+  if (!waist || !neck || !height || !person.sex) return null;
+  const girth = person.sex === "female" ? waist + (hip ?? 0) - neck : waist - neck;
+  if (girth <= 0 || (person.sex === "female" && !hip)) return null;
   const pct =
-    495 / (1.0324 - 0.19077 * Math.log10(waist_cm - neck_cm) + 0.15456 * Math.log10(HEIGHT_CM)) - 450;
+    person.sex === "female"
+      ? 495 / (1.29579 - 0.35004 * Math.log10(girth) + 0.221 * Math.log10(height)) - 450
+      : 495 / (1.0324 - 0.19077 * Math.log10(girth) + 0.15456 * Math.log10(height)) - 450;
   return Math.round(pct * 10) / 10;
 }
 
-type Env = { DB: D1Database; ANTHROPIC_API_KEY?: string; ANTHROPIC_AUTH_TOKEN?: string };
+type Env = { DB: D1Database; ANTHROPIC_API_KEY?: string; ANTHROPIC_AUTH_TOKEN?: string; COACH_MODEL?: string };
 type Deps = {
   todayKey: () => string;
   coachFailure: (e: unknown) => { error: string; status: 422 | 429 | 502 | 503 } | null;
@@ -81,7 +91,7 @@ async function loadProgress(db: D1Database, today: string) {
   const start = program.start;
   const [weights, measurements, benchmarks, reviews, targets] = await db.batch([
     db.prepare("SELECT date, weight_kg FROM day WHERE weight_kg IS NOT NULL AND date > date(?, '-120 days') ORDER BY date").bind(today),
-    db.prepare("SELECT date, waist_cm, neck_cm FROM measurement ORDER BY date DESC LIMIT 30"),
+    db.prepare("SELECT date, waist_cm, neck_cm, hip_cm FROM measurement ORDER BY date DESC LIMIT 30"),
     db.prepare("SELECT * FROM benchmark ORDER BY date DESC LIMIT 12"),
     db.prepare("SELECT week_start, body, created_at FROM review ORDER BY week_start DESC LIMIT 8"),
     db.prepare("SELECT effective_from, kcal, protein_g, steps, reason, source FROM target_set ORDER BY effective_from DESC LIMIT 6"),
@@ -110,6 +120,11 @@ async function loadProgress(db: D1Database, today: string) {
     week,
     standing: standing(ledger.typeMap, today, start),
     goal: cfg.get("goal", today),
+    person: (({ name, partner, currency, paid_to, sex }) => ({ name, partner, currency, paid_to, sex }))(cfg.get("person", today)),
+    /** Whether fines are switched on. */
+    fines: cfg.get("rules", today).stake_second_miss_inr > 0,
+    second_miss: cfg.get("rules", today).stake_second_miss_inr,
+    coach: server.coach,
     phase: programPhase(today, start, program.maintenance_from),
     /** The band the person is holding, once maintaining; null while losing weight. */
     maintenance: maintenanceState(program, today, average, cfg.get("goal", today)),
@@ -118,7 +133,7 @@ async function loadProgress(db: D1Database, today: string) {
     weights: trend,
     measurements: (measurements.results as { date: string; waist_cm: number | null; neck_cm: number | null }[]).map((m) => ({
       ...m,
-      body_fat_pct: bodyFatPct(m.waist_cm, m.neck_cm),
+      body_fat_pct: bodyFatPct(m, cfg.get("person", today)),
     })),
     benchmarks: benchmarks.results,
     reviews: (reviews.results as { week_start: string; body: string }[]).map((r) => ({
@@ -147,11 +162,10 @@ async function reviewWeek(db: D1Database, today: string): Promise<string> {
 type Failure = { error: string; status: 422 | 429 | 502 | 503 };
 
 /**
- * Has the coach review the week and stores it with next week's targets. `auto` marks one
+ * Has the coach review the week, or without an AI key sums it up in plain numbers, and stores it with next week's targets. `auto` marks one
  * written for them on Sunday night. Returns null when it is written, or why it could not be.
  */
 export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promise<Failure | null> {
-  if (!env.ANTHROPIC_API_KEY && !env.ANTHROPIC_AUTH_TOKEN) return { error: "coach is not configured", status: 503 };
   const db = env.DB;
   const today = deps.todayKey();
   const monday = await reviewWeek(db, today);
@@ -228,10 +242,32 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
   const thisWeek = progress.stake.weeks.find((w) => w.week_start === monday);
 
   const reviewCfg = await Config.load(db);
+  const person = reviewCfg.get("person", today);
+  const weight = progress.weights.length ? progress.weights[progress.weights.length - 1].avg_7d : null;
   let review: Review;
   try {
-    review = await writeReview(
-      { apiKey: env.ANTHROPIC_API_KEY, authToken: env.ANTHROPIC_AUTH_TOKEN },
+    const inWeek = daily.filter((d) => d.date >= monday && d.date <= addDays(monday, 6));
+    const mean = (rows: (number | null)[]) => { const known = rows.filter((x): x is number => x != null); return known.length ? known.reduce((a, b) => a + b, 0) / known.length : null; };
+    const thisAvg = mean(inWeek.map((d) => d.weight_kg));
+    const lastAvg = mean(daily.filter((d) => d.date >= addDays(monday, -7) && d.date < monday).map((d) => d.weight_kg));
+    const logged = inWeek.filter((d) => d.protein_logged_g > 0);
+    review = !hasCoach(env) ? plainReview(
+      {
+        kept: inWeek.filter((d) => ["full", "light", "floor"].includes(d.closed_as)).length,
+        missed: inWeek.filter((d) => d.closed_as === "miss").length,
+        off: inWeek.filter((d) => d.closed_as === "off").length,
+        weight_change_kg: thisAvg == null || lastAvg == null ? null : Math.round((thisAvg - lastAvg) * 10) / 10,
+        weigh_ins: inWeek.filter((d) => d.weight_kg != null).length,
+        protein_avg_g: logged.length ? Math.round(logged.reduce((n, d) => n + d.protein_logged_g, 0) / logged.length) : null,
+        sets: inWeek.reduce((n, d) => n + d.sets_done, 0),
+        weekly_loss_kg: reviewCfg.get("goal", today).weekly_loss_kg,
+        maintaining: !!progress.maintenance,
+        owed: progress.stake.owed_inr > 0 ? money(progress.stake.owed_inr, person.currency) : null,
+        partner: person.partner,
+      },
+      { kcal: current.kcal, protein_g: current.protein_g, steps: current.steps },
+    ) : await writeReview(
+      credentials(env),
       {
         today,
         week_start: monday,
@@ -242,11 +278,12 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
         measurements: progress.measurements.slice(0, 6),
         benchmarks: progress.benchmarks.slice(0, 3),
         streak_days: progress.standing.streak,
-        owed_this_week_inr: thisWeek?.owed_inr ?? 0,
-        owed_unpaid_total_inr: progress.stake.owed_inr,
+        ...(progress.stake.owed_inr > 0 || thisWeek?.owed_inr ? { owed_this_week: money(thisWeek?.owed_inr ?? 0, person.currency), owed_unpaid_total: money(progress.stake.owed_inr, person.currency) } : {}),
         previous_reviews: progress.reviews.slice(0, 2).map((r) => ({ week_start: r.week_start, verdict: r.verdict, change: r.change, diet_break: r.diet_break })),
       },
-      profileText(reviewCfg.get("profile", today), reviewCfg.get("goal", today), progress.maintenance, eveningTimes(reviewCfg, today), kitNow(reviewCfg, today)),
+      profileText(reviewCfg.get("profile", today), reviewCfg.get("goal", today), progress.maintenance, eveningTimes(reviewCfg, today), kitNow(reviewCfg, today), person),
+      person,
+      weight,
     );
   } catch (error) {
     const failure = deps.coachFailure(error);
@@ -258,7 +295,8 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
   if (progress.maintenance) review.diet_break = false;
   // Coming off a maintenance week, calories may return to the deficit in one step.
   const leavingBreak = !progress.maintenance && progress.reviews[0]?.diet_break === true && !review.diet_break;
-  review.targets = clampTargets(current, review.targets, review.diet_break, leavingBreak);
+  // Without a coach the targets stay exactly where the person set them.
+  if (hasCoach(env)) review.targets = clampTargets(current, review.targets, review.diet_break, leavingBreak, { sex: person.sex, weight_kg: weight });
   // Next week's targets are always written, changed or not, so rewriting the review
   // replaces what an earlier run set and never removes a row it did not create.
   const nextMonday = addDays(monday, 7);
@@ -309,16 +347,17 @@ export function progressRoutes(deps: Deps) {
 
   app.put("/measurement/:date", async (c) => {
     const date = c.req.param("date");
-    const body = await c.req.json<{ waist_cm?: number | null; neck_cm?: number | null }>();
+    const body = await c.req.json<{ waist_cm?: number | null; neck_cm?: number | null; hip_cm?: number | null }>();
     const waist = num(body.waist_cm, 50, 160);
     const neck = num(body.neck_cm, 25, 60);
-    if (!DATE_RE.test(date) || waist === undefined || neck === undefined) {
-      return c.json({ error: "Enter waist and neck in centimetres." }, 400);
+    const hip = num(body.hip_cm, 60, 180);
+    if (!DATE_RE.test(date) || waist === undefined || neck === undefined || hip === undefined) {
+      return c.json({ error: "Enter the measurements in centimetres." }, 400);
     }
     await c.env.DB.prepare(
-      "INSERT INTO measurement (date, waist_cm, neck_cm) VALUES (?, ?, ?) ON CONFLICT (date) DO UPDATE SET waist_cm = excluded.waist_cm, neck_cm = excluded.neck_cm",
+      "INSERT INTO measurement (date, waist_cm, neck_cm, hip_cm) VALUES (?, ?, ?, ?) ON CONFLICT (date) DO UPDATE SET waist_cm = excluded.waist_cm, neck_cm = excluded.neck_cm, hip_cm = COALESCE(excluded.hip_cm, hip_cm)",
     )
-      .bind(date, waist, neck)
+      .bind(date, waist, neck, hip)
       .run();
     return c.json(await loadProgress(c.env.DB, deps.todayKey()));
   });

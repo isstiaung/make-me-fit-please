@@ -31,6 +31,7 @@ export function maintenanceKcal(weightKg: number): number {
 export function maintenanceState(program: Program, today: string, average7d: number | null, goal: Goal): MaintenanceState | null {
   if (!program.maintenance_from || today < program.maintenance_from) return null;
   const hold = program.maintenance_hold_kg ?? goal.weight_kg;
+  if (hold == null) return null;
   const low = round1(hold - MAINTENANCE_BAND_KG);
   const high = round1(hold + MAINTENANCE_BAND_KG);
   const position: BandPosition = average7d == null ? "unknown" : average7d > high ? "above" : average7d < low ? "below" : "inside";
@@ -40,5 +41,5 @@ export function maintenanceState(program: Program, today: string, average7d: num
 /** True when the 7-day average, on enough weigh-ins, is at or under the goal weight and the person is still cutting. */
 export function goalReached(program: Program, today: string, average7d: number | null, weighIns: number, goal: Goal): boolean {
   if (today < program.start || (program.maintenance_from && today >= program.maintenance_from)) return false;
-  return average7d != null && weighIns >= GOAL_WEIGH_INS && average7d <= goal.weight_kg;
+  return average7d != null && goal.weight_kg != null && weighIns >= GOAL_WEIGH_INS && average7d <= goal.weight_kg;
 }

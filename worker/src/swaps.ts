@@ -49,9 +49,9 @@ type Fits = { name: string; id?: string | null; target: string; note: string; ki
 /**
  * An exercise as the person can do it with `has`: itself when the person has what it needs, else its first
  * stand-in that the person does. The sets and the rest stay; the note says what it replaces. `has`
- * null means their usual kit, and nothing changes.
+ * null means the usual kit, and nothing changes. `forGood` leaves out what it replaces, for a plan built around the kit from the start.
  */
-export function fitExercise<E extends Fits>(e: E, has: Equipment[] | null, customs?: Customs): E {
+export function fitExercise<E extends Fits>(e: E, has: Equipment[] | null, customs?: Customs, forGood = false): E {
   if (!has) return e;
   const id = resolveId(e.name, e.id, customs);
   if (!id || !missingKit(exerciseById(id, customs), has).length) return e;
@@ -59,7 +59,7 @@ export function fitExercise<E extends Fits>(e: E, has: Equipment[] | null, custo
   if (!swap) return e;
   // How it is logged and how its load steps up belong to the exercise it replaces.
   const { kind: _kind, add_kg: _add, ...rest } = e;
-  return { ...rest, name: swap.name, id: swap.id, target: swap.target ?? e.target, note: `${swap.note}. In place of ${e.name.toLowerCase()}, for what you have right now` } as E;
+  return { ...rest, name: swap.name, id: swap.id, target: swap.target ?? e.target, note: forGood ? swap.note : `${swap.note}. In place of ${e.name.toLowerCase()}, for what you have right now` } as E;
 }
 
 export const fitExercises = <E extends Fits>(list: E[], has: Equipment[] | null, customs?: Customs): E[] => (has ? list.map((e) => fitExercise(e, has, customs)) : list);

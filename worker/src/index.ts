@@ -5,13 +5,15 @@ import { plannedSets, workingSetCount, writeNote, type Brief } from "./brief";
 import { ahead, choices, firstPlan, position, roundOf, atPosition, REST, sessionAt, sessionByKey, type PlanRecord } from "./plan";
 import { estimateFood, RefusedError, type FoodImage } from "./claude";
 import { carriedKcal, suggestedToday } from "./budget";
-import { Config, eveningTimes, kitNow, profileText, type PlannedSession, type Rules } from "./config";
+import { Config, eveningTimes, kitNow, profileText, type Person, type PlannedSession, type Rules } from "./config";
 import { signedIn, type AccessApp } from "./access";
+import { dateKey, nightTime, setZone, todayKey } from "./clock";
+import { credentials, hasCoach, server } from "./server";
+import { kcalFloor } from "./targets";
 import { BACKUP_TABLES, backupRoutes, exportAll, saveBackup } from "./backup";
 import { renderPage, type PageDay } from "./page";
 import { fastingRoutes, runningFast } from "./fasting";
 import { hevyRoutes } from "./hevy";
-import { renderTestsPage, TEST_KEYS } from "./checklist";
 import { daySupplements, dosesLine, supplementRoutes, SUPPLEMENTS_SINCE } from "./supplements";
 import { aimsFrom, applyActivities, historyRoutes, lastTimes, loadWorkouts, trainingByDay } from "./history";
 import { workoutRoutes } from "./workoutRoutes";
@@ -49,28 +51,27 @@ type Env = {
   APP_TOKEN: string;
   ANTHROPIC_API_KEY?: string;
   ANTHROPIC_AUTH_TOKEN?: string;
+  /** The Claude model the coach uses. Left out, the one in server.ts. */
+  COACH_MODEL?: string;
   /** Long random string in the link given to the accountability partner. */
   VIEW_TOKEN?: string;
   /** When set, the partner page asks for this PIN after the link. */
   VIEW_PIN?: string;
-  /** The link code and PIN of their own test checklist page. Separate from the partner page's. */
-  TESTS_TOKEN?: string;
-  TESTS_PIN?: string;
   /**
-   * Cloudflare Access in front of the two pages: the team's address, the host
-   * the pages are served on, and each page's own Access application. A page whose audience
-   * tag is set asks for the Access sign-in and no PIN; one without keeps its PIN.
+   * Cloudflare Access in front of the partner page: the team's address, the host the page is
+   * served on, and the Access application's audience tag. With all three set the page asks for
+   * the Access sign-in and no PIN; otherwise it asks for its PIN.
    */
   ACCESS_ISSUER?: string;
   PAGES_HOST?: string;
   ACCESS_AUD_PARTNER?: string;
-  ACCESS_AUD_TESTS?: string;
   HEVY_API_KEY?: string;
   /** Where the weekly copies are kept. Without it the app works and no copies are made. */
   BACKUPS?: R2Bucket;
 };
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+const NO_COACH = "No AI key is set up on your server, so the coach is off. Everything else works, and food can be typed in by hand.";
 const LOCKED_MESSAGE = "That day is locked. Nothing on it can be changed after the end of the following day.";
 
 /**
@@ -186,21 +187,18 @@ app.use("*", cors());
 app.get("/", (c) => c.text("ok"));
 
 const PAGE_HEADERS = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
-/** Wrong PINs at one door inside the window. Each door counts its own. */
+/** Wrong PINs at the door inside the window. */
 const wrongPins = async (db: D1Database, door: string) =>
   (await db.prepare(`SELECT COUNT(*) AS n FROM pin_attempt WHERE door = ? AND at > datetime('now', '-${PIN_WINDOW_MINUTES} minutes')`).bind(door).first<{ n: number }>())?.n ?? 0;
 const LOCKED_PIN = `Too many wrong PINs. Try again in ${PIN_WINDOW_MINUTES} minutes.`;
 
 /**
- * A page that opens with a secret code in its link and then either a Cloudflare Access
- * sign-in or a PIN. There are two, with separate codes, Access applications,
- * PINs and cookies, so being let into one never lets anyone into the other.
+ * The partner page: it opens with a secret code in its link and then either a Cloudflare
+ * Access sign-in or a PIN. With neither set up the page does not exist.
  */
-type Door = { prefix: "r" | "t"; token?: string; pin?: string; cookie: string; access: AccessApp | null };
+type Door = { prefix: "r"; token?: string; pin?: string; cookie: string; access: AccessApp | null };
 const accessApp = (env: Env, aud: string | undefined): AccessApp | null => (env.ACCESS_ISSUER && env.PAGES_HOST && aud ? { issuer: env.ACCESS_ISSUER, aud } : null);
 const partnerDoor = (env: Env): Door => ({ prefix: "r", token: env.VIEW_TOKEN, pin: env.VIEW_PIN, cookie: PIN_COOKIE, access: accessApp(env, env.ACCESS_AUD_PARTNER) });
-/** Their own checklist. Unlike the partner page it is never served without a sign-in or a PIN. */
-const testsDoor = (env: Env): Door => ({ prefix: "t", token: env.TESTS_TOKEN, pin: env.TESTS_PIN, cookie: "fit_tests", access: accessApp(env, env.ACCESS_AUD_TESTS) });
 const homeOf = (door: Door) => `/${door.prefix}/${door.token}`;
 
 /** Works out where this visitor stands at a door. The rules are `doorState` in pin.ts. */
@@ -211,7 +209,7 @@ async function standingAt(c: Context<{ Bindings: Env }>, door: Door): Promise<Do
   return doorState({
     codeOk,
     pinSet: !!door.pin,
-    openWithoutPin: door.prefix === "r",
+    openWithoutPin: false,
     remembered,
     // Only counted when it can matter, so an open page costs no extra query.
     wrongInWindow: codeOk && door.pin && !remembered ? await wrongPins(c.env.DB, door.prefix) : 0,
@@ -281,52 +279,6 @@ async function enterPin(c: Context<{ Bindings: Env }>, door: Door): Promise<Resp
 }
 
 app.post("/r/:token", (c) => enterPin(c, partnerDoor(c.env)));
-app.post("/t/:token", (c) => enterPin(c, testsDoor(c.env)));
-
-// The phone test checklist: their own page, with its own link code and PIN. Ticks and notes are
-// kept in the database so they are the same on every device and can be read back when fixing things.
-app.get("/t/:token", async (c) => {
-  const refused = await gate(c, testsDoor(c.env));
-  if (refused) return refused;
-  const [ticks, note] = await c.env.DB.batch([
-    c.env.DB.prepare("SELECT key FROM test_tick"),
-    c.env.DB.prepare("SELECT body FROM test_note WHERE id = 1"),
-  ]);
-  return c.html(
-    renderTestsPage(
-      homeOf(testsDoor(c.env)),
-      new Set((ticks.results as { key: string }[]).map((r) => r.key)),
-      (note.results[0] as { body: string } | undefined)?.body ?? "",
-      c.req.query("saved") === "1",
-    ),
-    200,
-    PAGE_HEADERS,
-  );
-});
-
-app.post("/t/:token/notes", async (c) => {
-  const refused = await gate(c, testsDoor(c.env));
-  if (refused) return refused;
-  const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
-  const body = typeof form.body === "string" ? form.body.slice(0, 8000) : "";
-  await c.env.DB.prepare(
-    "INSERT INTO test_note (id, body) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET body = excluded.body, updated_at = datetime('now')",
-  )
-    .bind(body)
-    .run();
-  return c.redirect(`${homeOf(testsDoor(c.env))}?saved=1`, 303);
-});
-
-// Ticks or unticks one item.
-app.post("/t/:token/tick/:key", async (c) => {
-  const refused = await gate(c, testsDoor(c.env));
-  if (refused) return refused;
-  const key = c.req.param("key");
-  if (!TEST_KEYS.has(key)) return c.text("Not found", 404);
-  const removed = await c.env.DB.prepare("DELETE FROM test_tick WHERE key = ?").bind(key).run();
-  if (!removed.meta.changes) await c.env.DB.prepare("INSERT INTO test_tick (key) VALUES (?)").bind(key).run();
-  return c.redirect(homeOf(testsDoor(c.env)), 303);
-});
 
 // Read-only progress page for the accountability partner. The secret in the link reaches the
 // PIN box; the PIN (remembered on that phone for a month) reaches the page.
@@ -334,8 +286,9 @@ app.get("/r/:token", async (c) => {
   const refused = await gate(c, partnerDoor(c.env));
   if (refused) return refused;
   const db = c.env.DB;
+  const cfg = await wake(c.env);
   const today = todayKey();
-  const cfg = await Config.load(db);
+  const person = cfg.get("person", today);
   const programStart = cfg.get("program", today).start;
   const from = addDays(today, -13);
   const [types, days, food, briefs, sets, targets, firstWeight, habitTicks] = await db.batch([
@@ -397,17 +350,29 @@ app.get("/r/:token", async (c) => {
       days: list,
       program_start: programStart,
       rules: cfg.get("rules", today),
+      name: person.name,
+      currency: person.currency,
     }),
     200,
     PAGE_HEADERS,
   );
 });
 
+/** Reads what every request needs to know first: the person's time zone, and whether there is a coach. */
+async function wake(env: Env): Promise<Config> {
+  const cfg = await Config.load(env.DB);
+  // The person row that is in force: their zone is not known yet, so the latest one is used.
+  setZone(cfg.get("person", "9999-12-31").time_zone);
+  server.coach = hasCoach(env);
+  return cfg;
+}
+
 app.use("/v1/*", async (c, next) => {
   const header = c.req.header("Authorization") ?? "";
   if (!c.env.APP_TOKEN || !sameText(header, `Bearer ${c.env.APP_TOKEN}`)) {
     return c.json({ error: "unauthorized" }, 401);
   }
+  await wake(c.env);
   await next();
 });
 
@@ -427,12 +392,6 @@ type SetRow = {
   took_seconds: number | null;
 };
 
-// Days are judged in the user's timezone. A day can be closed or changed until the end of the next day.
-const TIME_ZONE = "Asia/Kolkata";
-
-/** The calendar day a moment falls on, in their timezone. */
-const dateKey = (at: Date): string => new Intl.DateTimeFormat("en-CA", { timeZone: TIME_ZONE }).format(at);
-const todayKey = (): string => dateKey(new Date());
 
 /**
  * Sets toward a full day: every ticked set of the plan's workout except warm-ups, against the
@@ -539,6 +498,9 @@ async function ensurePlan(db: D1Database, date: string): Promise<void> {
   await db.prepare("INSERT OR IGNORE INTO brief (date, body) VALUES (?, ?)").bind(date, JSON.stringify(body)).run();
   await applyActivities(db, date, todayKey());
 }
+
+/** The parts of the person the app's screens use. */
+export const shownPerson = (p: Person) => ({ name: p.name, partner: p.partner, currency: p.currency, paid_to: p.paid_to });
 
 async function loadDay(db: D1Database, date: string) {
   const cfg = await Config.load(db);
@@ -665,7 +627,7 @@ async function loadDay(db: D1Database, date: string) {
     earlier.push({ target_kcal: kcalTargetOn(d), eaten_kcal: eatenBy.get(d) ?? null });
   }
   const carried = carriedKcal(earlier);
-  const suggested = suggestedToday(targetRow.kcal, earlier, daysLeft);
+  const suggested = suggestedToday(targetRow.kcal, earlier, daysLeft, kcalFloor(cfg.get("person", date).sex));
 
   // Sunday routine: what is due this week.
   const daysSince = (d: string | undefined) => (d ? Math.round((Date.parse(date) - Date.parse(d)) / 86_400_000) : null);
@@ -739,6 +701,9 @@ async function loadDay(db: D1Database, date: string) {
       kept: (awayDays.results as { date: string; day_type: DayType }[]).filter((r) => r.day_type !== "off" && r.date >= addDays(today, -1)).map((r) => r.date),
       max_days_off_per_month: cfg.get("rules", today).max_days_off_per_month,
     },
+    /** Who the app is for, as far as a screen needs to know, and whether there is an AI coach. */
+    person: shownPerson(cfg.get("person", date)),
+    coach: server.coach,
     /** What it would close itself as if left now, and why light is held back when it is. */
     auto_close: autoClose(options, moved, rules),
     /** What the person has to train with on this day, while that is not their usual kit; null otherwise. */
@@ -934,8 +899,8 @@ app.post("/v1/day/:date/log", async (c) => {
   if (body.image && !IMAGE_TYPES.includes(body.image.media_type)) {
     return c.json({ error: "unsupported image type" }, 400);
   }
-  if (!c.env.ANTHROPIC_API_KEY && !c.env.ANTHROPIC_AUTH_TOKEN) {
-    return c.json({ error: "coach is not configured" }, 503);
+  if (!hasCoach(c.env)) {
+    return c.json({ error: NO_COACH }, 503);
   }
 
   let result;
@@ -943,9 +908,9 @@ app.post("/v1/day/:date/log", async (c) => {
     const cfg = await Config.load(c.env.DB);
     const before = await loadDay(c.env.DB, date);
     result = await estimateFood(
-      { apiKey: c.env.ANTHROPIC_API_KEY, authToken: c.env.ANTHROPIC_AUTH_TOKEN },
+      credentials(c.env),
       body,
-      profileText(cfg.get("profile", date), cfg.get("goal", date), before.maintenance, eveningTimes(cfg, date), kitNow(cfg, date)),
+      profileText(cfg.get("profile", date), cfg.get("goal", date), before.maintenance, eveningTimes(cfg, date), kitNow(cfg, date), cfg.get("person", date)),
       {
         ticked: before.checklist.filter((i) => i.done).map((i) => `${i.label} (${i.quantity}, ${i.protein_g}g protein)`),
         logged: before.entries.filter((e) => e.source !== "checklist").map((e) => `${e.description}${e.quantity ? ` (${e.quantity})` : ""}`),
@@ -985,8 +950,8 @@ app.post("/v1/day/:date/brief", async (c) => {
   const today = await loadDay(c.env.DB, date);
   if (!today.brief) return c.json({ error: "There is no plan for this day." }, 409);
   if (today.brief.opening && !body.refresh) return c.json(today);
-  if (!c.env.ANTHROPIC_API_KEY && !c.env.ANTHROPIC_AUTH_TOKEN) {
-    return c.json({ error: "coach is not configured" }, 503);
+  if (!hasCoach(c.env)) {
+    return c.json({ error: NO_COACH }, 503);
   }
 
   const from = addDays(date, -7);
@@ -1086,14 +1051,14 @@ app.post("/v1/day/:date/brief", async (c) => {
   let note;
   try {
     note = await writeNote(
-      { apiKey: c.env.ANTHROPIC_API_KEY, authToken: c.env.ANTHROPIC_AUTH_TOKEN },
+      credentials(c.env),
       {
         date,
         weekday: weekday(date),
         weight_kg: today.weight_kg,
         weight_avg_7d: today.weight_avg_7d,
         week_budget: today.week_budget,
-        profile: profileText(briefCfg.get("profile", date), briefCfg.get("goal", date), today.maintenance, eveningTimes(briefCfg, date), kitNow(briefCfg, date)),
+        profile: profileText(briefCfg.get("profile", date), briefCfg.get("goal", date), today.maintenance, eveningTimes(briefCfg, date), kitNow(briefCfg, date), briefCfg.get("person", date)),
         maintenance: today.maintenance,
         watch_today: describeWatched(date),
         last_night: { sleep_hours: today.sleep_hours, lights_out: today.lights_out },
@@ -1294,6 +1259,27 @@ app.post("/v1/day/:date/skip", async (c) => {
   return c.json(await loadDay(c.env.DB, date));
 });
 
+// Food typed in by hand, with its own numbers: for when there is no AI key, no signal to it, or
+// the person already knows them.
+app.post("/v1/day/:date/food", async (c) => {
+  const date = c.req.param("date");
+  if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
+  if (date > todayKey()) return c.json({ error: "That day has not come yet." }, 409);
+  const body = await c.req.json<{ description?: unknown; quantity?: unknown; kcal?: unknown; protein_g?: unknown }>().catch(() => null);
+  const description = typeof body?.description === "string" ? body.description.trim() : "";
+  if (!description || description.length > 120) return c.json({ error: "The name needs 1 to 120 characters." }, 400);
+  const quantity = typeof body?.quantity === "string" ? body.quantity.trim() : "";
+  if (quantity.length > 60) return c.json({ error: "The quantity can be up to 60 characters." }, 400);
+  const { kcal, protein_g } = body!;
+  if (typeof kcal !== "number" || !(kcal >= 0 && kcal <= 5000) || typeof protein_g !== "number" || !(protein_g >= 0 && protein_g <= 300)) {
+    return c.json({ error: "Calories must be 0 to 5,000 and protein 0 to 300g." }, 400);
+  }
+  await c.env.DB.prepare("INSERT INTO food_entry (date, description, quantity, kcal, protein_g, source) VALUES (?, ?, ?, ?, ?, 'manual')")
+    .bind(date, description, quantity || null, Math.round(kcal), Math.round(protein_g * 10) / 10)
+    .run();
+  return c.json(await reopenIfUnearned(c.env.DB, date));
+});
+
 app.post("/v1/day/:date/checklist/:key", async (c) => {
   const date = c.req.param("date");
   const item = (await Config.load(c.env.DB)).get("checklist", date).find((i) => i.key === c.req.param("key"));
@@ -1442,7 +1428,9 @@ app.route("/v1", fastingRoutes({ now: () => Date.now() }));
 app.route("/v1", progressRoutes({ todayKey, coachFailure }));
 
 /**
- * The night's work, in local time (see wrangler.jsonc): it runs at 23:30 and again at 00:05.
+ * The night's work. The trigger fires every half hour (wrangler.jsonc) and this does nothing
+ * except in the half hour before and the half hour after midnight where the person lives
+ * (`nightTime` in clock.ts), so it runs twice a night: once just before midnight, once just after.
  * - Every run closes yesterday if it is still open and earns a type.
  * - On Sunday at 23:30 the week's review is written if the person has not written it, and at 00:05 on
  *   Monday it is tried again if that failed.
@@ -1457,6 +1445,8 @@ async function nightly(env: Env) {
       console.error(`${name} failed`, (error as Error).message);
     }
   };
+  await wake(env);
+  if (!nightTime(new Date())) return;
   await job("auto-close", () => closeYesterday(env.DB));
   const today = todayKey();
   const weekdayNumber = new Date(`${today}T00:00:00Z`).getUTCDay();

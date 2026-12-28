@@ -113,7 +113,7 @@ export function autoClose(options: CloseOption[], moved: boolean, rules: Rules):
   return {
     type,
     held_back: held
-      ? `It will not close itself as a light day, because nothing shows you moved: no sets, no watch session and under ${rules.auto_light_steps.toLocaleString("en-IN")} steps. If you did the light-day list, close it yourself.`
+      ? `It will not close itself as a light day, because nothing shows you moved: no sets, no watch session and under ${rules.auto_light_steps.toLocaleString("en")} steps. If you did the light-day list, close it yourself.`
       : null,
   };
 }

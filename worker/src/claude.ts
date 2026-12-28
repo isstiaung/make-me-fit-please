@@ -5,8 +5,8 @@ import { z } from "zod";
 export const FoodLogSchema = z.object({
   entries: z.array(
     z.object({
-      description: z.string().describe("Short name of the food, e.g. 'Paneer bhurji'"),
-      quantity: z.string().describe("Assumed amount, e.g. '1 katori (150g)' or '2 rotis'"),
+      description: z.string().describe("Short name of the food, e.g. 'Scrambled eggs'"),
+      quantity: z.string().describe("Assumed amount, e.g. '1 bowl (150g)' or '2 slices'"),
       kcal: z.number().int(),
       protein_g: z.number(),
     }),
@@ -22,9 +22,21 @@ export type FoodImage = {
   data: string;
 };
 
-const SYSTEM = `(These instructions were written about one person, and are removed.)`;
+const SYSTEM = `You turn what one person says or photographs about their food into log entries with estimated calories and protein.
 
-export type Credentials = { apiKey?: string; authToken?: string };
+They are watching their weight. What they eat and who they are are described at the end, where they have said.
+
+How to estimate:
+- Return one entry per distinct food or drink. Skip water, black coffee and plain tea.
+- When no amount is given, assume an ordinary single home serving and say what you assumed in "quantity".
+- Home and restaurant cooking carries oil, butter or ghee that cannot be seen. Include it in the estimate rather than assuming lean preparation, because under-counting is what breaks a deficit.
+- Give your single best estimate as a whole number of kcal and protein to the nearest gram. Do not give ranges.
+- If the message contains nothing about food or drink, return no entries and say so in "note".
+- The message may end with an "already_counted" block listing what they have ticked on their checklist or logged earlier today. Those are in their totals already. When what they describe or photograph is clearly one of those same items (the eggs they ticked, the protein powder they ticked), leave it out so it is not counted twice, and say in "note" what you left out and why. Log it only when it is plainly an additional serving, such as a later meal or a larger amount than the ticked item. When you cannot tell, leave it out and say so, because they can add it with one more message.
+
+They read the result on their phone straight after eating, so keep descriptions short and plain, and write the note to them as "you".`;
+
+export type Credentials = { apiKey?: string; authToken?: string; model: string };
 
 export class RefusedError extends Error {}
 
@@ -57,7 +69,7 @@ export async function estimateFood(
   }
   const counted = [
     already.ticked.length
-      ? `Already ticked on their checklist today and counted: ${already.ticked.join("; ")}.`
+      ? `Already ticked on the checklist today and counted: ${already.ticked.join("; ")}.`
       : null,
     already.logged.length ? `Already logged today: ${already.logged.join("; ")}.` : null,
   ].filter(Boolean);
@@ -69,7 +81,7 @@ export async function estimateFood(
   });
 
   const response = await client.messages.parse({
-    model: "claude-opus-5-5",
+    model: creds.model,
     max_tokens: 16000,
     system: `${SYSTEM}\n\n${profile}`,
     messages: [{ role: "user", content }],

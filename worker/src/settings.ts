@@ -18,12 +18,17 @@ import {
   type Reminders,
   type Rules,
   type Supplements,
+  DEFAULT_TRAINING,
   type Kit,
+  type Person,
   type KitNow,
   type Training,
 } from "./config";
 import { EQUIPMENT, EQUIPMENT_NAME, exerciseById, loadCustoms, missingKit, resolveId, type Customs, type Equipment } from "./library";
 import { fitExercise } from "./swaps";
+import { minutesOf, setZone, todayKey as clockToday, validZone } from "./clock";
+import { server } from "./server";
+import { kcalFloor, PACES, proteinRange, propose, type Pace } from "./targets";
 import { trainingProblem } from "./plan";
 
 type Env = { DB: D1Database };
@@ -39,7 +44,32 @@ import { programPhase, validDate } from "./status";
 const between = (v: unknown, min: number, max: number): v is number => typeof v === "number" && v >= min && v <= max;
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
 
-/** Returns a cleaned value, or a sentence saying what is wrong. */
+/** Checks who the app is for. `set_up` is kept as it is: only setup writes it. */
+function cleanPerson(v: Partial<Person> | null, today: string, current: Person): Person | string {
+  if (!v || typeof v !== "object") return "Send the details to save.";
+  const year = Number(today.slice(0, 4));
+  const next = { ...current, ...v, set_up: current.set_up };
+  if (!text(next.name, 40) || !text(next.partner, 40) || !text(next.paid_to, 40)) return "Names can be up to 40 characters.";
+  if (next.height_cm != null && !between(next.height_cm, 100, 230)) return "Height must be 100 to 230 cm.";
+  if (next.birth_year != null && !between(next.birth_year, 1900, year)) return "Enter the year you were born.";
+  if (next.birth_year != null && year - next.birth_year < 18) return "This app is for adults only.";
+  if (next.sex != null && next.sex !== "male" && next.sex !== "female") return "Pick male, female, or leave it unset.";
+  if (!validZone(next.time_zone)) return "That time zone is not one the server knows. Use a name such as Europe/London.";
+  if (typeof next.currency !== "string" || !/^[A-Z]{3}$/.test(next.currency)) return "The currency is a three-letter code, such as USD or INR.";
+  return {
+    name: next.name.trim(),
+    height_cm: next.height_cm == null ? null : Math.round(next.height_cm),
+    birth_year: next.birth_year == null ? null : Math.round(next.birth_year),
+    sex: next.sex ?? null,
+    time_zone: next.time_zone,
+    currency: next.currency,
+    partner: next.partner.trim(),
+    paid_to: next.paid_to.trim(),
+    set_up: current.set_up,
+  };
+}
+
+/** Each returns a cleaned value, or a sentence saying what is wrong. */
 const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEFAULTS)[K]) => (typeof DEFAULTS)[K] | string } = {
   rules: (v: Rules, _today, current) =>
     between(v?.protein_share, 0.5, 1) &&
@@ -88,9 +118,13 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
       : "Up to 12 habits, each with a name.",
   supplements: (v: unknown) => cleanSupplements(v),
   goal: (v: Goal, today) =>
-    between(v?.weight_kg, 40, 150) && between(v?.body_fat_pct, 5, 35) && between(v?.weekly_loss_kg, 0, 1) && validDate(v?.date) && v.date > today
-      ? { weight_kg: v.weight_kg, body_fat_pct: v.body_fat_pct, date: v.date, weekly_loss_kg: v.weekly_loss_kg }
-      : "Goal weight must be 40 to 150kg, body fat 5 to 35%, weekly loss 0 to 1kg, and the date in the future.",
+    (v?.weight_kg == null || between(v.weight_kg, 35, 250)) &&
+    (v?.body_fat_pct == null || between(v.body_fat_pct, 5, 50)) &&
+    between(v?.weekly_loss_kg, 0, 1) &&
+    (v?.date == null || (validDate(v.date) && v.date > today))
+      ? { weight_kg: v.weight_kg ?? null, body_fat_pct: v.body_fat_pct ?? null, date: v.date ?? null, weekly_loss_kg: v.weekly_loss_kg }
+      : "Goal weight must be 35 to 250kg, body fat 5 to 50%, weekly loss 0 to 1kg, and the date in the future. Any but the weekly loss can be left empty.",
+  person: (v: Person, today, current) => cleanPerson(v, today, current),
   profile: (v: Profile) =>
     text(v?.about, 600) && text(v?.equipment, 800) && text(v?.diet, 600) && text(v?.schedule, 600) && text(v?.notes, 600)
       ? { about: v.about, equipment: v.equipment, diet: v.diet, schedule: v.schedule, notes: v.notes }
@@ -186,6 +220,11 @@ async function snapshot(db: D1Database, today: string) {
     // Targets and the checklist decide whether today can be closed, so an edit starts tomorrow.
     next_day: addDays(today, 1),
     goal,
+    person: cfg.get("person", today),
+    /** Whether an AI key is set on this server. */
+    coach: server.coach,
+    /** The limits no target goes past, for this person. */
+    limits: { kcal_floor: kcalFloor(cfg.get("person", today).sex), protein: proteinRange(average) },
     profile: cfg.get("profile", today),
     checklist: cfg.get("checklist", today),
     habits: cfg.get("habits", today),
@@ -422,6 +461,82 @@ export function settingsRoutes(deps: Deps) {
       .bind(today, JSON.stringify(next))
       .run();
     await deps.refitPlan(db, today, before);
+    return c.json(await snapshot(db, today));
+  });
+
+  // First-time setup. `propose` works out starting targets and shows the sum behind each;
+  // `setup` stores everything at once and starts counting. It runs once per server: after that
+  // each part is changed in its own place in Settings.
+  app.post("/setup/propose", async (c) => {
+    const body = await c.req.json<{ weight_kg?: unknown; pace?: unknown; person?: Partial<Person> }>().catch(() => null);
+    const today = deps.todayKey();
+    const cfg = await Config.load(c.env.DB);
+    const person = cleanPerson(body?.person ?? {}, today, cfg.get("person", today));
+    if (typeof person === "string") return c.json({ error: person }, 400);
+    if (!between(body?.weight_kg, 35, 250)) return c.json({ error: "Enter your weight, 35 to 250 kg." }, 400);
+    if (body?.pace != null && !(typeof body.pace === "string" && body.pace in PACES)) return c.json({ error: "Pick a pace." }, 400);
+    return c.json(propose(body!.weight_kg as number, person, (body?.pace as Pace | null) ?? null, Number(today.slice(0, 4))));
+  });
+
+  app.post("/setup", async (c) => {
+    const db = c.env.DB;
+    const before = await Config.load(db);
+    if (before.get("person", "9999-12-31").set_up) return c.json({ error: "This server is already set up. Change things in Settings." }, 409);
+    const b = await c.req
+      .json<{ person?: Partial<Person>; weight_kg?: unknown; goal_kg?: unknown; pace?: unknown; equipment?: unknown; days?: unknown; foods?: unknown; wake?: { hour?: unknown; minute?: unknown }; evening?: unknown; targets?: { kcal?: unknown; protein_g?: unknown; steps?: unknown } }>()
+      .catch(() => null);
+    if (!b) return c.json({ error: "Send the setup answers." }, 400);
+    // The new time zone decides what today is, so it is taken first.
+    if (b.person?.time_zone !== undefined && !validZone(b.person.time_zone)) return c.json({ error: "That time zone is not one the server knows." }, 400);
+    if (b.person?.time_zone) setZone(b.person.time_zone);
+    const today = clockToday();
+    const person = cleanPerson(b.person ?? {}, today, before.get("person", today));
+    if (typeof person === "string") return c.json({ error: person }, 400);
+    const weight = b.weight_kg;
+    if (!between(weight, 35, 250)) return c.json({ error: "Enter your weight, 35 to 250 kg." }, 400);
+    const losing = b.pace != null;
+    if (losing && !(typeof b.pace === "string" && b.pace in PACES)) return c.json({ error: "Pick a pace." }, 400);
+    if (losing && !(between(b.goal_kg, 35, 250) && b.goal_kg < weight)) return c.json({ error: "Your goal weight should be below your weight now. To hold your weight, pick that instead." }, 400);
+    if (losing && person.height_cm && (b.goal_kg as number) / (person.height_cm / 100) ** 2 < 18.5) return c.json({ error: "That goal is below a healthy weight for your height. Pick a higher one." }, 400);
+    const has = Array.isArray(b.equipment) ? EQUIPMENT.filter((x) => (b.equipment as unknown[]).includes(x)) : [];
+    const days = Array.isArray(b.days) ? [...new Set(b.days)].sort() : DEFAULT_TRAINING.days;
+    const foods = VALIDATE.checklist(b.foods, today, before.get("checklist", today));
+    if (typeof foods === "string") return c.json({ error: foods }, 400);
+    if (foods.length < 3) return c.json({ error: "Pick at least three protein foods: a bad day still counts when three are ticked." }, 400);
+    const year = Number(today.slice(0, 4));
+    const proposal = propose(weight, person, losing ? (b.pace as Pace) : null, year);
+    const t = b.targets ?? proposal.targets;
+    const floor = kcalFloor(person.sex);
+    const range = proteinRange(weight);
+    if (!between(t.kcal, floor, 5000) || !between(t.protein_g, range.low, range.high) || !between(t.steps, 1000, 40000)) {
+      return c.json({ error: `Calories must be at least ${floor}, protein ${range.low} to ${range.high}g and steps 1,000 to 40,000.` }, 400);
+    }
+    const wake = { hour: b.wake?.hour ?? 7, minute: b.wake?.minute ?? 0 };
+    if (!between(wake.hour, 0, 23) || !between(wake.minute, 0, 59)) return c.json({ error: "Enter a wake-up time." }, 400);
+    // The plan, with every exercise they lack the equipment for replaced for good.
+    const training: Training = { ...DEFAULT_TRAINING, days: days as number[], optional: has.includes("barbell") ? DEFAULT_TRAINING.optional : [], sessions: DEFAULT_TRAINING.sessions.map((s) => ({ ...s, exercises: s.key === "gym" ? s.exercises : s.exercises.map((e) => fitExercise(e, has, undefined, true)) })) };
+    const problem = trainingProblem(training);
+    if (problem) return c.json({ error: problem }, 400);
+    const reminders = before.get("reminders", today);
+    const next: Partial<typeof DEFAULTS> = {
+      person: { ...person, set_up: today },
+      // After midday a day is mostly gone, so counting starts tomorrow and today is practice.
+      program: { start: minutesOf(new Date()) < 12 * 60 ? today : addDays(today, 1), maintenance_from: losing ? null : today, maintenance_hold_kg: losing ? null : weight },
+      goal: { weight_kg: losing ? (b.goal_kg as number) : weight, body_fat_pct: null, date: null, weekly_loss_kg: proposal.weekly_loss_kg },
+      kit: { home: has, gym: ["barbell", "dumbbell", "bench", "band"], park: [], anywhere: [] },
+      training,
+      checklist: foods,
+      reminders: { ...reminders, wake: { enabled: true, hour: wake.hour, minute: wake.minute }, session: b.evening === true ? { enabled: true, hour: 19, minute: 0 } : { ...reminders.session, enabled: false } },
+    };
+    await db.batch([
+      ...Object.entries(next).map(([key, value]) =>
+        db.prepare("INSERT INTO config (key, effective_from, body) VALUES (?, ?, ?) ON CONFLICT (key, effective_from) DO UPDATE SET body = excluded.body, updated_at = datetime('now')").bind(key, today, JSON.stringify(value)),
+      ),
+      db.prepare("INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason, source) VALUES (?, ?, ?, ?, 'From setup', 'hand') ON CONFLICT (effective_from) DO UPDATE SET kcal = excluded.kcal, protein_g = excluded.protein_g, steps = excluded.steps, reason = excluded.reason, source = 'hand'").bind(today, Math.round(t.kcal), Math.round(t.protein_g), Math.round(t.steps)),
+      db.prepare("INSERT INTO day (date, weight_kg) VALUES (?, ?) ON CONFLICT (date) DO UPDATE SET weight_kg = excluded.weight_kg").bind(today, weight),
+      // A plan handed out before setup was not theirs.
+      db.prepare("DELETE FROM brief WHERE date = ?").bind(today),
+    ]);
     return c.json(await snapshot(db, today));
   });
 

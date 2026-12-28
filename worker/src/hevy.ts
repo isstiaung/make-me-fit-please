@@ -1,3 +1,4 @@
+import { dateKey } from "./clock";
 import { Hono } from "hono";
 import type { PlannedExercise, PlannedSession } from "./config";
 import { resolveId } from "./library";
@@ -111,8 +112,8 @@ hevyRoutes.post("/hevy/import", async (c) => {
               "INSERT INTO hevy_workout (id, date, title, exercises) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET date = excluded.date, title = excluded.title, exercises = excluded.exercises",
             ).bind(
               w.id,
-              // The calendar day where the person is, not in UTC: a 05:00 workout belongs to that morning.
-              new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(w.start_time!)),
+              // The calendar day where the person lives, not in UTC: a 05:00 workout belongs to that morning.
+              dateKey(new Date(w.start_time!)),
               w.title ?? null,
               JSON.stringify(
                 (w.exercises ?? []).map((ex) => ({

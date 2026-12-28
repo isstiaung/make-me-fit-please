@@ -1,4 +1,4 @@
-import type { Rules } from "./config";
+import { money, type Rules } from "./config";
 import type { StakeWeek } from "./stake";
 import type { DayStatus } from "./status";
 
@@ -30,6 +30,8 @@ export type PageData = {
   days: PageDay[];
   program_start: string;
   rules: Rules;
+  name: string;
+  currency: string;
 };
 
 const esc = (v: unknown) =>
@@ -46,14 +48,16 @@ const STATUS_LABEL: Record<DayStatus, string> = {
   miss: "Miss",
 };
 const fmt = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+  new Date(`${date}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const pct = (share: number) => `${Math.round(share * 100)}%`;
 /** What a day needs in protein, as the rules put it: grams when fixed, else a share of the target. */
 const protein = (r: { protein_share: number; protein_floor_g?: number | null }) =>
   r.protein_floor_g != null ? `${r.protein_floor_g}g of protein` : `${pct(r.protein_share)} of protein`;
-const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
 export function renderPage(d: PageData): string {
+  const inr = (n: number) => money(n, d.currency);
+  const whose = d.name ? `${d.name}'s progress` : "Progress";
+  const fines = d.rules.stake_second_miss_inr > 0;
   const headline = d.today < d.program_start
     ? `Starts ${fmt(d.program_start)}`
     : !d.started
@@ -90,7 +94,7 @@ export function renderPage(d: PageData): string {
 
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex"><title>Progress</title>
+<meta name="robots" content="noindex"><title>${esc(whose)}</title>
 <style>
 :root{--bg:#f6f7f5;--card:#fff;--text:#131614;--dim:#5f6963;--line:#e2e6e3;--good:#3f6b12;--bad:#b3421a}
 @media (prefers-color-scheme:dark){:root{--bg:#0b0d0c;--card:#151917;--text:#f2f5f3;--dim:#8c9690;--line:#252b28;--good:#c6f24e;--bad:#ff8a5b}}
@@ -111,15 +115,15 @@ ul{list-style:none;margin:0;padding:0}
 .owed li{padding:6px 0;border-bottom:1px solid var(--line);font-size:15px}
 footer{margin-top:28px;color:var(--dim);font-size:13px}
 </style></head><body><main>
-<h1>Progress</h1>
+<h1>${esc(whose)}</h1>
 <p class="big${d.misses_in_a_row > 0 ? " bad" : ""}">${esc(headline)}</p>
 <div class="stats">
 <div class="stat"><b>${d.weight_avg_7d != null ? `${d.weight_avg_7d.toFixed(1)} kg` : "No data"}</b><span>7-day average weight${change ? `<br>${esc(change)}` : ""}</span></div>
-<div class="stat"><b>${esc(inr(d.owed_inr))}</b><span>Owed to you so far</span></div>
+${fines || d.owed_inr > 0 ? `<div class="stat"><b>${esc(inr(d.owed_inr))}</b><span>Owed so far</span></div>` : ""}
 </div>
 ${owedWeeks ? `<h2>What is owed</h2><ul class="owed">${owedWeeks}</ul>` : ""}
 <h2>Last 14 days</h2>
 <ul class="days">${rows}</ul>
-<footer>The label on each day is what the person picked or, when the person did not close it, what the app closed it as at midnight from what the person recorded. The line under it is what the app recorded: weigh-in, protein logged against target, and sets ticked off in that day's session. A full day needs ${protein(d.rules)} and ${pct(d.rules.set_share)} of the sets; a light day needs ${protein(d.rules)}. A day left open by the end of the next day is a miss. First miss is free, the second in a row is ${esc(inr(d.rules.stake_second_miss_inr))}, the third ${esc(inr(d.rules.stake_second_miss_inr * 2))}, then it doubles, capped at ${esc(inr(d.rules.stake_weekly_cap_inr))} a week.${d.rules.max_days_off_per_month > 0 ? ` A day off is a day the person marked as travelling or away: nothing is expected on it, and it is neither kept nor missed. The person can mark ${d.rules.max_days_off_per_month} a month.` : ""}</footer>
+<footer>The label on each day is what was picked or, when the day was not closed by hand, what the app closed it as at midnight from what was recorded. The line under it is what the app recorded: weigh-in, protein logged against target, and sets ticked off in that day's session. A full day needs ${protein(d.rules)} and ${pct(d.rules.set_share)} of the sets; a light day needs ${protein(d.rules)}. A day left open by the end of the next day is a miss.${fines ? ` The first miss is free, the second in a row is ${esc(inr(d.rules.stake_second_miss_inr))}, the third ${esc(inr(d.rules.stake_second_miss_inr * 2))}, then it doubles, capped at ${esc(inr(d.rules.stake_weekly_cap_inr))} a week.` : ""}${d.rules.max_days_off_per_month > 0 ? ` A day off is a day marked as travelling or away: nothing is expected on it, and it is neither kept nor missed. Up to ${d.rules.max_days_off_per_month} a month.` : ""}</footer>
 </main></body></html>`;
 }
