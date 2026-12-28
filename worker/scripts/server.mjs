@@ -152,7 +152,10 @@ const migrate = () => wrangler(["d1", "migrations", "apply", own().database_name
 const newKey = () => randomBytes(24).toString("base64url");
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
-/** The server must answer with the key and refuse without it. A new address can take a minute. */
+/**
+ * The server must answer with the key and refuse without it. For its first minute or so a new
+ * address answers "not found" on and off, so it has to be right three times running.
+ */
 async function prove(address, key) {
   const status = async (headers) => {
     try {
@@ -161,12 +164,13 @@ async function prove(address, key) {
       return 0;
     }
   };
-  for (let n = 0; n < 20; n++) {
-    if ((await status({ Authorization: `Bearer ${key}` })) === 200) {
-      if ((await status({})) !== 401) stop("Your server answered without the key, which it never should. Please report this before using it.");
-      return true;
-    }
-    await wait(5000);
+  const until = Date.now() + 150_000;
+  for (let good = 0; Date.now() < until; ) {
+    const [withKey, without] = await Promise.all([status({ Authorization: `Bearer ${key}` }), status({})]);
+    if (without >= 200 && without < 300) stop("Your server answered without the key, which it never should. Please report this before using it.");
+    good = withKey === 200 && without === 401 ? good + 1 : 0;
+    if (good === 3) return true;
+    await wait(good ? 1000 : 5000);
   }
   return false;
 }
