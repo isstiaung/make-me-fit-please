@@ -28,3 +28,7 @@ export function deployConfig(shared, own) {
     ...(own.vars && Object.keys(own.vars).length ? { vars: { ...(shared.vars ?? {}), ...own.vars } } : {}),
   };
 }
+
+/** Whether a line of wrangler's report says a command failed only because the connection did. */
+export const droppedConnection = (line) =>
+  line?.type === "command-failed" && /fetch failed|timed? ?out|timeout|network|socket|ECONN|EPIPE|EAI_AGAIN/i.test(`${line.code ?? ""} ${line.message ?? ""}`);
