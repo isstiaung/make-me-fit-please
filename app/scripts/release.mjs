@@ -47,6 +47,11 @@ run("npm", ["run", "check"]);
 // A fresh temporary folder, so Metro has no cache of a build that did have an address in it.
 const temp = mkdtempSync(join(tmpdir(), "mmf-release-"));
 const env = { ...process.env, EXPO_NO_DOTENV: "1", TMPDIR: temp, NODE_ENV: "production" };
+// Compiled parts remember where their source was. This keeps the builder's home folder, and the
+// name in it, out of the file.
+const hide = `-ffile-prefix-map=${homedir()}=/build`;
+env.CFLAGS = [env.CFLAGS, hide].filter(Boolean).join(" ");
+env.CXXFLAGS = [env.CXXFLAGS, hide].filter(Boolean).join(" ");
 for (const key of Object.keys(env)) if (key.startsWith("EXPO_PUBLIC_")) delete env[key];
 run("npx", ["expo", "prebuild", "-p", "android", "--clean", "--no-install"], { env });
 run("./gradlew", ["assembleRelease", "-q", "-PreactNativeArchitectures=arm64-v8a,armeabi-v7a"], { cwd: join(APP, "android"), env });
@@ -60,7 +65,10 @@ for (const [name, value] of Object.entries(local)) {
   const bare = value.replace(/^["']|["']$/g, "").replace(/^https?:\/\//, "");
   if (bare.length > 5 && bundle.includes(bare)) stop(`The built file contains ${name} from app/.env. It was not signed.`);
 }
-console.log("\nNothing from app/.env is in the build.");
+const everything = spawnSync("unzip", ["-p", built], { maxBuffer: 1 << 30 }).stdout;
+if (!everything?.length) stop("The built file could not be read back.");
+if (everything.includes(homedir())) stop(`The built file contains the path of your home folder, ${homedir()}. It was not signed.`);
+console.log("\nNothing from app/.env, and no path from this computer, is in the build.");
 
 const out = join(APP, "dist");
 mkdirSync(out, { recursive: true });
