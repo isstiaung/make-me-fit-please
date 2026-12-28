@@ -3,8 +3,8 @@ import { api, type Day } from "./api";
 import { shift, toKey } from "./dates";
 import type { HealthState } from "./watchLink";
 
-// Sleep and steps come from the watch through Android Health Connect. Garmin Connect has to
-// be set to share with Health Connect for anything to appear here.
+// Sleep and steps come from the watch through Android Health Connect. The watch's own
+// app has to share with Health Connect for anything to appear here.
 type HealthConnect = typeof import("react-native-health-connect");
 
 const PERMISSIONS = [

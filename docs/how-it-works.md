@@ -1,0 +1,78 @@
+# How it works
+
+The rules the app keeps, in one place. The code that decides them is named in
+[Development](development.md).
+
+## A day
+
+| Kind of day | Needs | Counts as |
+|---|---|---|
+| Full day | A weigh-in, 80% of the protein target, and 80% of the plan's sets | Kept |
+| Light day | A weigh-in and 80% of the protein target. The light exercises are on your word | Kept |
+| Emergency floor | A weigh-in and 3 foods ticked on the protein list. A 10-minute circuit is on your word. At most 2 a week | Kept |
+| Day off | Nothing. At most 4 a month, marked from yesterday to 30 days ahead | Neither kept nor missed |
+| Miss | Anything less | Missed |
+
+- A day can be closed or changed until the end of the next day. Then it is locked, for good.
+- Just after midnight an open day closes itself as the best it qualifies for. To become a light day by
+  itself it needs something that shows you moved: a ticked set, a watch session or 5,000 steps.
+- If you remove what a day was closed on, it drops to the best it still earns, or opens again.
+- Days before counting starts are practice and never count.
+
+The percentages, the steps, and the numbers of floors and days off are in **Settings, Rules and
+stake**. A change starts the following Monday, so a rule cannot be loosened on the day it would bite.
+
+## The streak and fines
+
+A run of kept days. A day off neither adds to it nor breaks it.
+
+Fines are off until you set an amount. The first miss is free. The second in a row costs the amount you
+set, and each one after that doubles, up to a weekly limit. A kept day starts the ladder again. A day
+off leaves it where it was.
+
+## The plan
+
+Eight sessions in a fixed order, two weeks' worth, laid onto your training days. Other days are a walk.
+
+- A session you do not do moves to the next training day.
+- Training on a rest day pulls the rest forward.
+- Each time through the order, main exercises gain sets and runs get longer.
+- When every set of a lift reaches the top of its range, the app suggests a little more weight.
+
+At setup, anything you lack the equipment for is replaced for good. While you are **away**, the same
+swaps are made until the date you give.
+
+## Food
+
+Calories are counted by the week, Monday to Sunday: one big meal is spread over the days that are left,
+so it is never a failure by itself. Coming in under only counts on a day that looks fully logged.
+
+## Where the numbers come from
+
+| Number | How |
+|---|---|
+| Calories | Mifflin-St Jeor from weight, height, age and sex, × 1.5, less what your pace needs (7,700 calories a kilogram). Without a height and birth year, 30 a kilogram |
+| Protein | 1.8 g a kilogram |
+| Pace | 0.3%, 0.6% or 0.9% of your weight a week, and never more than 1 kg |
+| Body fat | The US Navy estimate from waist, neck and height, and hips for women. No sex set, no estimate |
+
+**Limits nothing can go past**, whatever you or the coach ask for: calories never below 1,500 (1,200
+when the sex is set to female), protein between about 1.6 and 2.1 g a kilogram, and changes to
+calories by the weekly review of at most 200 at a time.
+
+## The Sunday review
+
+Ask for it, or it writes itself late on Sunday. With an AI key the coach writes it and sets next week's
+targets. Without one it is a plain summary and your targets stay as you set them.
+
+## Holding your weight
+
+When your 7-day average reaches your goal, the app offers to switch to holding: calories rise and the
+aim becomes staying within 1 kg either side. Nothing else changes.
+
+## Reminders
+
+Each rings once. What is still open after that is gathered into one nudge every two hours, until
+23:00. Everything that reminds can be answered by doing it or skipping it, except the weigh-in and
+closing the day. The wake-up is the exception: it rings as an alarm, every half hour for four hours,
+until you weigh in.

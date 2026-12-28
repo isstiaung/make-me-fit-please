@@ -7,6 +7,7 @@
 //   npm run ai-key     adds, changes or removes the AI key
 //   npm run partner    makes a private page for someone who follows your progress
 //   npm run backups    switches weekly backups on
+//   npm run hevy       copies past workouts in from Hevy
 //
 // Every command can be run again safely. Nothing is ever deleted.
 import { spawnSync } from "node:child_process";
@@ -333,7 +334,35 @@ async function backups() {
   say("Done. The first copy is made next Monday; Settings, Backup in the app shows the date.");
 }
 
-const COMMANDS = { setup, deploy, update, "new-key": newKeyCommand, "ai-key": aiKey, partner, backups };
+async function hevy() {
+  const { address } = own();
+  if (!address) stop("Run `npm run setup` first.");
+  say("This copies your past workouts in from Hevy. It needs Hevy Pro, and an API key from the Hevy");
+  say("website under Settings, Developer.");
+  const key = await ask("Hevy API key (it will not show):", "", { secret: true });
+  if (!key) stop("Nothing was changed.");
+  const appKey = await ask("Your app key (it will not show):", "", { secret: true });
+  const headers = { Authorization: `Bearer ${appKey}` };
+  const answer = async (path, init = {}) => {
+    const r = await fetch(`${address}${path}`, { ...init, headers, signal: AbortSignal.timeout(120_000) }).catch(() => stop("Could not reach your server."));
+    if (r.status === 401) stop("That app key is not right. Nothing was imported.");
+    return { ok: r.ok, body: await r.json().catch(() => ({})) };
+  };
+  await answer("/v1/settings");
+  setSecret("HEVY_API_KEY", key);
+  await wait(5000);
+  let page = 1;
+  for (let n = 0; n < 500; n++) {
+    const { ok, body } = await answer(`/v1/hevy/import?page=${page}`, { method: "POST" });
+    if (!ok) stop(`The import stopped at page ${page}: ${body.error ?? "no reason was given"}. Run this again to carry on.`);
+    say(`  up to page ${body.done ? "the last" : body.next_page - 1}`);
+    if (body.done) break;
+    page = body.next_page;
+  }
+  say("Done. Your past workouts are in the app under Train, History.");
+}
+
+const COMMANDS = { setup, deploy, update, "new-key": newKeyCommand, "ai-key": aiKey, partner, backups, hevy };
 const command = COMMANDS[process.argv[2]];
 try {
   if (!command) stop(`Use one of: ${Object.keys(COMMANDS).join(", ")}.`);

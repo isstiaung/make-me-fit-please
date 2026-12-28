@@ -1,0 +1,7 @@
+# Private links and PINs, and copies of anyone's data
+*-link.txt
+*-pin.txt
+backups/
+
+.DS_Store
+.claude/settings.local.json

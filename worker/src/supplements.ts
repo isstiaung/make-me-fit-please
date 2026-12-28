@@ -8,9 +8,6 @@ import { addDays } from "./streak";
 type Env = { DB: D1Database };
 type DoseRow = { date: string; moment: string; supplement: string; status?: string };
 
-/** The day supplements got their own list. Earlier days had nothing due, so they are never reported as doses missed. */
-export const SUPPLEMENTS_SINCE = "2026-12-10";
-
 /** 0 for Sunday, as in the `days` of a supplement. */
 const weekdayOf = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
 
@@ -132,8 +129,7 @@ export function supplementRoutes(deps: { todayKey: () => string }) {
     const cfg = await Config.load(c.env.DB);
     const first = await c.env.DB.prepare("SELECT MIN(date) AS date FROM supplement_dose").first<{ date: string | null }>();
     // Counting starts at the first dose ever recorded, so the weeks before the person used this are not shown as missed.
-    const began = first?.date && first.date > from ? first.date : first?.date ? from : today;
-    const start = began < SUPPLEMENTS_SINCE ? SUPPLEMENTS_SINCE : began;
+    const start = first?.date && first.date > from ? first.date : first?.date ? from : today;
     const doses = await c.env.DB.prepare("SELECT date, moment, supplement, status FROM supplement_dose WHERE date >= ? AND date <= ?").bind(start, today).all<DoseRow>();
     return c.json({ from: start, to: today, items: supplementHistory((d) => cfg.get("supplements", d), start, today, doses.results) });
   });

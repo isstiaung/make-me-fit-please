@@ -1,0 +1,50 @@
+name: Bug report
+description: Something went wrong in the app, on your server, or during setup.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please leave out your server address, app key, partner link and anything about your health you'd rather keep private: issues are public.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      description: The steps that lead to it, if you know them.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Where
+      options:
+        - The app
+        - Setting up or updating the server
+        - The server, once running
+        - The partner page
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Settings, Server in the app, or the release you deployed.
+      placeholder: "1.0"
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone and Android version
+      placeholder: Pixel 8, Android 16
+  - type: input
+    id: computer
+    attributes:
+      label: Computer
+      description: For setup problems.
+      placeholder: macOS, Windows 11, Ubuntu 24.04

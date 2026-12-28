@@ -1,6 +1,6 @@
 // The routes behind the workout screen: load a workout, change it one step at a time, start and
 // finish it, add an extra workout, and save a workout as a routine. Also the exercise library
-// and the training analytics. Decision 160; the rules for changes are in workouts.ts.
+// and the training analytics. The rules for changes are in workouts.ts.
 import { Hono } from "hono";
 import { trainingAnalytics } from "./analytics";
 import { plannedSets, type Brief } from "./brief";

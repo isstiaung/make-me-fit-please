@@ -14,7 +14,7 @@ import { BACKUP_TABLES, backupRoutes, exportAll, saveBackup } from "./backup";
 import { renderPage, type PageDay } from "./page";
 import { fastingRoutes, runningFast } from "./fasting";
 import { hevyRoutes } from "./hevy";
-import { daySupplements, dosesLine, supplementRoutes, SUPPLEMENTS_SINCE } from "./supplements";
+import { daySupplements, dosesLine, supplementRoutes } from "./supplements";
 import { aimsFrom, applyActivities, historyRoutes, lastTimes, loadWorkouts, trainingByDay } from "./history";
 import { workoutRoutes } from "./workoutRoutes";
 import { EQUIPMENT_NAME, kindFor, loadCustoms, resolveId, type Customs, type Equipment } from "./library";
@@ -444,7 +444,7 @@ async function planRecords(db: D1Database, cfg: Config, before: string): Promise
 /**
  * A session from the plan as stored in a day's brief: as it is done in `block`, with that
  * block's ramp applied, and fitted to what the person has right now when that is not their usual kit
- * (`has`, decision 184).
+ * (`has`).
  */
 function sessionCopy(s: PlannedSession, block: number, has: Equipment[] | null = null, customs?: Customs): Brief["session"] {
   const at = sessionAt(s, block);
@@ -978,7 +978,6 @@ app.post("/v1/day/:date/brief", async (c) => {
       .filter((label): label is string => !!label);
   /** "4 of 5" for a past day, or null when nothing was due. */
   const supplementsOn = (on: string) => {
-    if (on < SUPPLEMENTS_SINCE) return null;
     const day = daySupplements(briefCfgEarly.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
     return dosesLine(day);
   };
@@ -1364,7 +1363,7 @@ app.get("/v1/export", async (c) =>
 );
 
 // Replaces everything with the contents of an export file. Destructive, so it needs an explicit
-// confirmation and is not offered in the app; see docs/09-development.md for the restore script.
+// confirmation and is not offered in the app, only by scripts/restore.mjs.
 app.post("/v1/import", async (c) => {
   const body = await c.req.json<{ confirm?: string; data?: Record<string, unknown> }>().catch(() => null);
   if (body?.confirm !== "replace-everything" || !body.data || body.data.version !== 1) {

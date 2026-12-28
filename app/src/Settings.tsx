@@ -930,7 +930,7 @@ function ProgramCard({ data, save, onRestart }: CardProps & { onRestart: (start:
     >
       <View style={s.field}>
         <Text style={s.dim}>Start date (year-month-day)</Text>
-        <TextInput style={s.input} value={start} onChangeText={setStart} placeholder="2026-12-10" placeholderTextColor={c.dim} />
+        <TextInput style={s.input} value={start} onChangeText={setStart} placeholder="2027-01-04" placeholderTextColor={c.dim} />
       </View>
     </Card>
   );

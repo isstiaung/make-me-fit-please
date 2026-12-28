@@ -32,4 +32,4 @@ CREATE TABLE IF NOT EXISTS target_set (
   reason TEXT
 );
 INSERT OR IGNORE INTO target_set (effective_from, kcal, protein_g, steps, reason)
-VALUES ('2026-12-10', 2000, 120, 8000, 'Starting targets');
+VALUES ('2026-01-01', 2000, 120, 8000, 'Until setup is done');

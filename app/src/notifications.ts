@@ -7,7 +7,7 @@ import { DAYS_AHEAD, dayOf, isDaily, isLoud, LOUD_MINUTES, NUDGE, nudgeId, nudge
 import { REMINDER_LINK, SUPPLEMENT_LINK } from "./links";
 import { dueOn, dueToday, supplementNudgeItems, type DueMoment } from "./supplements";
 
-// The daily anchors from docs/02-daily-rules.md. Each rings once at its time; whatever is
+// The daily anchors. Each rings once at its time; whatever is
 // still open after that is carried by one "still to do" nudge every two hours (cadence.ts).
 // The wake-up plays as an alarm: on the alarm volume, so it sounds when the phone is on silent
 // or vibrate. A channel's sound settings cannot be changed once created, hence the new id.

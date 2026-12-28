@@ -1,6 +1,5 @@
 // The state machines of a day, in one place. Everything else (the API, the partner page,
 // the Progress tab, the widget) reads these instead of working the rules out again.
-// The diagrams are in docs/10-state-machines.md.
 import type { Rules } from "./config";
 import { addDays, KEPT_TYPES, type DayType, type KeptType } from "./streak";
 

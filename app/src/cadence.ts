@@ -6,7 +6,7 @@
 
 /** Minutes between the wake-up alarm's rings during its loud hours, and how long "Later" waits. */
 export const EVERY_MINUTES = 30;
-/** Minutes between "still to do" nudges. Every 30 minutes was too often (13 Dec 2026). */
+/** Minutes between "still to do" nudges. Every 30 minutes was too often. */
 export const NUDGE_EVERY_MINUTES = 120;
 /** Nothing rings after this hour. */
 export const QUIET_HOUR = 23;

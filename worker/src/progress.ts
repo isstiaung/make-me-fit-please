@@ -6,7 +6,7 @@ import { plainReview } from "./summary";
 import { loadWorkouts, summarise, trainingByDay, type HistoryWorkout } from "./history";
 import { goalReached, maintenanceState } from "./maintenance";
 import { recordEvents } from "./records";
-import { daySupplements, dosesLine, SUPPLEMENTS_SINCE } from "./supplements";
+import { daySupplements, dosesLine } from "./supplements";
 import { clampTargets, writeReview, type Review } from "./review";
 import { stakeLedger } from "./stake";
 import { dayStatus, programPhase, validDate } from "./status";
@@ -78,9 +78,9 @@ type TargetRow = { effective_from: string; kcal: number; protein_g: number; step
  * were recorded and is taken to be the review's. `rows` may be in any order.
  */
 export function currentTargets(rows: TargetRow[], nextMonday: string): TargetRow {
-  const their = (t: TargetRow) => t.source === "hand" || t.source === "maintenance";
+  const chosen = (t: TargetRow) => t.source === "hand" || t.source === "maintenance";
   const before = rows
-    .filter((t) => t.effective_from < nextMonday || (t.effective_from === nextMonday && their(t)))
+    .filter((t) => t.effective_from < nextMonday || (t.effective_from === nextMonday && chosen(t)))
     .sort((a, b) => b.effective_from.localeCompare(a.effective_from));
   return before[0] ?? [...rows].sort((a, b) => a.effective_from.localeCompare(b.effective_from))[0] ?? { effective_from: nextMonday, kcal: 2000, protein_g: 120, steps: 8000 };
 }
@@ -184,7 +184,6 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
   const skipsBy = new Map(skipCounts.results.map((r) => [r.date, r.n]));
   const doseCfg = await Config.load(db);
   const supplementsOn = (on: string) => {
-    if (on < SUPPLEMENTS_SINCE) return null;
     const day = daySupplements(doseCfg.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
     return dosesLine(day);
   };

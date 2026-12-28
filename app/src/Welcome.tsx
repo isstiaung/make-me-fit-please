@@ -137,7 +137,7 @@ const DAYS = [
 const PACES: { id: Pace; label: string; detail: string }[] = [
   { id: "gentle", label: "Gentle", detail: "Easiest to live with" },
   { id: "steady", label: "Steady", detail: "A good start for most" },
-  { id: "fast", label: "Fast", detail: "Hungry, but safe" },
+  { id: "fast", label: "Fast", detail: "Takes the most effort" },
 ];
 const STEPS = ["You", "Goal", "Training", "Food", "Your day", "Your numbers"];
 const MAX_FOODS = 10;
