@@ -56,4 +56,5 @@ An AI key is optional. See [Add the AI coach](./add-the-ai-coach.md).
 1. *"Run `npm install` in this folder first."* Are you in the `worker` folder, and did step 1 finish?
 2. *"There is already something called ..."* You have another Worker with that name. Answer `n`, run it again and pick a different name.
 3. It says it has not answered yet? A brand-new address can take a few minutes. Try connecting the app a little later.
-4. Anything else: what went wrong is printed just above the last line. Nothing after that point was done, so it is safe to run again.
+4. *"The connection to Cloudflare dropped. Trying again"* is normal on a slow connection. If it gives up after five tries, run setup again: it carries on from where it stopped.
+5. Anything else: what went wrong is printed just above the last line. Nothing after that point was done, so it is safe to run again.

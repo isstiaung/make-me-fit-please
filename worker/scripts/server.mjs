@@ -307,6 +307,8 @@ async function newKeyCommand() {
   if (address) {
     await prove(address, key);
     showConnection(address, key);
+    say("\nFor a minute or two Cloudflare may still refuse the new key now and then. If the app says it is not");
+    say("right, wait a moment and try again.");
   } else say(`\n  App key   ${key}\n`);
 }
 
