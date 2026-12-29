@@ -3,6 +3,8 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import Anthropic from "@anthropic-ai/sdk";
+import { coachFailure } from "../src/coach";
 import { credentials, DEFAULT_MODEL, hasCoach } from "../src/server";
 import { at, startBackend, type Backend } from "./backend";
 
@@ -147,5 +149,10 @@ describe("who the coach is", () => {
   });
   it("is off, and not somebody else, when the setting cannot be used", () => {
     for (const COACH of ["not json", "null", JSON.stringify({ key: "k", url: "https://ai.example.com" }), JSON.stringify({ key: "k", model: "m", url: "http://ai.example.com" })]) expect(hasCoach({ COACH, ANTHROPIC_API_KEY: "old" }), COACH).toBe(false);
+  });
+  it("says the same about a wrong Claude key or model name", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const status of [401, 403, 404]) expect(coachFailure(Anthropic.APIError.generate(status, {}, "no", new Headers()))?.error, String(status)).toMatch(/refused the key or the model/);
+    expect(coachFailure(Anthropic.APIError.generate(500, {}, "no", new Headers()))?.error).toBe("coach request failed");
   });
 });

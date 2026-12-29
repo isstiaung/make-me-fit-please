@@ -179,7 +179,7 @@ async function askOther<T extends z.ZodType>(creds: Credentials, url: string, { 
 /** What to tell the person when the coach could not answer, or null when the error is not the coach's. */
 export function coachFailure(error: unknown): { error: string; status: 422 | 429 | 502 | 503 } | null {
   if (error instanceof RefusedError) return { error: error.message, status: 422 };
-  const reason = error instanceof ProviderError ? error.reason : error instanceof Anthropic.AuthenticationError ? "access" : error instanceof Anthropic.RateLimitError ? "busy" : error instanceof Anthropic.APIError ? "failed" : null;
+  const reason = error instanceof ProviderError ? error.reason : error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError || error instanceof Anthropic.NotFoundError ? "access" : error instanceof Anthropic.RateLimitError ? "busy" : error instanceof Anthropic.APIError ? "failed" : null;
   if (reason) console.error("coach error", reason, (error as { status?: number }).status);
   if (reason === "access") return { error: "Your AI provider refused the key or the model. Run npm run ai-key on your computer.", status: 503 };
   if (reason === "credit") return { error: "Your AI provider says there is not enough credit.", status: 503 };
