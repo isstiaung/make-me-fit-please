@@ -1,10 +1,10 @@
 // Points the camera at the code that setup draws in the terminal. The code holds the server's
 // address and key, so nothing has to be typed.
-import { CameraView, useCameraPermissions } from "expo-camera";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Linking, Modal, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { readPaste } from "./address";
+import { CodeCamera, useCameraAccess } from "./CodeCamera";
 import { c, f } from "./theme";
 import { Tap } from "./ui";
 import { say } from "./text";
@@ -14,17 +14,9 @@ import { say } from "./text";
  * said to be, and the camera keeps looking.
  */
 export function Scanner({ onRead, onClose }: { onRead: (found: { url: string; key: string }) => void; onClose: () => void }) {
-  const [permission, ask] = useCameraPermissions();
+  const [access, ask] = useCameraAccess();
   const [wrong, setWrong] = useState(false);
   const insets = useSafeAreaInsets();
-  // Android shows the page behind until the camera's first picture, so it is covered. Not for long,
-  // in case a phone never says that its camera is ready.
-  const [covered, setCovered] = useState(true);
-  useEffect(() => {
-    if (!permission?.granted) return;
-    const uncover = setTimeout(() => setCovered(false), 1500);
-    return () => clearTimeout(uncover);
-  }, [permission?.granted]);
   // The camera reports the same code many times a second.
   const done = useRef(false);
   const read = (text: string) => {
@@ -37,19 +29,20 @@ export function Scanner({ onRead, onClose }: { onRead: (found: { url: string; ke
   return (
     <Modal visible animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <View style={q.fill}>
-        {permission?.granted ? (
+        {access === "yes" ? (
           <>
-            <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={(e) => read(e.data)} onCameraReady={() => setCovered(false)} />
-            {covered && <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]} />}
+            <CodeCamera onCode={read} />
             <View style={q.frame} pointerEvents="none" />
           </>
         ) : (
-          <View style={q.ask}>
-            <Text style={q.text}>{permission && !permission.canAskAgain ? say.scanner.theCameraIsSwitchedOff : say.scanner.theCameraIsOnlyUsed}</Text>
-            <Tap style={q.button} onPress={() => (permission && !permission.canAskAgain ? void Linking.openSettings() : void ask())}>
-              <Text style={q.buttonText}>{permission && !permission.canAskAgain ? say.scanner.openThePhonesSettings : say.scanner.useTheCamera}</Text>
-            </Tap>
-          </View>
+          access && (
+            <View style={q.ask}>
+              <Text style={q.text}>{access === "settings" ? say.scanner.theCameraIsSwitchedOff : say.scanner.theCameraIsOnlyUsed}</Text>
+              <Tap style={q.button} onPress={() => (access === "settings" ? void Linking.openSettings() : ask())}>
+                <Text style={q.buttonText}>{access === "settings" ? say.scanner.openThePhonesSettings : say.scanner.useTheCamera}</Text>
+              </Tap>
+            </View>
+          )
         )}
         <View style={[q.foot, { paddingBottom: insets.bottom + 20 }]}>
           <Text style={q.text} accessibilityLiveRegion="polite">

@@ -1,6 +1,6 @@
 {
   "name": "make-me-fit-please-app",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "main": "index.ts",
   "dependencies": {
     "@expo-google-fonts/big-shoulders": "^0.4.1",
@@ -52,6 +52,15 @@
     },
     "@expo/fingerprint": {
       "minimatch": "^11.0.8"
+    }
+  },
+  "expo": {
+    "autolinking": {
+      "android": {
+        "exclude": [
+          "expo-camera"
+        ]
+      }
     }
   }
 }
