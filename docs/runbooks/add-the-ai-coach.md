@@ -47,7 +47,7 @@ The provider charges you for what you use, separately from any chat subscription
 
 3. Paste the key and press Enter. Nothing shows as you paste. It goes straight to your server and is not saved on your computer.
 4. Say whose key it is, from the table above.
-5. Say which model. For Claude, press Enter for the usual one. For anyone else, type the model's exact name from the provider's own list. It is tried once, there and then, and you are asked again if it does not work.
+5. Say which model. For Claude, press Enter for the usual one. For anyone else, type the model's exact name from the provider's own list. That is tried once, there and then, and you are asked again if it does not work. A Claude key is not tried: if it is wrong, the app says so the first time the coach is needed.
 6. Open the app. **Settings, Server** should say *The AI coach is on.*
 
 To change the key, the provider or the model, run the same command again. The new answers replace the old ones.
@@ -60,7 +60,7 @@ What you wrote in **Settings, What the coach knows**, and your last days: weight
 
 All of that goes to the provider you chose. Read what they do with it before you pick one: some free plans use what you send to train their models.
 
-**Settings, What the coach knows, Everything the coach is told** shows it all, word for word.
+**Settings, What the coach knows, Everything the coach is told** shows it word for word, apart from the numbers of the day.
 
 ## Change how it talks
 

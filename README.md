@@ -49,7 +49,7 @@ All off until you switch them on.
 - **An AI coach,** with your own key from Claude, OpenAI, Gemini, Grok, OpenRouter, Amazon Bedrock or
   another provider: a note each morning, food estimated from a
   sentence or a photo, and a written weekly review that adjusts your targets inside safe limits. It is
-  blunt until you tell it how to talk, and the app shows you everything it is told.
+  blunt until you tell it how to talk, and the app shows you what it is told.
 - **A page for a partner** who holds you to it: your streak, weight and last two weeks,
   behind a private link and a PIN.
 - **Fines** for the second miss in a row, if money motivates you. The app only counts; it never moves
@@ -99,8 +99,8 @@ Kilograms and centimetres, or pounds and inches. Choose when you set up, and cha
 The exercise pictures are from
 [Open Exercise Illustrations](https://github.com/hitmanrepo/open-exercise-illustrations), in the public
 domain. They were made with AI. The instructions were written for this app, also with AI, and no coach
-has checked them. The rest is in [third-party notices](THIRD-PARTY.md), and each release carries the
-full licence texts.
+has checked them. The rest is in [third-party notices](THIRD-PARTY.md), and each release carries a
+file with the licences of the code in the app.
 
 ## Licence
 
