@@ -31,6 +31,7 @@ import {
   type DueMoment,
   type ReminderData,
 } from "./supplements";
+import { say } from "./text";
 
 const enabled = Platform.OS === "android";
 const CHANNEL = "supplements";
@@ -66,13 +67,13 @@ export function forgetSupplements() {
 /** Creates the channel and the two buttons. Safe to call on every launch. */
 export async function setupSupplementReminders(): Promise<void> {
   if (!enabled) return;
-  await Notifications.setNotificationChannelAsync(CHANNEL, { name: "Supplements", importance: Notifications.AndroidImportance.HIGH });
+  await Notifications.setNotificationChannelAsync(CHANNEL, { name: say.common.supplements, importance: Notifications.AndroidImportance.HIGH });
   // Neither button opens the app: the press is handled in the background. Tapping the reminder
   // itself opens the app, which is how to tick only some of what is due.
-  const later = { identifier: LATER, buttonTitle: "Later", options: { opensAppToForeground: false } };
-  const skip = { identifier: SKIP, buttonTitle: "Skip", options: { opensAppToForeground: false } };
-  await Notifications.setNotificationCategoryAsync(CATEGORY, [{ identifier: TAKEN, buttonTitle: "Taken", options: { opensAppToForeground: false } }, later, skip]);
-  await Notifications.setNotificationCategoryAsync(CATEGORY_MANY, [{ identifier: TAKEN, buttonTitle: "Took all", options: { opensAppToForeground: false } }, later, { ...skip, buttonTitle: "Skip all" }]);
+  const later = { identifier: LATER, buttonTitle: say.supplementReminders.later, options: { opensAppToForeground: false } };
+  const skip = { identifier: SKIP, buttonTitle: say.common.skip, options: { opensAppToForeground: false } };
+  await Notifications.setNotificationCategoryAsync(CATEGORY, [{ identifier: TAKEN, buttonTitle: say.supplementReminders.taken, options: { opensAppToForeground: false } }, later, skip]);
+  await Notifications.setNotificationCategoryAsync(CATEGORY_MANY, [{ identifier: TAKEN, buttonTitle: say.supplementReminders.tookAll, options: { opensAppToForeground: false } }, later, { ...skip, buttonTitle: say.supplementReminders.skipAll }]);
 }
 
 /** Applies the list from Settings. When it differs from what was last applied, its reminders are rebuilt. */
@@ -264,14 +265,14 @@ export async function answerPress(payload: unknown): Promise<void> {
       await cancelMoment(date, moment);
       await Notifications.scheduleNotificationAsync({
         identifier: laterId(date, moment, Date.now()),
-        content: { title: `${label} was not saved`, body: (e as Error).message, data: { go: SUPPLEMENT_LINK } },
+        content: { title: say.supplementReminders.wasNotSaved(label), body: (e as Error).message, data: { go: SUPPLEMENT_LINK } },
         trigger: { channelId: CHANNEL },
       });
       return;
     }
     // Not saved, most likely no connection: ask again soon, rather than lose the press.
     handled.delete(once);
-    await again(LATER_MINUTES, `Could not save that. ${body}`);
+    await again(LATER_MINUTES, say.supplementReminders.couldNotSaveThat(body));
   }
 }
 

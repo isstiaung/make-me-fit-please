@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { readPaste } from "./address";
 import { c, f } from "./theme";
 import { Tap } from "./ui";
+import { say } from "./text";
 
 /**
  * Full screen while open. `onRead` gets the address and the key; a code that is something else is
@@ -35,18 +36,18 @@ export function Scanner({ onRead, onClose }: { onRead: (found: { url: string; ke
           </>
         ) : (
           <View style={q.ask}>
-            <Text style={q.text}>{permission && !permission.canAskAgain ? "The camera is switched off for this app. Switch it on in the phone's settings, or type the two values in instead." : "The camera is only used to read the code."}</Text>
+            <Text style={q.text}>{permission && !permission.canAskAgain ? say.scanner.theCameraIsSwitchedOff : say.scanner.theCameraIsOnlyUsed}</Text>
             <Tap style={q.button} onPress={() => (permission && !permission.canAskAgain ? void Linking.openSettings() : void ask())}>
-              <Text style={q.buttonText}>{permission && !permission.canAskAgain ? "Open the phone's settings" : "Use the camera"}</Text>
+              <Text style={q.buttonText}>{permission && !permission.canAskAgain ? say.scanner.openThePhonesSettings : say.scanner.useTheCamera}</Text>
             </Tap>
           </View>
         )}
         <View style={[q.foot, { paddingBottom: insets.bottom + 20 }]}>
           <Text style={q.text} accessibilityLiveRegion="polite">
-            {wrong ? "That code is not from this app's setup command. Point at the one in your terminal." : "Point at the code in your terminal. npm run setup draws it at the end, and npm run new-key draws a new one."}
+            {wrong ? say.scanner.thatCodeIsNotFrom : say.scanner.pointAtTheCodeIn}
           </Text>
           <Tap style={q.ghost} onPress={onClose}>
-            <Text style={q.ghostText}>Type them in instead</Text>
+            <Text style={q.ghostText}>{say.scanner.typeThemInInstead}</Text>
           </Tap>
         </View>
       </View>

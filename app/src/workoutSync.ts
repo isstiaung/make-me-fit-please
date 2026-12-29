@@ -5,6 +5,7 @@ import { api, ApiError, type Day, type DayType, type LibraryExercise, type LiveW
 import { newId, outcome, parseSaved, refusedText, retrySeconds, withoutRefused, workoutKey, type Entry } from "./outbox";
 import { deleteSaved, readSaved, writeSaved } from "./savedFile";
 import { makeStore } from "./store";
+import { say } from "./text";
 
 type State = {
   /** Changes not yet answered, oldest first. */
@@ -114,7 +115,7 @@ export function flush(): Promise<boolean> {
 export async function settled(): Promise<void> {
   // A change made as the last flush was ending is picked up by going round again.
   while (outbox.get().entries.length) {
-    if (!(await flush())) throw new Error("Your last workout changes are still waiting for a connection. Try again when you have signal.");
+    if (!(await flush())) throw new Error(say.workoutSync.yourLastWorkoutChangesAre);
   }
 }
 

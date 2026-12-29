@@ -13,6 +13,7 @@ import { Icon, IconButton, LoadNotice, Tap } from "./ui";
 import { useLoad } from "./useLoad";
 import { ShareWorkoutButton } from "./WorkoutShare";
 import { volume as volumeWords } from "./units";
+import { say } from "./text";
 
 const longDate = (key: string) => fromKey(key).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 const dayDate = (key: string) => fromKey(key).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
@@ -26,7 +27,7 @@ function Header({ title, onBack, children }: { title: string; onBack: () => void
   return (
     <View style={s.header}>
       <View style={s.headerRow}>
-        <IconButton name="arrow-left" label="Back" onPress={onBack} />
+        <IconButton name="arrow-left" label={say.common.back} onPress={onBack} />
         <Text style={s.h1} numberOfLines={2}>
           {title}
         </Text>
@@ -70,14 +71,14 @@ export function WorkoutsScreen({ onBack, openWorkout }: Pick<Nav, "onBack" | "op
       stickySectionHeadersEnabled={false}
       initialNumToRender={16}
       ListHeaderComponent={
-        <Header title="Workouts" onBack={onBack}>
+        <Header title={say.history.workouts} onBack={onBack}>
           <LoadNotice state={state} onRetry={reload} />
           {data && data.total > 0 && (
             <Text style={s.dim}>
-              {data.total.toLocaleString()} {data.total === 1 ? "workout" : "workouts"} on {days.toLocaleString()} {days === 1 ? "day" : "days"}, newest first.
+              {say.history.onNewestFirst({ total: data.total, days })}
             </Text>
           )}
-          {data?.total === 0 && <Text style={s.body}>Nothing yet. Your first session will appear here once you tick a set.</Text>}
+          {data?.total === 0 && <Text style={s.body}>{say.history.nothingYetYourFirstSession}</Text>}
         </Header>
       }
       renderSectionHeader={({ section }) => (
@@ -96,7 +97,7 @@ export function WorkoutScreen({ id, onBack, openExercise }: { id: string } & Pic
   const { state, data, reload } = useLoad(() => api.workout(id), `workout:${id}`, { keep: true });
   return (
     <ScrollView contentContainerStyle={s.scroll}>
-      <Header title={data?.title ?? "Workout"} onBack={onBack}>
+      <Header title={data?.title ?? say.history.workout} onBack={onBack}>
         <LoadNotice state={state} onRetry={reload} />
         {data && (
           <Text style={s.dim}>
@@ -109,7 +110,7 @@ export function WorkoutScreen({ id, onBack, openExercise }: { id: string } & Pic
           <View style={s.stats}>
             <Stat value={String(data.exercises.length)} label={data.exercises.length === 1 ? "exercise" : "exercises"} />
             <Stat value={String(data.sets)} label={data.sets === 1 ? "set" : "sets"} />
-            {data.volume_kg > 0 && <Stat value={volume(data.volume_kg)} label="lifted" />}
+            {data.volume_kg > 0 && <Stat value={volume(data.volume_kg)} label={say.common.lifted} />}
           </View>
           {data.sets > 0 && <ShareWorkoutButton workout={data} />}
           {data.exercises.map((exercise, n) => (
@@ -117,7 +118,7 @@ export function WorkoutScreen({ id, onBack, openExercise }: { id: string } & Pic
               {data.source === "watch" ? (
                 <Text style={s.strong}>{exercise.name}</Text>
               ) : (
-                <Tap style={s.cardHead} onPress={() => openExercise(exercise.name, exercise.id ?? null)} accessibilityRole="button" accessibilityLabel={`${exercise.name}, see progress`}>
+                <Tap style={s.cardHead} onPress={() => openExercise(exercise.name, exercise.id ?? null)} accessibilityRole="button" accessibilityLabel={say.history.seeProgress(exercise.name)}>
                   <Text style={[s.strong, s.flex]}>{exercise.name}</Text>
                   <Icon name="chart-line" size={20} color={c.dim} />
                 </Tap>
@@ -127,7 +128,7 @@ export function WorkoutScreen({ id, onBack, openExercise }: { id: string } & Pic
                 .map((r) => (
                   <View key="record" style={s.recordRow}>
                     <Icon name="trophy" size={18} color={c.accent} />
-                    <Text style={s.recordText}>Best ever at the time. It had been {describeSet(r.previous)}.</Text>
+                    <Text style={s.recordText}>{say.history.bestEverAtTheTime(describeSet(r.previous))}</Text>
                   </View>
                 ))}
               {exercise.sets.map((set, i) => (
@@ -160,16 +161,16 @@ export function ExercisesScreen({ onBack, openExercise }: Pick<Nav, "onBack" | "
       <ExerciseList
         place="home"
         onPick={(e) => openExercise(e.name, e.id)}
-        header={<Header title="Exercises" onBack={onBack} />}
+        header={<Header title={say.common.exercises} onBack={onBack} />}
       />
     </View>
   );
 }
 
-const SOURCE = { hevy: "Imported from Hevy.", app: "Logged in this app.", extra: "An extra workout, logged in this app.", watch: "Recorded by your watch." } as const;
+const SOURCE = { hevy: say.history.importedFromHevy, app: say.history.loggedInThisApp, extra: say.history.anExtraWorkoutLoggedIn, watch: say.history.recordedByYourWatch } as const;
 
 const CHART_HEIGHT = 132;
-const TITLE = { weight_kg: "Heaviest set of each session", reps: "Most reps in a set, each session", seconds: "Longest effort of each session" } as const;
+const TITLE = { weight_kg: say.history.heaviestSetOfEachSession, reps: say.history.mostRepsInASet, seconds: say.history.longestEffortOfEachSession } as const;
 
 /** The best set of each session as a line, with the best ever and the latest marked. */
 function LineChart({ series, bestAt }: { series: ExerciseSeries; bestAt: number }) {
@@ -182,7 +183,7 @@ function LineChart({ series, bestAt }: { series: ExerciseSeries; bestAt: number 
   return (
     <View
       accessible
-      accessibilityLabel={`${TITLE[series.measure]}, ${shortDate(first.date)} to ${shortDate(last.date)}. Lowest ${describeMeasure(series.measure, drawn.min)}, highest ${describeMeasure(series.measure, drawn.max)}, latest ${describeMeasure(series.measure, values[lastAt])}.`}
+      accessibilityLabel={say.history.toLowestHighestLatest({ title: TITLE[series.measure], date: shortDate(first.date), date2: shortDate(last.date), describeMeasure: describeMeasure(series.measure, drawn.min), describeMeasure2: describeMeasure(series.measure, drawn.max), describeMeasure3: describeMeasure(series.measure, values[lastAt]) })}
     >
       <View style={s.axisRow}>
         <Text style={s.axis}>{describeMeasure(series.measure, drawn.max)}</Text>
@@ -193,7 +194,7 @@ function LineChart({ series, bestAt }: { series: ExerciseSeries; bestAt: number 
         <View style={[s.gridLine, { top: CHART_HEIGHT }]} />
         <View style={s.plot} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
           {drawn.segments.map((g, i) => (
-            <View key={i} style={[s.segment, { left: g.left, top: g.top - 1, width: g.length, transform: [{ rotate: `${g.angle}rad` }] }]} />
+            <View key={i} style={[s.segment, { left: g.left, top: g.top - 1, width: g.length, transform: [{ rotate: say.history.rad(g.angle) }] }]} />
           ))}
           {drawn.points.map((p, i) =>
             i === bestAt || i === lastAt || values.length <= 24 ? (
@@ -243,28 +244,28 @@ export function ExerciseScreen({ exercise, id, onBack, openWorkout }: { exercise
           <BodyMap levels={musclesOf(entry)} scale={0.5} />
           <Text style={s.dim}>
             {KIND_NAME[entry.kind]}
-            {entry.equipment.length ? `. Needs ${entry.equipment.map((e) => EQUIPMENT_NAME[e].toLowerCase()).join(", ")}` : ". Needs nothing"}
+            {entry.equipment.length ? say.history.needs(entry.equipment.map((e) => EQUIPMENT_NAME[e].toLowerCase()).join(", ")) : say.history.needsNothing}
             {entry.level ? `. ${entry.level[0].toUpperCase()}${entry.level.slice(1)}` : ""}.
           </Text>
           {entry.instructions.length > 0 && (
             <Tap style={s.cardHead} onPress={() => setHowTo(!howTo)} accessibilityState={{ expanded: howTo }}>
-              <Text style={[s.strong, s.flex]}>How to do it</Text>
+              <Text style={[s.strong, s.flex]}>{say.history.howToDoIt}</Text>
               <Icon name={howTo ? "chevron-up" : "chevron-down"} size={20} color={c.dim} />
             </Tap>
           )}
           {howTo && <HowTo steps={entry.instructions} tip={entry.tip} style={s.body} />}
         </View>
       )}
-      {data && !points.length && <Text style={s.body}>You haven't done this one yet. Add it to a workout or a routine and it will show here.</Text>}
+      {data && !points.length && <Text style={s.body}>{say.history.youHaventDoneThisOne}</Text>}
       {data && best && last && (
         <>
           <View style={s.lead}>
             <Text style={s.huge} numberOfLines={1} adjustsFontSizeToFit>
               {describeSet(best)}
             </Text>
-            <Text style={s.leadLine}>Best set, {shortDate(best.date)}</Text>
+            <Text style={s.leadLine}>{say.history.bestSet(shortDate(best.date))}</Text>
             <Text style={s.dim}>
-              {points.length.toLocaleString()} {points.length === 1 ? "session" : "sessions"}. Last done {shortDate(last.date)}: {describeSet(last)}.
+              {say.history.lastDone({ points: points.length, date: shortDate(last.date), describeSet: describeSet(last) })}
             </Text>
           </View>
           <View style={s.card}>
@@ -272,15 +273,15 @@ export function ExerciseScreen({ exercise, id, onBack, openWorkout }: { exercise
             <LineChart series={data} bestAt={points.indexOf(best)} />
             <View style={s.legend}>
               <View style={[s.dot, s.dotBest, s.legendDot]} />
-              <Text style={s.dim}>Best</Text>
+              <Text style={s.dim}>{say.history.best}</Text>
               <View style={[s.dot, s.dotLast, s.legendDot]} />
-              <Text style={s.dim}>Latest</Text>
+              <Text style={s.dim}>{say.history.latest}</Text>
             </View>
           </View>
           {points.filter((p) => p.e1rm_kg).length > 1 && (
             <View style={s.card}>
-              <Text style={s.cardTitle}>Estimated one-rep max</Text>
-              <Text style={s.dim}>The heaviest single your best set suggests, from sets of 12 reps or fewer.</Text>
+              <Text style={s.cardTitle}>{say.history.estimatedOneRepMax}</Text>
+              <Text style={s.dim}>{say.history.theHeaviestSingleYourBest}</Text>
               <LineChart
                 series={{ ...data, measure: "weight_kg", points: points.filter((p) => p.e1rm_kg).map((p) => ({ ...p, weight_kg: p.e1rm_kg })) }}
                 bestAt={(() => {
@@ -291,14 +292,14 @@ export function ExerciseScreen({ exercise, id, onBack, openWorkout }: { exercise
             </View>
           )}
           <View style={s.card}>
-            <Text style={s.cardTitle}>Sessions</Text>
+            <Text style={s.cardTitle}>{say.history.sessions}</Text>
             {listed.map((p, n) => (
               <Tap key={p.workout_id} style={[s.session, n > 0 && s.sessionRule]} onPress={() => openWorkout(p.workout_id)} accessibilityRole="button">
                 <View style={s.flex}>
                   <Text style={s.strong}>{describeSet(p)}</Text>
                   <Text style={s.dim}>
                     {shortDate(p.date)}, {p.sets.toLocaleString()} {p.sets === 1 ? "set" : "sets"}
-                    {p.volume_kg > 0 ? `, ${volume(p.volume_kg)} lifted` : ""}
+                    {p.volume_kg > 0 ? say.history.lifted(volume(p.volume_kg)) : ""}
                   </Text>
                 </View>
                 <Icon name="chevron-right" size={20} color={c.dim} />
@@ -306,7 +307,7 @@ export function ExerciseScreen({ exercise, id, onBack, openWorkout }: { exercise
             ))}
             {!showAll && newestFirst.length > listed.length && (
               <Tap style={s.ghost} onPress={() => setShowAll(true)}>
-                <Text style={s.ghostText}>Show all {newestFirst.length} sessions</Text>
+                <Text style={s.ghostText}>{say.history.showAllSessions(newestFirst.length)}</Text>
               </Tap>
             )}
           </View>

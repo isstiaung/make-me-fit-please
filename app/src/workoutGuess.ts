@@ -1,11 +1,12 @@
 // What a workout will look like after a change, shown at once while the change is saved. The
 // backend's applyOp (worker/src/workouts.ts) decides; its answer replaces this guess.
 import type { ExerciseKind, LibraryExercise, LiveWorkout, LoggedSet, WorkoutExercise, WorkoutOp } from "./api";
+import { say } from "./text";
 
 export function defaultsFor(kind: ExerciseKind) {
-  if (kind === "cardio") return { sets: 1, target: "20 min", rest_seconds: 0 };
-  if (kind === "duration") return { sets: 3, target: "30 sec", rest_seconds: 45 };
-  return { sets: 3, target: "8-12 reps", rest_seconds: 90 };
+  if (kind === "cardio") return { sets: 1, target: say.workoutGuess.n20Min, rest_seconds: 0 };
+  if (kind === "duration") return { sets: 3, target: say.workoutGuess.n30Sec, rest_seconds: 45 };
+  return { sets: 3, target: say.workoutGuess.n812Reps, rest_seconds: 90 };
 }
 
 /** A library exercise as a new exercise in a workout. */

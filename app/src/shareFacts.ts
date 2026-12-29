@@ -1,6 +1,7 @@
 // What the workout picture says, kept apart so it is tested without a phone.
 import type { Workout } from "./api";
 import { volume } from "./units";
+import { say } from "./text";
 
 type PastSet = Workout["exercises"][number]["sets"][number];
 
@@ -10,7 +11,7 @@ export function bestSet(sets: PastSet[]): PastSet | null {
   return sets.reduce<PastSet | null>((best, s) => (!best || score(s) > score(best) ? s : best), null);
 }
 
-const clock = (minutes: number) => (minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes} min`);
+const clock = (minutes: number) => (minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : say.shareFacts.min(minutes));
 
 /** The facts across the bottom of the picture, only those the workout has. */
 export function shareFacts(w: Pick<Workout, "sets" | "volume_kg" | "minutes" | "exercises">, elapsedMinutes?: number | null) {

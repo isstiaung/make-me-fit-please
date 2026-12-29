@@ -1,6 +1,7 @@
 // Geometry for the line chart, kept apart from the drawing so it can be tested without a phone.
 
 import { distance, load } from "./units";
+import { say } from "./text";
 
 export type Segment = { left: number; top: number; length: number; angle: number };
 export type Plot = { points: { x: number; y: number }[]; segments: Segment[]; min: number; max: number };
@@ -32,7 +33,7 @@ type SetLike = { weight_kg: number | null; reps: number | null; seconds?: number
 const clock = (seconds: number) =>
   // Rounded to whole minutes before splitting, so 119.6 minutes is "2 h 0 min", not "1 h 60 min".
   Math.round(seconds / 60) >= 60
-    ? `${Math.floor(Math.round(seconds / 60) / 60)} h ${Math.round(seconds / 60) % 60} min`
+    ? say.chart.hMin({ seconds: Math.floor(Math.round(seconds / 60) / 60), seconds2: Math.round(seconds / 60) % 60 })
     : seconds >= 60
       ? `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`
       : `${Math.round(seconds)} s`;
@@ -40,13 +41,13 @@ const clock = (seconds: number) =>
 /** One set as it was done: load and reps, reps alone, a hold, or a distance. */
 export function describeSet(s: SetLike): string {
   if (s.weight_kg && s.reps) return `${load(s.weight_kg)} × ${s.reps}`;
-  if (s.reps) return `${s.reps} reps`;
-  if (s.distance_m && s.seconds) return `${distance(s.distance_m)} in ${clock(s.seconds)}`;
+  if (s.reps) return say.chart.reps(s.reps);
+  if (s.distance_m && s.seconds) return say.chart.inText({ distanceM: distance(s.distance_m), seconds: clock(s.seconds) });
   if (s.distance_m) return distance(s.distance_m);
   if (s.seconds) return clock(s.seconds);
-  return "Done";
+  return say.common.done;
 }
 
 /** A value on the chart's axis, in the unit the exercise is measured by. */
 export const describeMeasure = (measure: "weight_kg" | "reps" | "seconds", value: number): string =>
-  measure === "weight_kg" ? load(value) : measure === "reps" ? `${value} reps` : clock(value);
+  measure === "weight_kg" ? load(value) : measure === "reps" ? say.chart.reps2(value) : clock(value);

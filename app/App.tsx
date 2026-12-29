@@ -49,6 +49,7 @@ import { AnalyticsScreen } from "./src/Analytics";
 import { OutboxNote, PlayerScreen, WorkoutBar } from "./src/Player";
 import { RoutineScreen } from "./src/Routines";
 import { Icon, type IconName, Notice, Tap } from "./src/ui";
+import { say } from "./src/text";
 
 export default function App() {
   const connected = useConnection();
@@ -92,11 +93,11 @@ export default function App() {
 }
 
 const TABS: { id: Tab; label: string; icon: IconName; iconOn: IconName }[] = [
-  { id: "home", label: "Home", icon: "home-variant-outline", iconOn: "home-variant" },
-  { id: "train", label: "Train", icon: "dumbbell", iconOn: "dumbbell" },
-  { id: "eat", label: "Eat", icon: "silverware-fork-knife", iconOn: "silverware-fork-knife" },
-  { id: "progress", label: "Progress", icon: "chart-line", iconOn: "chart-line" },
-  { id: "you", label: "You", icon: "account-circle-outline", iconOn: "account-circle" },
+  { id: "home", label: say.common.home, icon: "home-variant-outline", iconOn: "home-variant" },
+  { id: "train", label: say.common.train, icon: "dumbbell", iconOn: "dumbbell" },
+  { id: "eat", label: say.app.eat, icon: "silverware-fork-knife", iconOn: "silverware-fork-knife" },
+  { id: "progress", label: say.app.progress, icon: "chart-line", iconOn: "chart-line" },
+  { id: "you", label: say.common.you, icon: "account-circle-outline", iconOn: "account-circle" },
 ];
 
 function Tabs() {
@@ -212,8 +213,8 @@ function Tabs() {
         </Activity>
       )}
       {/* Notices sit under the screen, never on top of it, so nothing moves as a finger comes down. */}
-      {saveError && <Notice text={saveError} hint="That change was not saved. What you see is what is stored. Tap to dismiss." onPress={dismissSaveError} />}
-      {error && day && !saveError && <Notice text={error} hint="What you see is the last version read. Tap to try again." onPress={reload} />}
+      {saveError && <Notice text={saveError} hint={say.app.thatChangeWasNotSaved} onPress={dismissSaveError} />}
+      {error && day && !saveError && <Notice text={error} hint={say.app.whatYouSeeIsThe} onPress={reload} />}
       {/* Workout changes still on the phone, or refused, wherever the person is. */}
       <OutboxNote />
       {/* A running workout, minimised: tap to go back to it. */}

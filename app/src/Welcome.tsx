@@ -15,6 +15,7 @@ import { c, f } from "./theme";
 import { Tap } from "./ui";
 import { useAction } from "./useAction";
 import { heightText, readBodyWeight, readHeight, setUnits, type Units, unitsFor, weightText, weightUnit, weightWords } from "./units";
+import { say } from "./text";
 
 const GUIDE = "https://github.com/isstiaung/make-me-fit-please#readme";
 const toNum = (v: string): number | null => {
@@ -77,15 +78,15 @@ export function ConnectScreen() {
     });
   return (
     <ScrollView contentContainerStyle={w.scroll} keyboardShouldPersistTaps="handled">
-      <Text style={w.hero}>Make me fit,{"\n"}please.</Text>
-      <Text style={w.body}>This app talks to a server of your own, so your data is yours alone. Making one takes one command and a Cloudflare account.</Text>
+      <Text style={w.hero}>{say.welcome.makeMeFitPlease}</Text>
+      <Text style={w.body}>{say.welcome.thisAppTalksToA}</Text>
       <Tap onPress={() => Linking.openURL(GUIDE)} accessibilityRole="link">
-        <Text style={w.link}>I do not have a server yet. Show me how</Text>
+        <Text style={w.link}>{say.welcome.iDoNotHaveA}</Text>
       </Tap>
       <View style={w.card}>
-        <Text style={w.title}>Connect to your server</Text>
-        <Text style={w.dim}>The setup command draws a code at the end, with these two under it.</Text>
-        <Button label="Scan the code" onPress={() => setScanning(true)} disabled={busy} />
+        <Text style={w.title}>{say.welcome.connectToYourServer}</Text>
+        <Text style={w.dim}>{say.welcome.theSetupCommandDrawsA}</Text>
+        <Button label={say.welcome.scanTheCode} onPress={() => setScanning(true)} disabled={busy} />
         {scanning && (
           <Scanner
             onClose={() => setScanning(false)}
@@ -97,13 +98,13 @@ export function ConnectScreen() {
             }}
           />
         )}
-        <Field label="Server address" value={address} onChange={take(setAddress)} hint="make-me-fit.yourname.workers.dev" secret />
-        <Field label="App key" value={key} onChange={take(setKey)} hint="A long line of letters and numbers" secret />
-        <Button label="Connect" ghost onPress={() => go()} busy={busy} disabled={!url || key.trim().length < 8} />
+        <Field label={say.welcome.serverAddress} value={address} onChange={take(setAddress)} hint={say.welcome.makeMeFitYournameWorkers} secret />
+        <Field label={say.welcome.appKey} value={key} onChange={take(setKey)} hint={say.welcome.aLongLineOfLetters} secret />
+        <Button label={say.welcome.connect} ghost onPress={() => go()} busy={busy} disabled={!url || key.trim().length < 8} />
         {/* Under the button, so it never moves the button that is being pressed. */}
         {error && <Text style={w.warn}>{error}</Text>}
       </View>
-      <Text style={w.dim}>This is a personal tool, not medical advice. Talk to a doctor before changing how you eat or train if you are pregnant, have a medical condition, or have had an eating disorder.</Text>
+      <Text style={w.dim}>{say.welcome.thisIsAPersonalTool}</Text>
     </ScrollView>
   );
 }
@@ -131,7 +132,7 @@ export function SetupGate({ children }: { children: ReactNode }) {
       .then((s) => (s.person && !s.person.set_up ? setGate({ status: "setup" }) : ready()))
       .catch((e) =>
         // Settings cannot be reached from here, so its advice to go there would lead nowhere.
-        setGate({ status: "failed", error: e instanceof ApiError && e.status === 401 ? "Your server does not accept this app key. A new one can take a minute or two to work, so wait a moment and try again. If it still fails, connect again with the right key." : (e as Error).message }),
+        setGate({ status: "failed", error: e instanceof ApiError && e.status === 401 ? say.welcome.yourServerDoesNotAccept : (e as Error).message }),
       );
   }, [gate.status]);
   if (gate.status === "ready") return children;
@@ -141,8 +142,8 @@ export function SetupGate({ children }: { children: ReactNode }) {
       {gate.status === "failed" ? (
         <>
           <Text style={w.warn}>{gate.error}</Text>
-          <Button label="Try again" onPress={() => setGate({ status: "checking" })} />
-          <Button label="Connect to a different server" ghost onPress={() => void leaveServer()} />
+          <Button label={say.common.tryAgain} onPress={() => setGate({ status: "checking" })} />
+          <Button label={say.common.connectToADifferentServer} ghost onPress={() => void leaveServer()} />
         </>
       ) : (
         <ActivityIndicator color={c.dim} />
@@ -152,20 +153,20 @@ export function SetupGate({ children }: { children: ReactNode }) {
 }
 
 const DAYS = [
-  { n: 1, name: "Mon" },
-  { n: 2, name: "Tue" },
-  { n: 3, name: "Wed" },
-  { n: 4, name: "Thu" },
-  { n: 5, name: "Fri" },
-  { n: 6, name: "Sat" },
-  { n: 0, name: "Sun" },
+  { n: 1, name: say.welcome.mon },
+  { n: 2, name: say.welcome.tue },
+  { n: 3, name: say.welcome.wed },
+  { n: 4, name: say.welcome.thu },
+  { n: 5, name: say.welcome.fri },
+  { n: 6, name: say.welcome.sat },
+  { n: 0, name: say.welcome.sun },
 ];
 const PACES: { id: Pace; label: string; detail: string }[] = [
-  { id: "gentle", label: "Gentle", detail: "Easiest to live with" },
-  { id: "steady", label: "Steady", detail: "A good start for most" },
-  { id: "fast", label: "Fast", detail: "Takes the most effort" },
+  { id: "gentle", label: say.welcome.gentle, detail: say.welcome.easiestToLiveWith },
+  { id: "steady", label: say.welcome.steady, detail: say.welcome.aGoodStartForMost },
+  { id: "fast", label: say.welcome.fast, detail: say.welcome.takesTheMostEffort },
 ];
-const STEPS = ["You", "Goal", "Training", "Food", "Your day", "Your numbers"];
+const STEPS = [say.common.you, say.welcome.goal, say.welcome.training, say.welcome.food, say.welcome.yourDay, say.welcome.yourNumbers];
 const MAX_FOODS = 10;
 
 function Setup({ onDone }: { onDone: () => void }) {
@@ -227,22 +228,22 @@ function Setup({ onDone }: { onDone: () => void }) {
   const missing = (): string | null => {
     const thisYear = new Date().getFullYear();
     if (step === 0) {
-      if (height.trim() && !(readHeight(height)! >= 100 && readHeight(height)! <= 230)) return units === "imperial" ? "Write your height like 5'7\"." : "Height is in centimetres, 100 to 230.";
-      if (year.trim() && !(toNum(year)! >= 1900 && toNum(year)! <= thisYear)) return "Enter the year you were born, such as 1990.";
-      if (year.trim() && thisYear - toNum(year)! < 18) return "This app is for adults only.";
+      if (height.trim() && !(readHeight(height)! >= 100 && readHeight(height)! <= 230)) return units === "imperial" ? say.welcome.writeYourHeightLike57 : say.welcome.heightIsInCentimetres100;
+      if (year.trim() && !(toNum(year)! >= 1900 && toNum(year)! <= thisYear)) return say.welcome.enterTheYearYouWere;
+      if (year.trim() && thisYear - toNum(year)! < 18) return say.welcome.thisAppIsForAdults;
     }
     if (step === 1) {
       const now = readBodyWeight(weight);
       const aim = readBodyWeight(goal);
-      if (now == null || now < 35 || now > 250) return `Enter your weight now in ${units === "imperial" ? "pounds" : "kilograms"}.`;
-      if (losing && !(aim != null && aim < now)) return "Enter a goal below your weight now, or choose to hold your weight.";
+      if (now == null || now < 35 || now > 250) return say.welcome.enterYourWeightNowIn(units);
+      if (losing && !(aim != null && aim < now)) return say.welcome.enterAGoalBelowYour;
       // The same limit as the server's, said here and not four steps later.
       const tall = readHeight(height);
-      if (losing && tall && aim! / (tall / 100) ** 2 < 18.5) return "That goal is below a healthy weight for your height. Pick a higher one.";
+      if (losing && tall && aim! / (tall / 100) ** 2 < 18.5) return say.welcome.thatGoalIsBelowA;
     }
-    if (step === 2 && plan !== "empty" && !days.length) return "Pick at least one training day.";
-    if (step === 3 && foods.length < 3) return `Pick ${3 - foods.length} more. On a bad day, ticking three of these still counts.`;
-    if (step === 4 && !time) return "Write the time like 07:00.";
+    if (step === 2 && plan !== "empty" && !days.length) return say.welcome.pickAtLeastOneTraining;
+    if (step === 3 && foods.length < 3) return say.welcome.pickMoreOnABad(3 - foods.length);
+    if (step === 4 && !time) return say.welcome.writeTheTimeLike07;
     return null;
   };
   const next = () => {
@@ -279,13 +280,13 @@ function Setup({ onDone }: { onDone: () => void }) {
   const picked = (x: Food) => foods.some((y) => y.label === x.label);
   const pick = (x: Food) => {
     if (picked(x)) return setFoods(foods.filter((y) => y.label !== x.label));
-    if (foods.length >= MAX_FOODS) return fail(`Up to ${MAX_FOODS}. Tap one to take it off first.`);
+    if (foods.length >= MAX_FOODS) return fail(say.welcome.upToTapOneTo(MAX_FOODS));
     setFoods([...foods, x]);
   };
   const addOwn = () => {
     const protein = toNum(own.protein);
     const kcal = toNum(own.kcal);
-    if (!own.label.trim() || protein == null || kcal == null || protein < 0 || protein > 100 || kcal < 0 || kcal > 1500) return fail("Give your food a name, its protein in grams and its calories.");
+    if (!own.label.trim() || protein == null || kcal == null || protein < 0 || protein > 100 || kcal < 0 || kcal > 1500) return fail(say.welcome.giveYourFoodAName);
     pick({ label: own.label.trim().slice(0, 40), quantity: "", protein_g: protein, kcal: Math.round(kcal) });
     setOwn({ label: "", protein: "", kcal: "" });
   };
@@ -294,7 +295,7 @@ function Setup({ onDone }: { onDone: () => void }) {
     proposal && (
       <>
         <Tap onPress={() => setShown(shown === id ? null : id)} accessibilityRole="button">
-          <Text style={w.link}>{shown === id ? "Hide the sum" : "How is this worked out?"}</Text>
+          <Text style={w.link}>{shown === id ? say.welcome.hideTheSum : say.welcome.howIsThisWorkedOut}</Text>
         </Tap>
         {shown === id && <Text style={w.dim}>{proposal.how[id]}</Text>}
       </>
@@ -302,7 +303,7 @@ function Setup({ onDone }: { onDone: () => void }) {
 
   return (
     <ScrollView key={step} contentContainerStyle={w.scroll} keyboardShouldPersistTaps="handled">
-      <View style={w.bar} accessibilityLabel={`Step ${step + 1} of ${STEPS.length}`}>
+      <View style={w.bar} accessibilityLabel={say.welcome.stepOf({ step: step + 1, steps: STEPS.length })}>
         {STEPS.map((x, n) => (
           <View key={x} style={[w.barPart, n <= step && w.barOn]} />
         ))}
@@ -311,45 +312,45 @@ function Setup({ onDone }: { onDone: () => void }) {
 
       {step === 0 && (
         <View style={w.card}>
-          <Text style={w.dim}>Everything here can be left empty. Height, birth year and sex make the calorie and body-fat sums closer. They stay on your own server.</Text>
-          <Field label="What should the app call you?" value={name} onChange={setName} hint="Your name" />
-          <Text style={w.label}>Weights and lengths</Text>
+          <Text style={w.dim}>{say.welcome.everythingHereCanBeLeft}</Text>
+          <Field label={say.welcome.whatShouldTheAppCall} value={name} onChange={setName} hint={say.welcome.yourName} />
+          <Text style={w.label}>{say.welcome.weightsAndLengths}</Text>
           <View style={w.chips}>
-            <Chip label="Kilograms, centimetres" on={units === "metric"} onPress={() => changeUnits("metric")} />
-            <Chip label="Pounds, inches" on={units === "imperial"} onPress={() => changeUnits("imperial")} />
+            <Chip label={say.welcome.kilogramsCentimetres} on={units === "metric"} onPress={() => changeUnits("metric")} />
+            <Chip label={say.welcome.poundsInches} on={units === "imperial"} onPress={() => changeUnits("imperial")} />
           </View>
           <View style={w.row}>
-            {units === "imperial" ? <Field label="Height, feet and inches" value={height} onChange={setHeight} hint={heightText(170)} /> : <Field label="Height, cm" value={height} onChange={setHeight} hint="170" numeric />}
-            <Field label="Year of birth" value={year} onChange={setYear} hint="1990" numeric />
+            {units === "imperial" ? <Field label={say.welcome.heightFeetAndInches} value={height} onChange={setHeight} hint={heightText(170)} /> : <Field label={say.welcome.heightCm} value={height} onChange={setHeight} hint="170" numeric />}
+            <Field label={say.welcome.yearOfBirth} value={year} onChange={setYear} hint="1990" numeric />
           </View>
-          <Text style={w.label}>Sex, for the formulas</Text>
+          <Text style={w.label}>{say.welcome.sexForTheFormulas}</Text>
           <View style={w.chips}>
-            <Chip label="Female" on={sex === "female"} onPress={() => setSex("female")} />
-            <Chip label="Male" on={sex === "male"} onPress={() => setSex("male")} />
-            <Chip label="Rather not say" on={sex === null} onPress={() => setSex(null)} />
+            <Chip label={say.welcome.female} on={sex === "female"} onPress={() => setSex("female")} />
+            <Chip label={say.welcome.male} on={sex === "male"} onPress={() => setSex("male")} />
+            <Chip label={say.welcome.ratherNotSay} on={sex === null} onPress={() => setSex(null)} />
           </View>
-          <Text style={w.dim}>Your days start and end in {zone.replace(/_/g, " ")} time.</Text>
+          <Text style={w.dim}>{say.welcome.yourDaysStartAndEnd(zone.replace(/_/g, " "))}</Text>
         </View>
       )}
 
       {step === 1 && (
         <View style={w.card}>
-          <Field label={`Your weight now, ${weightUnit()}`} value={weight} onChange={setWeight} hint={String(Math.round(Number(weightText(75))))} numeric />
-          <Text style={w.label}>What do you want?</Text>
+          <Field label={say.welcome.yourWeightNow(weightUnit())} value={weight} onChange={setWeight} hint={String(Math.round(Number(weightText(75))))} numeric />
+          <Text style={w.label}>{say.welcome.whatDoYouWant}</Text>
           <View style={w.chips}>
-            <Chip label="Lose weight" on={losing} onPress={() => setLosing(true)} />
-            <Chip label="Hold my weight" on={!losing} onPress={() => setLosing(false)} />
+            <Chip label={say.welcome.loseWeight} on={losing} onPress={() => setLosing(true)} />
+            <Chip label={say.welcome.holdMyWeight} on={!losing} onPress={() => setLosing(false)} />
           </View>
           {losing && (
             <>
-              <Field label={`Goal weight, ${weightUnit()}`} value={goal} onChange={setGoal} hint={String(Math.round(Number(weightText(68))))} numeric />
-              <Text style={w.label}>How fast?</Text>
+              <Field label={say.welcome.goalWeight(weightUnit())} value={goal} onChange={setGoal} hint={String(Math.round(Number(weightText(68))))} numeric />
+              <Text style={w.label}>{say.welcome.howFast}</Text>
               <View style={w.chips}>
                 {PACES.map((p) => (
                   <Chip key={p.id} label={p.label} detail={p.detail} on={pace === p.id} onPress={() => setPace(p.id)} />
                 ))}
               </View>
-              <Text style={w.dim}>Never more than {weightWords(1)} a week, and calories never go below a safe floor, whatever you pick.</Text>
+              <Text style={w.dim}>{say.welcome.neverMoreThanAWeek(weightWords(1))}</Text>
             </>
           )}
         </View>
@@ -357,7 +358,7 @@ function Setup({ onDone }: { onDone: () => void }) {
 
       {step === 2 && (
         <View style={w.card}>
-          <Text style={w.label}>Which plan do you want to start with?</Text>
+          <Text style={w.label}>{say.welcome.whichPlanDoYouWant}</Text>
           <View style={w.chips}>
             {STARTER_LIST.map((x) => (
               <Chip
@@ -372,27 +373,27 @@ function Setup({ onDone }: { onDone: () => void }) {
               />
             ))}
           </View>
-          <Text style={w.dim}>Each one starts easy and adds a little at a time. You can switch, or change any session, later.</Text>
+          <Text style={w.dim}>{say.welcome.eachOneStartsEasyAnd}</Text>
           {plan !== "bodyweight" && (
             <>
-              <Text style={w.label}>{plan === "gym" ? "What do you have at home as well?" : "What do you have to train with?"}</Text>
+              <Text style={w.label}>{plan === "gym" ? say.welcome.whatDoYouHaveAt : say.welcome.whatDoYouHaveTo}</Text>
               <View style={w.chips}>
                 {EQUIPMENT_LIST.filter((x) => x !== "other").map((x) => (
                   <Chip key={x} many label={EQUIPMENT_NAME[x]} on={equipment.includes(x)} onPress={() => setEquipment(flip(equipment, x))} />
                 ))}
               </View>
-              <Text style={w.dim}>{plan === "gym" ? "Leave this empty if it is nothing. The plan itself needs a barbell, a rack, a bench and dumbbells." : equipment.length ? "The plan uses what you have and swaps the rest." : "Nothing is fine: every session has a version that needs no equipment."}</Text>
+              <Text style={w.dim}>{plan === "gym" ? say.welcome.leaveThisEmptyIfIt : equipment.length ? say.welcome.thePlanUsesWhatYou : say.welcome.nothingIsFineEverySession}</Text>
             </>
           )}
           {plan !== "empty" && (
             <>
-              <Text style={w.label}>Which days will you train?</Text>
+              <Text style={w.label}>{say.welcome.whichDaysWillYouTrain}</Text>
               <View style={w.chips}>
                 {DAYS.map((d) => (
                   <Chip key={d.n} many label={d.name} on={days.includes(d.n)} onPress={() => setDays(flip(days, d.n))} />
                 ))}
               </View>
-              <Text style={w.dim}>{STARTER_LIST.find((x) => x.id === plan)!.days.length === 3 ? "Three" : "Four"} days a week suits this plan best. The other days are a walk.</Text>
+              <Text style={w.dim}>{say.welcome.daysAWeekSuitsThis(STARTER_LIST.find((x) => x.id === plan)!.days.length)}</Text>
             </>
           )}
         </View>
@@ -400,9 +401,9 @@ function Setup({ onDone }: { onDone: () => void }) {
 
       {step === 3 && (
         <>
-          <Text style={w.body}>Pick the protein foods you eat often, 3 to {MAX_FOODS}. They become a list you tick with one tap.</Text>
-          <Text style={w.count}>{foods.length} picked</Text>
-          <Field label="Find a food" value={find} onChange={setFind} hint="Tofu, eggs, chicken" />
+          <Text style={w.body}>{say.welcome.pickTheProteinFoodsYou(MAX_FOODS)}</Text>
+          <Text style={w.count}>{say.welcome.picked(foods.length)}</Text>
+          <Field label={say.welcome.findAFood} value={find} onChange={setFind} hint={say.welcome.tofuEggsChicken} />
           {FOOD_GROUPS.map((g) => {
             const list = g.foods.filter((x) => x.label.toLowerCase().includes(find.trim().toLowerCase()));
             if (!list.length) return null;
@@ -418,7 +419,7 @@ function Setup({ onDone }: { onDone: () => void }) {
             );
           })}
           <View style={w.card}>
-            <Text style={w.title}>Something else</Text>
+            <Text style={w.title}>{say.welcome.somethingElse}</Text>
             {mine.length > 0 && (
               <View style={w.chips}>
                 {mine.map((x) => (
@@ -426,24 +427,24 @@ function Setup({ onDone }: { onDone: () => void }) {
                 ))}
               </View>
             )}
-            <Field label="Food" value={own.label} onChange={(label) => setOwn({ ...own, label })} hint="Name and amount" />
+            <Field label={say.welcome.food} value={own.label} onChange={(label) => setOwn({ ...own, label })} hint={say.welcome.nameAndAmount} />
             <View style={w.row}>
-              <Field label="Protein, g" value={own.protein} onChange={(protein) => setOwn({ ...own, protein })} numeric />
-              <Field label="Calories" value={own.kcal} onChange={(kcal) => setOwn({ ...own, kcal })} numeric />
+              <Field label={say.welcome.proteinG} value={own.protein} onChange={(protein) => setOwn({ ...own, protein })} numeric />
+              <Field label={say.common.calories} value={own.kcal} onChange={(kcal) => setOwn({ ...own, kcal })} numeric />
             </View>
-            <Button ghost label="Add it" onPress={addOwn} />
+            <Button ghost label={say.welcome.addIt} onPress={addOwn} />
           </View>
         </>
       )}
 
       {step === 4 && (
         <View style={w.card}>
-          <Field label="When do you want to wake up?" value={wake} onChange={setWake} hint="07:00" />
-          <Text style={w.dim}>An alarm rings then, until you weigh in. You can switch it off in Settings.</Text>
-          <Text style={w.label}>When do you like to train?</Text>
+          <Field label={say.welcome.whenDoYouWantTo} value={wake} onChange={setWake} hint="07:00" />
+          <Text style={w.dim}>{say.welcome.anAlarmRingsThenUntil}</Text>
+          <Text style={w.label}>{say.welcome.whenDoYouLikeTo}</Text>
           <View style={w.chips}>
-            <Chip label="In the morning" on={!evening} onPress={() => setEvening(false)} />
-            <Chip label="In the evening" detail="Reminder at 19:00" on={evening} onPress={() => setEvening(true)} />
+            <Chip label={say.welcome.inTheMorning} on={!evening} onPress={() => setEvening(false)} />
+            <Chip label={say.welcome.inTheEvening} detail={say.welcome.reminderAt1900} on={evening} onPress={() => setEvening(true)} />
           </View>
         </View>
       )}
@@ -451,32 +452,32 @@ function Setup({ onDone }: { onDone: () => void }) {
       {step === 5 && proposal && (
         <>
           <View style={w.card}>
-            <Field label="Calories a day" value={numbers.kcal} onChange={(kcal) => setNumbers({ ...numbers, kcal })} numeric />
+            <Field label={say.welcome.caloriesADay} value={numbers.kcal} onChange={(kcal) => setNumbers({ ...numbers, kcal })} numeric />
             {why("kcal")}
           </View>
           <View style={w.card}>
-            <Field label="Protein a day, g" value={numbers.protein} onChange={(protein) => setNumbers({ ...numbers, protein })} numeric />
+            <Field label={say.welcome.proteinADayG} value={numbers.protein} onChange={(protein) => setNumbers({ ...numbers, protein })} numeric />
             {why("protein_g")}
           </View>
           <View style={w.card}>
-            <Field label="Steps a day" value={numbers.steps} onChange={(steps) => setNumbers({ ...numbers, steps })} numeric />
+            <Field label={say.welcome.stepsADay} value={numbers.steps} onChange={(steps) => setNumbers({ ...numbers, steps })} numeric />
             {why("steps")}
           </View>
           <View style={w.card}>
-            <Text style={w.title}>The one rule</Text>
-            <Text style={w.body}>Never miss two days in a row. A day counts when you weigh in and do the plan, or a lighter version, or just tick three foods and move for ten minutes. For travel there are days off.</Text>
+            <Text style={w.title}>{say.welcome.theOneRule}</Text>
+            <Text style={w.body}>{say.welcome.neverMissTwoDaysIn}</Text>
           </View>
         </>
       )}
 
       <View style={w.row}>
-        {step > 0 && <Button ghost label="Back" onPress={goBack} disabled={busy} />}
+        {step > 0 && <Button ghost label={say.common.back} onPress={goBack} disabled={busy} />}
         <View style={w.flex}>
-          <Button label={step === STEPS.length - 1 ? "Start" : "Next"} busy={busy} onPress={step === STEPS.length - 1 ? finish : next} />
+          <Button label={step === STEPS.length - 1 ? say.common.start : say.common.next} busy={busy} onPress={step === STEPS.length - 1 ? finish : next} />
         </View>
       </View>
       {error && <Text style={w.warn}>{error}</Text>}
-      {step === 0 && <Text style={w.dim}>This is a personal tool, not medical advice.</Text>}
+      {step === 0 && <Text style={w.dim}>{say.welcome.thisIsAPersonalToolNot}</Text>}
     </ScrollView>
   );
 }

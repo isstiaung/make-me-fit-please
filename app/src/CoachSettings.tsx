@@ -5,12 +5,13 @@ import { api, type CoachTold, type Settings } from "./api";
 import { c, f } from "./theme";
 import { LoadNotice, Tap } from "./ui";
 import { useLoad } from "./useLoad";
+import { say } from "./text";
 
 const PARTS: { id: keyof CoachTold; title: string }[] = [
-  { id: "about", title: "About you" },
-  { id: "note", title: "For the morning note" },
-  { id: "review", title: "For the Sunday review" },
-  { id: "food", title: "For food from a sentence or a photo" },
+  { id: "about", title: say.coachSettings.aboutYou },
+  { id: "note", title: say.coachSettings.forTheMorningNote },
+  { id: "review", title: say.coachSettings.forTheSundayReview },
+  { id: "food", title: say.coachSettings.forFoodFromASentence },
 ];
 
 /** The instructions as they are sent, to read. Loaded only once someone asks to see them. */
@@ -23,11 +24,11 @@ export function ToldList() {
       {PARTS.map((p) => (
         <View key={p.id} style={t.part}>
           <Tap onPress={() => setOpen(open === p.id ? null : p.id)} accessibilityState={{ expanded: open === p.id }}>
-            <Text style={t.title}>{`${open === p.id ? "Hide" : "Read"}: ${p.title}`}</Text>
+            <Text style={t.title}>{say.coachSettings.openAndIdAndTitle({ open, id: p.id, title: p.title })}</Text>
           </Tap>
           {open === p.id && (
             <Text style={t.text} selectable>
-              {data[p.id] || "Nothing yet. Fill in the parts above."}
+              {data[p.id] || say.coachSettings.nothingYetFillInThe}
             </Text>
           )}
         </View>

@@ -7,6 +7,7 @@ import { DAYS_AHEAD, dayOf, isDaily, isLoud, LOUD_MINUTES, NUDGE, nudgeId, nudge
 import { REMINDER_LINK, SUPPLEMENT_LINK } from "./links";
 import { deleteSaved, readSaved as readFile, writeSaved } from "./savedFile";
 import { dueOn, dueToday, supplementNudgeItems, type DueMoment } from "./supplements";
+import { say } from "./text";
 
 // The daily anchors. Each rings once at its time; whatever is
 // still open after that is carried by one "still to do" nudge every two hours (cadence.ts).
@@ -38,14 +39,14 @@ type Anchor = {
 const ANCHORS: Anchor[] = [
   {
     id: "wake",
-    short: "Weigh in",
+    short: say.common.weighIn,
     hour: 7,
     minute: 0,
-    title: "Up. Weigh in.",
+    title: say.notifications.upWeighIn,
     body: (_day, dateKey) => {
       const session = sessionOn(dateKey);
       const at = sessionTime();
-      return session ? `Scale first. ${at ? `Training at ${at}` : "Today"}: ${session}.` : "Scale first.";
+      return session ? say.notifications.scaleFirst({ at, session }) : say.notifications.scaleFirst2;
     },
     channel: WAKE_CHANNEL,
     cleared: (d) => d.weight_kg != null,
@@ -57,19 +58,19 @@ const ANCHORS: Anchor[] = [
     short: "",
     hour: 19,
     minute: 0,
-    title: "Time to train",
-    body: (_day, dateKey) => `${sessionOn(dateKey) ?? "Your session"}. Rest instead from the Train tab if today is not the day.`,
+    title: say.notifications.timeToTrain,
+    body: (_day, dateKey) => say.notifications.restInsteadFromTheTrain(sessionOn(dateKey)),
     channel: "anchors",
     cleared: (d) => sessionDone(d),
     trainingDays: true,
   },
   {
     id: "whey",
-    short: "Protein after training",
+    short: say.notifications.proteinAfterTraining,
     hour: 8,
     minute: 0,
-    title: "Session done? Have your protein.",
-    body: () => "Tick it on Eat, so today's protein starts counting.",
+    title: say.notifications.sessionDoneHaveYourProtein,
+    body: () => say.notifications.tickItOnEatSo,
     channel: "anchors",
     // Answered by finishing the workout or ticking any protein powder on the list, whatever its key, so
     // renaming or re-adding the checklist item cannot leave this reminder unanswerable.
@@ -77,23 +78,23 @@ const ANCHORS: Anchor[] = [
   },
   {
     id: "meal",
-    short: "Log your first meal",
+    short: say.notifications.logYourFirstMeal,
     hour: 12,
     minute: 0,
-    title: "First meal",
-    body: () => "Log it now, while you remember what it was.",
+    title: say.notifications.firstMeal,
+    body: () => say.notifications.logItNowWhileYou,
     channel: "anchors",
     cleared: (d) => d.skipped.includes("meal") || d.entries.some((e) => e.source !== "checklist"),
   },
   {
     id: "check",
-    short: "Protein target",
+    short: say.notifications.proteinTarget,
     hour: 16,
     minute: 0,
-    title: "Protein check",
+    title: say.notifications.proteinCheck,
     body: (d) => {
       const left = d ? d.targets.protein_g - d.totals.protein_g : 0;
-      return left > 0 ? `${left}g to go today. Steps too.` : "Where is protein at? Check steps too.";
+      return left > 0 ? say.notifications.gToGoTodaySteps(left) : say.notifications.whereIsProteinAtCheck;
     },
     channel: "anchors",
     cleared: (d) => d.skipped.includes("check") || d.totals.protein_g >= d.targets.protein_g,
@@ -103,32 +104,32 @@ const ANCHORS: Anchor[] = [
     short: "",
     hour: 20,
     minute: 0,
-    title: "Kitchen closed",
-    body: (_day, dateKey) => (sessionTime() && sessionOn(dateKey) ? "Only your protein after training is left." : "That is it for food today."),
+    title: say.notifications.kitchenClosed,
+    body: (_day, dateKey) => (sessionTime() && sessionOn(dateKey) ? say.notifications.onlyYourProteinAfterTraining : say.notifications.thatIsItForFood),
     once: true,
     channel: "anchors",
     cleared: () => false,
   },
   {
     id: "close",
-    short: "Close the day",
+    short: say.common.closeTheDay,
     hour: 21,
     minute: 30,
-    title: "Close the day",
+    title: say.common.closeTheDay,
     body: (d) =>
       d?.auto_close?.held_back
-        ? "Log what is left, then pick full, light or floor. Nothing recorded shows you moved, so it will not close itself as light."
-        : "Log what is left, then pick full, light or floor. If you do not, it closes itself at midnight as the best it qualifies for.",
+        ? say.notifications.logWhatIsLeftThen
+        : say.notifications.logWhatIsLeftThenPick,
     channel: "anchors",
     cleared: (d) => d.day_type != null,
   },
   {
     id: "sunday",
-    short: "Sunday review",
+    short: say.common.sundayReview,
     hour: 10,
     minute: 0,
-    title: "Sunday review",
-    body: () => "Waist, neck and photos, then the week's review.",
+    title: say.common.sundayReview,
+    body: () => say.notifications.waistNeckAndPhotosThen,
     channel: "anchors",
     cleared: (d) => d.skipped.includes("sunday") || !d.due.measurements && !d.due.review,
     onlyOn: [0],
@@ -218,7 +219,7 @@ export function forgetReminders() {
   deleteSaved(FILE);
 }
 
-const RETURN_BODY = "It has been a while. One emergency floor gets you back: weigh in, protein, 10 minutes.";
+const RETURN_BODY = say.notifications.itHasBeenAWhile;
 const enabled = Platform.OS === "android";
 let futureScheduledFor: string | null = null;
 /** The days off ahead that the schedule was last laid down around. */
@@ -249,8 +250,8 @@ export async function setupNotifications(): Promise<ReminderState> {
   });
   await Notifications.deleteNotificationChannelAsync("wake").catch(() => {});
   await Notifications.setNotificationChannelAsync(WAKE_CHANNEL, {
-    name: "Wake-up alarm",
-    description: "Rings on the alarm volume every 30 minutes for four hours from your wake time, until you weigh in.",
+    name: say.notifications.wakeUpAlarm,
+    description: say.notifications.ringsOnTheAlarmVolume,
     importance: Notifications.AndroidImportance.MAX,
     // No sound is named, so the phone's default is used; naming "default" is read as a missing custom file.
     audioAttributes: {
@@ -263,12 +264,12 @@ export async function setupNotifications(): Promise<ReminderState> {
     vibrationPattern: [0, 600, 300, 600, 300, 600],
   });
   await Notifications.setNotificationChannelAsync("anchors", {
-    name: "Daily anchors",
+    name: say.notifications.dailyAnchors,
     importance: Notifications.AndroidImportance.HIGH,
   });
   await Notifications.setNotificationChannelAsync(QUIET_CHANNEL, {
-    name: "Repeat nudges",
-    description: "A still-to-do nudge that lists nothing new since the last one. Shown in the shade without sound.",
+    name: say.notifications.repeatNudges,
+    description: say.notifications.aStillToDoNudge,
     importance: Notifications.AndroidImportance.LOW,
   });
   const current = await Notifications.getPermissionsAsync();

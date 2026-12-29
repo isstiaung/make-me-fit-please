@@ -4,6 +4,7 @@ import { StyleSheet, Text, View } from "react-native";
 import type { Day, DoseStatus } from "./api";
 import { c, f } from "./theme";
 import { Icon, Tap } from "./ui";
+import { say } from "./text";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -20,28 +21,27 @@ export function SupplementsCard(props: {
   if (!s2.moments.length) {
     return (
       <Tap style={s.card} onPress={onEdit} accessibilityRole="button">
-        <Text style={s.cardTitle}>Supplements</Text>
-        <Text style={s.body}>Nothing is due today. Tap to set up what you take and when.</Text>
+        <Text style={s.cardTitle}>{say.common.supplements}</Text>
+        <Text style={s.body}>{say.supplementsCard.nothingIsDueTodayTap}</Text>
       </Tap>
     );
   }
   return (
     <View style={s.card}>
       <View style={s.between}>
-        <Text style={s.cardTitle}>Supplements</Text>
+        <Text style={s.cardTitle}>{say.common.supplements}</Text>
         <Text style={s.dim}>
-          {s2.taken} of {s2.due}
-          {s2.skipped ? `, ${s2.skipped} skipped` : ""}
+          {say.supplementsCard.ofText({ taken: s2.taken, due: s2.due, skipped: s2.skipped })}
         </Text>
       </View>
       {s2.moments.map((m, n) => {
         const skipped = m.items.filter((i) => i.skipped).length;
         return m.answered && shown !== m.key ? (
-          <Tap key={m.key} style={[s.doneRow, n > 0 && s.rule]} onPress={() => setShown(m.key)} accessibilityRole="button" accessibilityLabel={`${m.label}, answered. Show`}>
+          <Tap key={m.key} style={[s.doneRow, n > 0 && s.rule]} onPress={() => setShown(m.key)} accessibilityRole="button" accessibilityLabel={say.supplementsCard.answeredShow(m.label)}>
             <Icon name={m.taken ? "check-circle" : "minus-circle-outline"} size={22} color={m.taken ? c.accent : c.dim} />
             <Text style={[s.momentTitle, s.done]}>{m.label}</Text>
             <Text style={s.dim}>
-              {m.taken ? (m.items.length === 1 ? "taken" : `all ${m.items.length} taken`) : skipped === m.items.length ? "skipped" : `${m.items.length - skipped} taken, ${skipped} skipped`}
+              {m.taken ? (m.items.length === 1 ? "taken" : say.supplementsCard.allTaken(m.items.length)) : skipped === m.items.length ? "skipped" : say.supplementsCard.takenSkipped({ items: m.items.length - skipped, skipped })}
             </Text>
           </Tap>
         ) : (
@@ -52,8 +52,8 @@ export function SupplementsCard(props: {
                 <Text style={s.time}>{`  ${pad(m.hour)}:${pad(m.minute)}`}</Text>
               </Text>
               {!m.answered && m.items.length > 1 && !day.locked && (
-                <Tap style={s.all} onPress={() => onSet(m.key, undefined, "taken")} accessibilityRole="button" accessibilityLabel={`Mark everything for ${m.label} as taken`}>
-                  <Text style={s.allText}>Take all</Text>
+                <Tap style={s.all} onPress={() => onSet(m.key, undefined, "taken")} accessibilityRole="button" accessibilityLabel={say.supplementsCard.markEverythingForAsTaken(m.label)}>
+                  <Text style={s.allText}>{say.supplementsCard.takeAll}</Text>
                 </Tap>
               )}
             </View>
@@ -65,7 +65,7 @@ export function SupplementsCard(props: {
                   disabled={day.locked}
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: i.taken }}
-                  accessibilityLabel={`${i.name}${i.dose ? `, ${i.dose}` : ""}${i.skipped ? ", skipped" : ""}`}
+                  accessibilityLabel={say.supplementsCard.nameAndDoseAndSkipped({ name: i.name, dose: i.dose, skipped: i.skipped })}
                 >
                   <Icon
                     name={i.taken ? "check-circle" : i.skipped ? "minus-circle-outline" : "checkbox-blank-circle-outline"}
@@ -75,12 +75,12 @@ export function SupplementsCard(props: {
                   {/* The dose is under the name, not beside it: beside, a long one leaves the name no room. */}
                   <View style={s.names}>
                     <Text style={[s.name, (i.taken || i.skipped) && s.done]}>{i.name}</Text>
-                    {(!!i.dose || i.skipped) && <Text style={s.dim}>{i.skipped ? "Skipped today" : i.dose}</Text>}
+                    {(!!i.dose || i.skipped) && <Text style={s.dim}>{i.skipped ? say.supplementsCard.skippedToday : i.dose}</Text>}
                   </View>
                 </Tap>
                 {!i.taken && !i.skipped && !day.locked && (
-                  <Tap style={s.skip} onPress={() => onSet(m.key, i.key, "skipped")} accessibilityRole="button" accessibilityLabel={`Skip ${i.name} today`}>
-                    <Text style={s.skipText}>Skip</Text>
+                  <Tap style={s.skip} onPress={() => onSet(m.key, i.key, "skipped")} accessibilityRole="button" accessibilityLabel={say.supplementsCard.skipToday(i.name)}>
+                    <Text style={s.skipText}>{say.common.skip}</Text>
                   </Tap>
                 )}
               </View>

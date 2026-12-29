@@ -15,6 +15,7 @@ import { c, f } from "./theme";
 import { Icon, LoadNotice, Tap } from "./ui";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
+import { say } from "./text";
 
 export type TrainLinks = {
   openPlayer: (date: string, wid: string) => void;
@@ -76,12 +77,11 @@ export function TodayWorkout({ day, links, onError }: { day: Day; links: TrainLi
     <View style={t.today}>
       <Text style={t.title}>{session.title}</Text>
       <Text style={t.dim}>
-        {PLACE_NAME[session.place]}, about {session.minutes} minutes
-        {p.planned ? `, ${p.planned} ${p.planned === 1 ? "set" : "sets"}` : ""}
+        {say.trainTab.aboutMinutes({ placeName: PLACE_NAME[session.place], minutes: session.minutes, planned: p.planned })}
       </Text>
       {day.kit_now && !day.plan?.is_rest && (
         <Text style={t.dim}>
-          Fitted to what you have right now ({day.kit_now.text}){day.kit_now.until ? `, until ${fromKey(day.kit_now.until).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}` : ""}. Change it in Away, on Home.
+          {say.trainTab.fittedToWhatYouHave({ kit: day.kit_now.text, until: day.kit_now.until && fromKey(day.kit_now.until).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) })}
         </Text>
       )}
       <View style={t.exList}>
@@ -112,14 +112,13 @@ export function TodayWorkout({ day, links, onError }: { day: Day; links: TrainLi
       </View>
       {status === "finished" && (
         <Text style={t.doneText}>
-          Done: {duration(day.workout.elapsed_seconds / 60)}, {p.done} of {p.planned} sets
-          {p.done >= p.needed_for_full ? ", enough for a full day" : ""}
+          {say.trainTab.doneOfSets({ duration: duration(day.workout.elapsed_seconds / 60), done: p.done, planned: p.planned, neededForFull: p.needed_for_full })}
         </Text>
       )}
       {!(day.locked && status === "planned") && (
         <Tap style={[t.primary, start.busy && t.faded]} onPress={go} disabled={start.busy} accessibilityRole="button">
           <Icon name={status === "planned" ? "play" : status === "active" ? "arrow-expand" : "clipboard-text-outline"} size={24} color={c.accentInk} />
-          <Text style={t.primaryText}>{status === "planned" ? (start.busy ? "Starting" : "Start workout") : status === "active" ? "Back to the workout" : "See the workout"}</Text>
+          <Text style={t.primaryText}>{status === "planned" ? (start.busy ? say.trainTab.starting : say.trainTab.startWorkout) : status === "active" ? say.trainTab.backToTheWorkout : say.trainTab.seeTheWorkout}</Text>
         </Tap>
       )}
     </View>
@@ -149,19 +148,17 @@ function useStartRoutine(day: Day, links: TrainLinks, onError: (m: string) => vo
     }
     const planDone = day.workout.status === "finished" || !!day.day_type;
     const buttons = [
-      { text: "Cancel", style: "cancel" as const },
-      { text: "As an extra", onPress: () => extra(r.key) },
+      { text: say.common.cancel, style: "cancel" as const },
+      { text: say.trainTab.asAnExtra, onPress: () => extra(r.key) },
       ...(!planDone && !day.locked
-        ? [{ text: day.plan.is_rest ? "Instead of the walk" : "Instead of today's plan", onPress: () => instead(r.key) }]
+        ? [{ text: day.plan.is_rest ? say.trainTab.insteadOfTheWalk : say.trainTab.insteadOfTodaysPlan, onPress: () => instead(r.key) }]
         : []),
     ];
     Alert.alert(
-      `Start ${r.title}?`,
+      say.trainTab.start(r.title),
       planDone || day.locked
-        ? "It is logged as an extra workout. Extras don't count toward closing the day."
-        : `Instead of today's plan, it counts toward the day and ${day.plan.is_rest ? "today's walk is dropped" : `${day.brief?.session.title ?? "today's session"} stays next in line`}.${
-            day.session_progress.done > 0 ? ` What you have ticked off today will be cleared.` : ""
-          } As an extra, it is logged but doesn't count toward closing the day.`,
+        ? say.trainTab.itIsLoggedAsAn
+        : say.trainTab.insteadOfTodaysPlanIt({ isRest: day.plan.is_rest, title: day.brief?.session.title, done: day.session_progress.done }),
       buttons,
     );
   };
@@ -179,11 +176,11 @@ export function Routines({ day, links, onError }: { day: Day; links: TrainLinks;
       const r = await api.importHevyRoutines();
       routinesChanged();
       const lines = [
-        r.added.length ? `Added ${r.added.length}: ${r.added.join(", ")}.` : "",
-        r.updated.length ? `Updated ${r.updated.length}: ${r.updated.join(", ")}.` : "",
-        r.skipped.length ? `No room for ${r.skipped.length} (80 routines at most): ${r.skipped.join(", ")}.` : "",
+        r.added.length ? say.trainTab.added({ added: r.added.length, added2: r.added.join(", ") }) : "",
+        r.updated.length ? say.trainTab.updated({ updated: r.updated.length, updated2: r.updated.join(", ") }) : "",
+        r.skipped.length ? say.trainTab.noRoomFor80Routines({ skipped: r.skipped.length, skipped2: r.skipped.join(", ") }) : "",
       ].filter(Boolean);
-      Alert.alert(r.found ? "Routines from Hevy" : "No routines in Hevy", lines.join("\n\n") || "Hevy has no routines to bring over.");
+      Alert.alert(r.found ? say.trainTab.routinesFromHevy : say.trainTab.noRoutinesInHevy, lines.join("\n\n") || say.trainTab.hevyHasNoRoutinesTo);
     });
   const training = data?.training;
   const inOrder = (key: string) => !!training?.order.includes(key);
@@ -192,21 +189,21 @@ export function Routines({ day, links, onError }: { day: Day; links: TrainLinks;
   return (
     <View style={t.card}>
       <View style={t.headRow}>
-        <Text style={[t.cardTitle, t.grow]}>Routines</Text>
-        <Tap style={[t.small, t.smallGap]} onPress={importHevy} disabled={hevy.busy} accessibilityRole="button" accessibilityLabel="Import routines from Hevy">
+        <Text style={[t.cardTitle, t.grow]}>{say.trainTab.routines}</Text>
+        <Tap style={[t.small, t.smallGap]} onPress={importHevy} disabled={hevy.busy} accessibilityRole="button" accessibilityLabel={say.trainTab.importRoutinesFromHevy}>
           <Icon name={hevy.busy ? "progress-download" : "download"} size={18} color={c.text} />
-          <Text style={t.smallText}>{hevy.busy ? "Importing" : "From Hevy"}</Text>
+          <Text style={t.smallText}>{hevy.busy ? say.trainTab.importing : say.trainTab.fromHevy}</Text>
         </Tap>
         <Tap style={t.small} onPress={() => links.openRoutine(null)} accessibilityRole="button">
           <Icon name="plus" size={18} color={c.text} />
-          <Text style={t.smallText}>New</Text>
+          <Text style={t.smallText}>{say.trainTab.newText}</Text>
         </Tap>
       </View>
       <Tap style={t.empty} onPress={() => routines.extra(null)} disabled={routines.busy || day.locked} accessibilityRole="button">
         <Icon name="plus-circle-outline" size={24} color={c.accent} />
         <View style={t.flex}>
-          <Text style={t.exName}>Start an empty workout</Text>
-          <Text style={t.dim}>Pick exercises as you go. Logged as an extra.</Text>
+          <Text style={t.exName}>{say.trainTab.startAnEmptyWorkout}</Text>
+          <Text style={t.dim}>{say.trainTab.pickExercisesAsYouGo}</Text>
         </View>
       </Tap>
       <LoadNotice state={state} onRetry={reload} compact />
@@ -215,13 +212,13 @@ export function Routines({ day, links, onError }: { day: Day; links: TrainLinks;
         const swaps = data?.kit_swaps?.[r.key] ?? 0;
         return (
           <View key={r.key} style={t.routine}>
-            <Tap style={t.routineHead} onPress={() => links.openRoutine(r.key)} accessibilityRole="button" accessibilityLabel={`Edit ${r.title}`}>
+            <Tap style={t.routineHead} onPress={() => links.openRoutine(r.key)} accessibilityRole="button" accessibilityLabel={say.trainTab.edit(r.title)}>
               <Text style={t.routineTitle} numberOfLines={2}>
                 {r.title}
               </Text>
               <Text style={t.dim} numberOfLines={1}>
-                {inOrder(r.key) ? `Plan${r.week ? `, week ${r.week}` : ""}` : training?.optional.includes(r.key) ? "Optional" : r.key.startsWith("h_") ? "From Hevy" : "Yours"}
-                {`, ${PLACE_NAME[r.place].toLowerCase()}, ${r.minutes} min`}
+                {inOrder(r.key) ? say.trainTab.plan(r.week) : training?.optional.includes(r.key) ? say.trainTab.optional : r.key.startsWith("h_") ? say.trainTab.fromHevy : say.trainTab.yours}
+                {say.trainTab.min({ placeName: PLACE_NAME[r.place].toLowerCase(), minutes: r.minutes })}
               </Text>
               {r.exercises.length > 1 && (
                 <Text style={t.routineList} numberOfLines={1}>
@@ -230,19 +227,19 @@ export function Routines({ day, links, onError }: { day: Day; links: TrainLinks;
               )}
               {swaps > 0 && (
                 <Text style={t.dim}>
-                  {swaps === 1 ? "1 exercise is" : `${swaps} exercises are`} swapped for what you have right now
+                  {say.trainTab.swappedForWhatYouHave(swaps)}
                 </Text>
               )}
               {flags.length > 0 && (
                 <Text style={t.warn}>
-                  {flags.map((x) => `${x.name} needs ${x.missing.join(" and ")}`).join(". ")}
+                  {flags.map((x) => say.trainTab.needs({ name: x.name, missing: x.missing.join(" and ") })).join(". ")}
                 </Text>
               )}
             </Tap>
             {!day.locked && (
-              <Tap style={t.startSmall} onPress={() => routines.start(r)} disabled={routines.busy} accessibilityRole="button" accessibilityLabel={`Start ${r.title}`}>
+              <Tap style={t.startSmall} onPress={() => routines.start(r)} disabled={routines.busy} accessibilityRole="button" accessibilityLabel={say.trainTab.start2(r.title)}>
                 <Icon name="play" size={18} color={c.accentInk} />
-                <Text style={t.startSmallText}>Start</Text>
+                <Text style={t.startSmallText}>{say.common.start}</Text>
               </Tap>
             )}
           </View>
@@ -257,15 +254,15 @@ export function Extras({ day, links }: { day: Day; links: TrainLinks }) {
   if (!day.extras?.length) return null;
   return (
     <View style={t.card}>
-      <Text style={t.cardTitle}>Extra workouts</Text>
-      <Text style={t.dim}>Logged and counted in your history and analytics, not toward closing the day.</Text>
+      <Text style={t.cardTitle}>{say.trainTab.extraWorkouts}</Text>
+      <Text style={t.dim}>{say.trainTab.loggedAndCountedInYour}</Text>
       {day.extras.map((x) => (
         <Tap key={x.id} style={t.extra} onPress={() => links.openPlayer(day.date, x.id)} accessibilityRole="button">
           <Icon name={x.status === "active" ? "timer-outline" : "check-circle-outline"} size={22} color={x.status === "active" ? c.accent : c.dim} />
           <View style={t.flex}>
             <Text style={t.exName}>{x.title}</Text>
             <Text style={t.dim}>
-              {x.status === "active" ? "In progress" : "Finished"}, {x.sets} {x.sets === 1 ? "set" : "sets"}
+              {x.status === "active" ? say.trainTab.inProgress : say.trainTab.finished}, {x.sets} {x.sets === 1 ? "set" : "sets"}
             </Text>
           </View>
           <Icon name="chevron-right" size={20} color={c.dim} />
@@ -282,21 +279,21 @@ export function TrainLinksCard({ links }: { links: TrainLinks }) {
       <Tap style={[t.link, t.linkWide]} onPress={links.openWorkouts} accessibilityRole="button">
         <Icon name="history" size={24} color={c.accent} />
         <View style={t.flex}>
-          <Text style={[t.linkTitle, t.linkTitleWide]}>History</Text>
-          <Text style={t.dim}>Every past workout, Hevy included, set by set</Text>
+          <Text style={[t.linkTitle, t.linkTitleWide]}>{say.trainTab.history}</Text>
+          <Text style={t.dim}>{say.trainTab.everyPastWorkoutHevyIncluded}</Text>
         </View>
         <Icon name="chevron-right" size={22} color={c.dim} />
       </Tap>
     <View style={t.links}>
       <Tap style={t.link} onPress={links.openLibrary} accessibilityRole="button">
         <Icon name="book-open-variant" size={24} color={c.accent} />
-        <Text style={t.linkTitle}>Exercises</Text>
-        <Text style={t.dim}>Pictures, muscles, how to, your history</Text>
+        <Text style={t.linkTitle}>{say.common.exercises}</Text>
+        <Text style={t.dim}>{say.trainTab.picturesMusclesHowToYour}</Text>
       </Tap>
       <Tap style={t.link} onPress={links.openAnalytics} accessibilityRole="button">
         <Icon name="chart-bar" size={24} color={c.accent} />
-        <Text style={t.linkTitle}>Analytics</Text>
-        <Text style={t.dim}>Sets per muscle, weekly volume</Text>
+        <Text style={t.linkTitle}>{say.trainTab.analytics}</Text>
+        <Text style={t.dim}>{say.trainTab.setsPerMuscleWeeklyVolume}</Text>
       </Tap>
     </View>
     </View>

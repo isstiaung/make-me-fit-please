@@ -29,15 +29,15 @@ import { useAction } from "./useAction";
 import { Icon, Meter, Pop, Tap } from "./ui";
 import { TodayWorkout, type TrainLinks } from "./TrainTab";
 import { bodyNumber, bodyWeight, distance, readBodyWeight, weightText, weightUnit } from "./units";
+import { say } from "./text";
 
 export function Restart({ day }: { day: Day }) {
   if (day.day_type || day.standing.misses_before_today < 2) return null;
   return (
     <View style={[s.card, s.restart]}>
-      <Text style={s.restartTitle}>Start again today</Text>
+      <Text style={s.restartTitle}>{say.cards.startAgainToday}</Text>
       <Text style={s.body}>
-        The gap is done. One emergency floor gets you back: weigh in, tick three protein items, do a
-        10-minute circuit, then close the day. The stake ladder resets the moment you do.
+        {say.cards.theGapIsDoneOne}
       </Text>
     </View>
   );
@@ -52,12 +52,12 @@ export function Body(props: { day: Day; health: HealthState; onConnect: () => vo
   if (health === "needs_permission") {
     return (
       <View style={s.card}>
-        <Text style={s.cardTitle}>Sleep and steps</Text>
+        <Text style={s.cardTitle}>{say.cards.sleepAndSteps}</Text>
         <Text style={s.body}>
-          Connect Health Connect to bring in sleep and steps from your watch, so you never type them.
+          {say.cards.connectHealthConnectToBring}
         </Text>
         <Tap style={s.button} onPress={onConnect}>
-          <Text style={s.buttonText}>Connect</Text>
+          <Text style={s.buttonText}>{say.cards.connect}</Text>
         </Tap>
       </View>
     );
@@ -68,21 +68,21 @@ export function Body(props: { day: Day; health: HealthState; onConnect: () => vo
     <View style={s.card}>
       <View style={s.rowBetween}>
         <View>
-          <Text style={s.cardTitle}>Sleep</Text>
+          <Text style={s.cardTitle}>{say.cards.sleep}</Text>
           <Text style={[s.mid, short && s.warnText]}>
             {day.sleep_hours != null ? day.sleep_hours.toFixed(1) : "–"}
-            <Text style={s.unit}> h</Text>
+            <Text style={s.unit}>{say.cards.h}</Text>
           </Text>
-          <Text style={s.dim}>{day.lights_out ? `Lights out ${day.lights_out}` : day.sleep_hours != null ? "" : "Nothing recorded. It fills in when the watch is worn to bed."}</Text>
+          <Text style={s.dim}>{day.lights_out ? say.cards.lightsOut(day.lights_out) : day.sleep_hours != null ? "" : say.cards.nothingRecordedItFillsIn}</Text>
         </View>
         {!sleepOnly && <View style={s.right}>
-          <Text style={s.cardTitle}>Steps</Text>
+          <Text style={s.cardTitle}>{say.common.steps}</Text>
           <Text style={s.mid}>
             {day.steps != null ? day.steps.toLocaleString() : "–"}
             <Text style={s.unit}> / {day.targets.steps.toLocaleString()}</Text>
           </Text>
           <Text style={s.dim}>
-            {stepsLeft == null ? "Nothing from the watch yet" : stepsLeft > 0 ? `${stepsLeft.toLocaleString()} to go` : "Target hit"}
+            {stepsLeft == null ? say.cards.nothingFromTheWatchYet : stepsLeft > 0 ? say.cards.toGo(stepsLeft) : say.cards.targetHit}
           </Text>
         </View>}
       </View>
@@ -96,17 +96,17 @@ export function FromWatch({ day, canAsk, onConnect }: { day: Day; canAsk: boolea
     if (!canAsk) return null;
     return (
       <View style={s.card}>
-        <Text style={s.cardTitle}>Runs, walks and games</Text>
-        <Text style={s.body}>Bring in what your watch records. A run or walk then ticks itself off in the day's plan.</Text>
+        <Text style={s.cardTitle}>{say.cards.runsWalksAndGames}</Text>
+        <Text style={s.body}>{say.cards.bringInWhatYourWatch}</Text>
         <Tap style={s.button} onPress={onConnect}>
-          <Text style={s.buttonText}>Allow workouts from your watch</Text>
+          <Text style={s.buttonText}>{say.cards.allowWorkoutsFromYourWatch}</Text>
         </Tap>
       </View>
     );
   }
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>From your watch</Text>
+      <Text style={s.cardTitle}>{say.cards.fromYourWatch}</Text>
       {day.activities.map((a) => (
         <View key={a.id}>
           <Text style={s.body}>{a.title}</Text>
@@ -123,27 +123,27 @@ export function FromWatch({ day, canAsk, onConnect }: { day: Day; canAsk: boolea
 export function Standing({ day }: { day: Day }) {
   const { streak, misses_before_today, started } = day.standing;
   if (day.status === "practice") {
-    return <Text style={s.standing}>Practice day. Counting starts {longDate(day.program_start)}.</Text>;
+    return <Text style={s.standing}>{say.cards.practiceDayCountingStarts(longDate(day.program_start))}</Text>;
   }
   if (!started) return null;
-  if (day.status === "off") return <Text style={s.standing}>Day off. Nothing is expected, and it is not a miss.</Text>;
+  if (day.status === "off") return <Text style={s.standing}>{say.cards.dayOffNothingIsExpected}</Text>;
   if (!day.day_type && misses_before_today >= 2) return null;
   if (!day.day_type && misses_before_today > 0) {
     return (
       <Text style={[s.standing, s.warnText]}>
         {misses_before_today === 1
-          ? "Missed yesterday. Today has to count."
-          : `${misses_before_today} misses in a row. Get one floor day in.`}
+          ? say.cards.missedYesterdayTodayHasTo
+          : say.cards.missesInARowGet(misses_before_today)}
       </Text>
     );
   }
   if (streak === 0) return null;
-  return <Text style={s.standing}>{streak === 1 ? "1 day kept" : `${streak} days in a row`}</Text>;
+  return <Text style={s.standing}>{streak === 1 ? say.cards.n1DayKept : say.common.daysInARow(streak)}</Text>;
 }
 
-export const PLACE = { gym: "Gym", home: "Home", park: "Park", anywhere: "Anywhere" } as const;
+export const PLACE = { gym: say.common.gym, home: say.common.home, park: say.cards.park, anywhere: say.cards.anywhere } as const;
 
-const WEEKDAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const WEEKDAY = [say.common.sunday, say.common.monday, say.common.tuesday, say.common.wednesday, say.common.thursday, say.common.friday, say.common.saturday];
 const dayName = (key: string) => WEEKDAY[new Date(`${key}T00:00:00`).getDay()];
 /** "Home A: push and legs" reads as "Home A" inside a sentence or on a button. */
 const short = (title: string) => title.split(":")[0].trim();
@@ -175,7 +175,7 @@ export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: D
     return (
       <View style={[s.card, s.row]}>
         <ActivityIndicator color={c.dim} />
-        <Text style={s.dim}>Loading today's plan.</Text>
+        <Text style={s.dim}>{say.cards.loadingTodaysPlan}</Text>
       </View>
     );
   }
@@ -184,9 +184,9 @@ export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: D
   const choose = (key: string) => {
     const go = () => runAction(async () => onLoaded(await choosePlan(day.date, key)));
     if (day.session_progress.done === 0 && day.workout.status === "planned") return go();
-    Alert.alert("Change today's plan?", "The sets you have ticked off today will be cleared.", [
-      { text: "Keep this one", style: "cancel" },
-      { text: "Change", style: "destructive", onPress: go },
+    Alert.alert(say.cards.changeTodaysPlan, say.cards.theSetsYouHaveTicked, [
+      { text: say.cards.keepThisOne, style: "cancel" },
+      { text: say.cards.change, style: "destructive", onPress: go },
     ]);
   };
   // Today's plan is the next session in the order (not rest, not the optional one).
@@ -194,21 +194,21 @@ export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: D
   // Where a skipped session lands: the first training day ahead.
   const nextTrainingDay = plan.ahead.find((d) => d.round != null);
   const label = (choice: Day["plan"]["choices"][number]) => {
-    if (choice.key === "rest") return fromOrder ? "Skip today" : "Rest instead";
-    if (choice.optional) return `${short(choice.title)} instead`;
-    return plan.is_rest ? `Train today: ${short(choice.title)}` : `Back to ${short(choice.title)}`;
+    if (choice.key === "rest") return fromOrder ? say.cards.skipToday : say.cards.restInstead;
+    if (choice.optional) return say.cards.instead(short(choice.title));
+    return plan.is_rest ? say.cards.trainToday(short(choice.title)) : say.cards.backTo(short(choice.title));
   };
 
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>
-        {plan.label ?? "Today"}
+        {plan.label ?? say.common.today}
       </Text>
       {!!b.opening && <Text style={s.body}>{b.opening}</Text>}
       {note.busy && (
         <View style={s.row}>
           <ActivityIndicator color={c.dim} size="small" />
-          <Text style={s.dim}>Your coach is writing today's note.</Text>
+          <Text style={s.dim}>{say.cards.yourCoachIsWritingTodays}</Text>
         </View>
       )}
       <View style={s.session}>
@@ -216,23 +216,22 @@ export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: D
       </View>
       {plan.is_rest && (
         <Text style={s.dim}>
-          Next up: {short(plan.next.title)}
-          {nextTrainingDay ? ` on ${dayName(nextTrainingDay.date)}` : ""}. Rest days are a walk; nothing else is asked.
+          {say.cards.nextUpRestDaysAre({ title: short(plan.next.title), date: nextTrainingDay ? dayName(nextTrainingDay.date) : null })}
         </Text>
       )}
       {(phase === "ready" || phase === "changing") && plan.choices.length > 0 && (
         <View>
           <Text style={s.label}>
             {fromOrder && nextTrainingDay
-              ? `Can't today? Skip it and ${short(b.session.title)} moves to ${dayName(nextTrainingDay.date)}`
+              ? say.cards.cantTodaySkipItAnd({ title: short(b.session.title), date: dayName(nextTrainingDay.date) })
               : plan.is_rest
-                ? "Feel like training?"
-                : "Change today's plan"}
+                ? say.cards.feelLikeTraining
+                : say.cards.changeTodaysPlan2}
           </Text>
           {phase === "changing" ? (
             <View style={[s.row, s.swapRow]}>
               <ActivityIndicator color={c.dim} />
-              <Text style={s.dim}>Changing today's plan.</Text>
+              <Text style={s.dim}>{say.cards.changingTodaysPlan}</Text>
             </View>
           ) : (
             <View style={[s.chips, s.swapRow]}>
@@ -247,18 +246,18 @@ export function BriefCard(props: { day: Day; isToday: boolean; onLoaded: (day: D
       )}
       {!!b.protein_plan && (
         <>
-          <Text style={s.label}>Protein</Text>
+          <Text style={s.label}>{say.common.protein}</Text>
           <Text style={s.body}>{b.protein_plan}</Text>
         </>
       )}
       {!!b.focus && (
         <>
-          <Text style={s.label}>Focus</Text>
+          <Text style={s.label}>{say.cards.focus}</Text>
           <Text style={s.focus}>{b.focus}</Text>
         </>
       )}
       {failed && <Text style={s.warnText}>{failed}</Text>}
-      {note.error && <Text style={s.dim}>The coach's note did not come through: {note.error}</Text>}
+      {note.error && <Text style={s.dim}>{say.cards.theCoachsNoteDidNot(note.error)}</Text>}
     </View>
   );
 }
@@ -273,8 +272,8 @@ export function PlanAhead({ day }: { day: Day }) {
   const days = day.plan.ahead.slice(0, all ? 14 : 7);
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Coming up</Text>
-      <Text style={s.dim}>Sessions keep their order. Skip one and the rest move back a training day; train on a rest day and they move forward.</Text>
+      <Text style={s.cardTitle}>{say.cards.comingUp}</Text>
+      <Text style={s.dim}>{say.cards.sessionsKeepTheirOrderSkip}</Text>
       {days.map((d, i) => {
         const rest = d.round == null;
         const isOpen = open === d.date;
@@ -283,7 +282,7 @@ export function PlanAhead({ day }: { day: Day }) {
         const newBlock = !rest && d.round !== lastRound;
         return (
           <View key={d.date}>
-            {newBlock && <Text style={s.blockMark}>Block {d.round} starts: more sets and longer runs</Text>}
+            {newBlock && <Text style={s.blockMark}>{say.cards.blockStartsMoreSetsAnd(d.round)}</Text>}
             <Tap style={s.aheadRow} onPress={() => setOpen(isOpen ? null : d.date)} accessibilityState={{ expanded: isOpen }}>
               <View style={s.aheadDate}>
                 <Text style={[s.aheadDay, rest && s.aheadRest]}>{dayName(d.date).slice(0, 3)}</Text>
@@ -292,7 +291,7 @@ export function PlanAhead({ day }: { day: Day }) {
               <View style={s.flex}>
                 <Text style={[s.aheadTitle, rest && s.aheadRest]}>{d.title}</Text>
                 <Text style={s.dim}>
-                  {rest ? "30 minutes, or your step target" : `${d.week ? `Week ${d.week}, ` : ""}${PLACE[d.place].toLowerCase()}, about ${d.minutes} minutes`}
+                  {rest ? say.cards.n30MinutesOrYourStep : say.cards.aboutMinutes({ week: d.week, place: PLACE[d.place].toLowerCase(), minutes: d.minutes })}
                 </Text>
               </View>
               <Icon name={isOpen ? "chevron-up" : "chevron-down"} size={20} color={c.dim} />
@@ -312,11 +311,11 @@ export function PlanAhead({ day }: { day: Day }) {
         );
       })}
       <Tap style={[s.button, s.buttonGhost]} onPress={() => setAll(!all)}>
-        <Text style={s.buttonGhostText}>{all ? "Show one week" : "Show two weeks"}</Text>
+        <Text style={s.buttonGhostText}>{all ? say.cards.showOneWeek : say.cards.showTwoWeeks}</Text>
       </Tap>
       {day.plan.choices.some((x) => x.optional) && (
         <Text style={s.dim}>
-          The gym session is optional: on any day you reach the gym, pick it on Today's card. It does not move the order.
+          {say.cards.theGymSessionIsOptional}
         </Text>
       )}
     </View>
@@ -324,24 +323,24 @@ export function PlanAhead({ day }: { day: Day }) {
 }
 
 const DAY_OPTIONS: { type: KeptType; title: string; detail: string }[] = [
-  { type: "full", title: "Full day", detail: "Did the coach's plan" },
-  { type: "light", title: "Light day", detail: "Yoga, push-ups, abs, calf raises, 20-min walk" },
-  { type: "floor", title: "Emergency floor", detail: "Weigh-in, protein, 10-minute circuit" },
+  { type: "full", title: say.cards.fullDay, detail: say.cards.didTheCoachsPlan },
+  { type: "light", title: say.cards.lightDay, detail: say.cards.yogaPushUpsAbsCalf },
+  { type: "floor", title: say.cards.emergencyFloor, detail: say.cards.weighInProtein10Minute },
 ];
 
 function dayMessage(day: Day): string {
-  const type = day.day_type === "off" ? "Day off" : (DAY_OPTIONS.find((o) => o.type === day.day_type)?.title ?? "Open");
+  const type = day.day_type === "off" ? say.cards.dayOff : (DAY_OPTIONS.find((o) => o.type === day.day_type)?.title ?? say.cards.open);
   const p = day.session_progress;
   if (day.day_type === "off") {
     const left = Math.max(day.day_off.max_per_month - day.day_off.used_this_month - 1, 0);
-    return `${longDate(day.date)}: ${type}. Travelling or away, so nothing was expected. ${left} left this month.`;
+    return say.cards.travellingOrAwaySoNothing({ date: longDate(day.date), type, left });
   }
   return [
     `${longDate(day.date)}: ${type}.`,
-    day.weight_kg != null ? `Weight ${bodyWeight(day.weight_kg)}${day.weight_avg_7d != null ? ` (7-day average ${bodyNumber(day.weight_avg_7d)})` : ""}.` : null,
-    `Protein ${day.totals.protein_g}/${day.targets.protein_g}g, ${day.totals.kcal} kcal.`,
-    p.planned ? `Session: ${p.done} of ${p.planned} sets.` : null,
-    day.standing.streak ? `${day.standing.streak} day${day.standing.streak === 1 ? "" : "s"} in a row.` : null,
+    day.weight_kg != null ? say.cards.weight({ weight: bodyWeight(day.weight_kg), average: day.weight_avg_7d == null ? null : bodyNumber(day.weight_avg_7d) }) : null,
+    say.cards.proteinGKcal({ proteinG: day.totals.protein_g, proteinG2: day.targets.protein_g, kcal: day.totals.kcal }),
+    p.planned ? say.cards.sessionOfSets({ done: p.done, planned: p.planned }) : null,
+    day.standing.streak ? say.cards.dayInARow(day.standing.streak) : null,
   ]
     .filter(Boolean)
     .join("\n");
@@ -362,17 +361,17 @@ export function AwayRow({ day, onPress }: { day: Day; onPress: () => void }) {
   const next = day.away.days_off.filter((d) => d > today).sort()[0];
   const kit = day.date === today ? day.kit_now : null;
   const parts = [
-    offToday ? "Day off today" : null,
-    kit ? `${kit.text}${kit.until ? ` until ${shortDay(kit.until)}` : ""}` : null,
-    !offToday && next ? `day off ${shortDay(next)}` : null,
+    offToday ? say.cards.dayOffToday : null,
+    kit ? say.cards.kitUntil({ kit: kit.text, until: kit.until && shortDay(kit.until) }) : null,
+    !offToday && next ? say.cards.dayOff2(shortDay(next)) : null,
   ].filter(Boolean) as string[];
   const on = parts.length > 0;
   return (
-    <Tap style={[s.away, on && s.awayOn]} onPress={onPress} accessibilityRole="button" accessibilityLabel={on ? `Away: ${parts.join(", ")}. Change it` : "Travelling or away? Set days off and what you have"}>
+    <Tap style={[s.away, on && s.awayOn]} onPress={onPress} accessibilityRole="button" accessibilityLabel={on ? say.cards.awayChangeIt(parts.join(", ")) : say.cards.travellingOrAwaySetDays}>
       <Icon name="airplane" size={20} color={on ? c.accent : c.dim} />
       <View style={s.flex}>
-        <Text style={s.awayTitle}>{on ? "Away" : "Travelling or away?"}</Text>
-        <Text style={s.dim}>{on ? parts.join(" · ").replace(/^./, (ch) => ch.toUpperCase()) : "Days off, and workouts for the kit you have"}</Text>
+        <Text style={s.awayTitle}>{on ? say.cards.away : say.cards.travellingOrAway}</Text>
+        <Text style={s.dim}>{on ? parts.join(" · ").replace(/^./, (ch) => ch.toUpperCase()) : say.cards.daysOffAndWorkoutsFor}</Text>
       </View>
       <Icon name="chevron-right" size={22} color={c.dim} />
     </Tap>
@@ -391,11 +390,11 @@ export function CloseDay({ day, isToday, onPick, onAway }: { day: Day; isToday: 
   const open = opened || focus?.target === "close" || closeCardOpen(day, isToday, new Date().getHours());
   if (!open) {
     return (
-      <Tap style={[s.card, s.folded]} onPress={() => setOpened(true)} accessibilityRole="button" accessibilityLabel="Close the day. Show what each kind of day needs">
+      <Tap style={[s.card, s.folded]} onPress={() => setOpened(true)} accessibilityRole="button" accessibilityLabel={say.cards.closeTheDayShowWhat}>
         <View style={s.flex}>
-          <Text style={s.foldedTitle}>Close the day</Text>
+          <Text style={s.foldedTitle}>{say.common.closeTheDay}</Text>
           <Text style={s.dim}>
-            {day.auto_close?.held_back ?? "At midnight it closes itself as the best it qualifies for."} Tap to see what each kind of day needs.
+            {say.cards.tapToSeeWhatEach(day.auto_close?.held_back)}
           </Text>
         </View>
         <Icon name="chevron-down" size={22} color={c.dim} />
@@ -404,12 +403,12 @@ export function CloseDay({ day, isToday, onPick, onAway }: { day: Day; isToday: 
   }
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>{day.locked ? "This day is locked" : "Close the day"}</Text>
+      <Text style={s.cardTitle}>{day.locked ? say.cards.thisDayIsLocked : say.common.closeTheDay}</Text>
       {day.reopened_note && !day.locked && (
         <View style={s.reopened}>
           <Icon name="alert-circle-outline" size={22} color={c.warn} />
           <Text style={[s.body, s.flex]}>
-            {day.reopened_note} Close it again once it qualifies, or it becomes a miss when the day locks.
+            {say.cards.closeItAgainOnceIt(day.reopened_note)}
           </Text>
         </View>
       )}
@@ -433,7 +432,7 @@ export function CloseDay({ day, isToday, onPick, onAway }: { day: Day; isToday: 
               {blocked && !day.locked
                 ? rule?.blocked_by
                 : o.type === "floor"
-                  ? `${o.detail} · ${Math.max(floorsLeft, 0)} left this week`
+                  ? say.cards.leftThisWeek({ detail: o.detail, floorsLeft: Math.max(floorsLeft, 0) })
                   : o.detail}
             </Text>
           </Tap>
@@ -441,32 +440,32 @@ export function CloseDay({ day, isToday, onPick, onAway }: { day: Day; isToday: 
       })}
       {day.status === "off" ? (
         <Tap style={[s.option, s.optionOn]} onPress={onAway} disabled={day.locked} accessibilityRole="button">
-          <Text style={[s.optionTitle, s.chipTextOn]}>Day off</Text>
-          <Text style={[s.dim, s.chipTextOn]}>Nothing is expected, and it is not a miss.{day.locked ? "" : " Tap to change it in Away."}</Text>
+          <Text style={[s.optionTitle, s.chipTextOn]}>{say.cards.dayOff}</Text>
+          <Text style={[s.dim, s.chipTextOn]}>{say.cards.nothingIsExpectedAndIt(day.locked)}</Text>
         </Tap>
       ) : (
         !day.locked && (
           <Tap style={s.swapChip} onPress={onAway} accessibilityRole="button">
-            <Text style={s.chipText}>Travelling or away? Mark a day off</Text>
+            <Text style={s.chipText}>{say.cards.travellingOrAwayMarkA}</Text>
           </Tap>
         )
       )}
       {day.closed_by === "auto" && !day.locked && (
-        <Text style={s.dim}>Closed for you at midnight, as the best this day qualified for. You can change it until midnight tonight, when it locks.</Text>
+        <Text style={s.dim}>{say.cards.closedForYouAtMidnight}</Text>
       )}
       {day.status === "kept" && day.closed_by !== "auto" && !day.locked && (
-        <Text style={s.dim}>Closed. Tap it again to undo. You can change it until midnight {isToday ? "tomorrow" : "tonight"}, when it locks.</Text>
+        <Text style={s.dim}>{say.cards.closedTapItAgainTo(isToday)}</Text>
       )}
       {day.status === "open" && (
-        <Text style={s.dim}>At midnight it closes itself as the best it qualifies for. {day.auto_close?.held_back ?? "If it qualifies for nothing, it is a miss."}</Text>
+        <Text style={s.dim}>{say.cards.atMidnightItClosesItself(day.auto_close?.held_back)}</Text>
       )}
       {day.status === "late" && (
-        <Text style={[s.dim, s.warnText]}>Still open. You can close it until midnight tonight, when it locks; if it qualifies by then, it closes itself just before.{day.auto_close?.held_back ? ` ${day.auto_close.held_back}` : ""}</Text>
+        <Text style={[s.dim, s.warnText]}>{say.cards.stillOpenYouCanClose(day.auto_close?.held_back)}</Text>
       )}
-      {day.status === "miss" && <Text style={[s.dim, s.warnText]}>Counted as a miss.</Text>}
+      {day.status === "miss" && <Text style={[s.dim, s.warnText]}>{say.cards.countedAsAMiss}</Text>}
       {day.day_type && !!day.person?.partner && (
         <Tap style={s.swapChip} onPress={() => sendOnWhatsApp(dayMessage(day))}>
-          <Text style={s.chipText}>Send today to {day.person!.partner}</Text>
+          <Text style={s.chipText}>{say.cards.sendTodayTo(day.person!.partner)}</Text>
         </Tap>
       )}
     </View>
@@ -481,7 +480,7 @@ export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => void
   const save = () => {
     const kg = readBodyWeight(value);
     if (kg == null || !(kg > 30 && kg < 250)) {
-      Alert.alert("Check the weight", `Enter your weight in ${weightUnit()}, for example ${weightText(70.5)}.`);
+      Alert.alert(say.cards.checkTheWeight, say.cards.enterYourWeightInFor({ weightUnit: weightUnit(), value: weightText(70.5) }));
       return;
     }
     onSave(kg);
@@ -491,7 +490,7 @@ export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => void
   if (day.weight_kg == null || editing) {
     return (
       <View style={s.card}>
-        <Text style={s.cardTitle}>Weigh-in</Text>
+        <Text style={s.cardTitle}>{say.cards.weighIn}</Text>
         <View style={s.row}>
           <TextInput
             style={[s.input, s.flex]}
@@ -505,7 +504,7 @@ export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => void
             autoFocus={editing}
           />
           <Tap style={s.button} onPress={save}>
-            <Text style={s.buttonText}>Save</Text>
+            <Text style={s.buttonText}>{say.common.save}</Text>
           </Tap>
         </View>
       </View>
@@ -520,7 +519,7 @@ export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => void
         setEditing(true);
       }}
     >
-      <Text style={s.cardTitle}>Weigh-in</Text>
+      <Text style={s.cardTitle}>{say.cards.weighIn}</Text>
       <View style={s.rowBetween}>
         <Text style={s.big}>
           {bodyNumber(day.weight_kg)}
@@ -530,21 +529,14 @@ export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => void
           <View style={s.right}>
             <Text style={s.avg}>{bodyWeight(day.weight_avg_7d)}</Text>
             <Text style={s.dim}>
-              {day.weight_days_in_avg >= 7 ? "7-day average" : `average of ${day.weight_days_in_avg}`}
+              {day.weight_days_in_avg >= 7 ? say.cards.n7DayAverage : say.cards.averageOf(day.weight_days_in_avg)}
             </Text>
           </View>
         )}
       </View>
       {day.maintenance && (
         <Text style={[s.dim, (day.maintenance.position === "above" || day.maintenance.position === "below") && s.warnText]}>
-          Maintaining: hold {bodyNumber(day.maintenance.low_kg)} to {bodyWeight(day.maintenance.high_kg)}.
-          {day.maintenance.position === "above"
-            ? " Your average is above it."
-            : day.maintenance.position === "below"
-              ? " Your average is below it."
-              : day.maintenance.position === "inside"
-                ? " You are inside it."
-                : ""}
+          {say.cards.maintainingHoldTo({ low: bodyNumber(day.maintenance.low_kg), high: bodyWeight(day.maintenance.high_kg), position: day.maintenance.position })}
         </Text>
       )}
     </Tap>
@@ -558,20 +550,20 @@ export function Progress({ day, kcalTarget }: { day: Day; kcalTarget: number }) 
     <View style={[s.card, s.sheet]}>
       <Meter
         icon="food-drumstick-outline"
-        label="Protein"
+        label={say.common.protein}
         value={day.totals.protein_g}
         target={day.targets.protein_g}
         display={`${day.totals.protein_g} / ${day.targets.protein_g}g`}
-        caption={proteinLeft > 0 ? `${proteinLeft}g to go` : "Target hit"}
+        caption={proteinLeft > 0 ? say.cards.gToGo(proteinLeft) : say.cards.targetHit}
       />
       <View style={s.sheetRule} />
       <Meter
         icon="fire"
-        label="Calories"
+        label={say.common.calories}
         value={day.totals.kcal}
         target={kcalTarget}
         display={`${day.totals.kcal.toLocaleString()} / ${kcalTarget.toLocaleString()}`}
-        caption={kcalLeft >= 0 ? `${kcalLeft.toLocaleString()} left today` : `${(-kcalLeft).toLocaleString()} over today`}
+        caption={kcalLeft >= 0 ? say.cards.leftToday(kcalLeft) : say.cards.overToday((-kcalLeft))}
         capIsLimit
       />
     </View>
@@ -583,7 +575,7 @@ export function Checklist({ day, onToggle }: { day: Day; onToggle: (key: string)
   const large = useWindowDimensions().fontScale > 1.3;
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Protein checklist</Text>
+      <Text style={s.cardTitle}>{say.cards.proteinChecklist}</Text>
       <View style={s.grid}>
         {day.checklist.map((item) => (
           <Tap
@@ -598,7 +590,7 @@ export function Checklist({ day, onToggle }: { day: Day; onToggle: (key: string)
               <Text style={[s.chipText, item.done && s.chipTextOn]} numberOfLines={2}>
                 {item.label}
               </Text>
-              <Text style={[s.chipSub, item.done && s.chipTextOn]}>{item.protein_g}g protein</Text>
+              <Text style={[s.chipSub, item.done && s.chipTextOn]}>{say.cards.gProtein(item.protein_g)}</Text>
             </View>
             <Icon
               name={item.done ? "check-circle" : "plus-circle-outline"}
@@ -620,10 +612,9 @@ export function Habits({ day, onToggle, onSkip }: { day: Day; onToggle: (key: st
   return (
     <View style={s.card}>
       <View style={s.rowBetween}>
-        <Text style={s.cardTitle}>Daily habits</Text>
+        <Text style={s.cardTitle}>{say.cards.dailyHabits}</Text>
         <Text style={s.dim}>
-          {done} of {day.habits.length}
-          {skipped ? `, ${skipped} skipped` : ""}
+          {say.cards.ofText({ done, habits: day.habits.length, skipped })}
         </Text>
       </View>
       {day.habits.map((h, n) => (
@@ -635,7 +626,7 @@ export function Habits({ day, onToggle, onSkip }: { day: Day; onToggle: (key: st
             disabled={day.locked}
             accessibilityRole="checkbox"
             accessibilityState={{ checked: h.done }}
-            accessibilityLabel={`${h.label}${h.skipped ? ", skipped" : ""}`}
+            accessibilityLabel={say.cards.labelAndSkipped({ label: h.label, skipped: h.skipped })}
           >
             <Icon
               name={h.done ? "check-circle" : h.skipped ? "minus-circle-outline" : "checkbox-blank-circle-outline"}
@@ -644,12 +635,12 @@ export function Habits({ day, onToggle, onSkip }: { day: Day; onToggle: (key: st
             />
             <View style={s.flex}>
               <Text style={[s.entryName, h.skipped && s.skippedName]}>{h.label}</Text>
-              {(h.skipped || !!h.detail) && <Text style={s.dim}>{h.skipped ? "Skipped today" : h.detail}</Text>}
+              {(h.skipped || !!h.detail) && <Text style={s.dim}>{h.skipped ? say.cards.skippedToday : h.detail}</Text>}
             </View>
           </Tap>
           {!h.done && !h.skipped && !day.locked && (
-            <Tap style={s.skip} onPress={() => onSkip(h.key, true)} accessibilityRole="button" accessibilityLabel={`Skip ${h.label} today`}>
-              <Text style={s.skipText}>Skip</Text>
+            <Tap style={s.skip} onPress={() => onSkip(h.key, true)} accessibilityRole="button" accessibilityLabel={say.cards.skipToday2(h.label)}>
+              <Text style={s.skipText}>{say.common.skip}</Text>
             </Tap>
           )}
         </View>
@@ -667,19 +658,19 @@ export function StillOpen({ day, go, onSkip }: { day: Day; go: (link: { tab: Tab
   if (!items.length || day.locked) return null;
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Reminded, not done</Text>
+      <Text style={s.cardTitle}>{say.cards.remindedNotDone}</Text>
       {items.map((item, n) => (
         <View key={item.id} style={[s.habitRow, n > 0 && s.habitRule]}>
-          <Tap style={s.habit} onPress={() => (item.skipped ? onSkip(item.id, false) : go(item.link))} accessibilityRole="button" accessibilityLabel={item.skipped ? `${item.label}, skipped. Undo` : `${item.label}. Go there`}>
+          <Tap style={s.habit} onPress={() => (item.skipped ? onSkip(item.id, false) : go(item.link))} accessibilityRole="button" accessibilityLabel={item.skipped ? say.cards.skippedUndo(item.label) : say.cards.goThere(item.label)}>
             <Icon name={item.skipped ? "minus-circle-outline" : "bell-ring-outline"} size={24} color={item.skipped ? c.dim : c.accent} />
             <View style={s.flex}>
               <Text style={[s.entryName, item.skipped && s.skippedName]}>{item.label}</Text>
-              {item.skipped && <Text style={s.dim}>Skipped today. Tap to undo.</Text>}
+              {item.skipped && <Text style={s.dim}>{say.cards.skippedTodayTapToUndo}</Text>}
             </View>
           </Tap>
           {!item.skipped && (
-            <Tap style={s.skip} onPress={() => onSkip(item.id, true)} accessibilityRole="button" accessibilityLabel={`Skip ${item.label} today`}>
-              <Text style={s.skipText}>Skip</Text>
+            <Tap style={s.skip} onPress={() => onSkip(item.id, true)} accessibilityRole="button" accessibilityLabel={say.cards.skipToday2(item.label)}>
+              <Text style={s.skipText}>{say.common.skip}</Text>
             </Tap>
           )}
         </View>
@@ -698,8 +689,8 @@ function ByHand(props: { date: string; onLogged: (day: Day) => void; onFailed: (
   const save = () => {
     const kcal = Number(v.kcal);
     const protein = Number(v.protein.replace(",", "."));
-    if (!v.name.trim()) return fail("What was it?");
-    if (!v.kcal.trim() || !v.protein.trim() || !(kcal >= 0 && kcal <= 5000) || !(protein >= 0 && protein <= 300)) return fail("Protein needs to be 0 to 300g and calories 0 to 5,000.");
+    if (!v.name.trim()) return fail(say.cards.whatWasIt);
+    if (!v.kcal.trim() || !v.protein.trim() || !(kcal >= 0 && kcal <= 5000) || !(protein >= 0 && protein <= 300)) return fail(say.cards.proteinNeedsToBe0);
     run(async () => {
       const body = { description: v.name.trim(), quantity: v.quantity.trim() || null, kcal: Math.round(kcal), protein_g: protein };
       const food = JSON.stringify([props.date, body]);
@@ -718,21 +709,21 @@ function ByHand(props: { date: string; onLogged: (day: Day) => void; onFailed: (
   };
   return (
     <>
-      <TextInput style={s.input} value={v.name} onChangeText={set("name")} placeholder="What it was" placeholderTextColor={c.dim} maxLength={120} accessibilityLabel="Name" />
-      <TextInput style={s.input} value={v.quantity} onChangeText={set("quantity")} placeholder="How much, if you like" placeholderTextColor={c.dim} maxLength={60} accessibilityLabel="Quantity" />
+      <TextInput style={s.input} value={v.name} onChangeText={set("name")} placeholder={say.cards.whatItWas} placeholderTextColor={c.dim} maxLength={120} accessibilityLabel={say.common.name} />
+      <TextInput style={s.input} value={v.quantity} onChangeText={set("quantity")} placeholder={say.cards.howMuchIfYouLike} placeholderTextColor={c.dim} maxLength={60} accessibilityLabel={say.cards.quantity} />
       <View style={s.row}>
         <View style={s.flex}>
-          <Text style={s.dim}>Protein, g</Text>
-          <TextInput style={s.input} value={v.protein} onChangeText={set("protein")} keyboardType="decimal-pad" accessibilityLabel="Protein in grams" />
+          <Text style={s.dim}>{say.cards.proteinG}</Text>
+          <TextInput style={s.input} value={v.protein} onChangeText={set("protein")} keyboardType="decimal-pad" accessibilityLabel={say.cards.proteinInGrams} />
         </View>
         <View style={s.flex}>
-          <Text style={s.dim}>Calories</Text>
-          <TextInput style={s.input} value={v.kcal} onChangeText={set("kcal")} keyboardType="number-pad" returnKeyType="done" onSubmitEditing={save} accessibilityLabel="Calories" />
+          <Text style={s.dim}>{say.common.calories}</Text>
+          <TextInput style={s.input} value={v.kcal} onChangeText={set("kcal")} keyboardType="number-pad" returnKeyType="done" onSubmitEditing={save} accessibilityLabel={say.common.calories} />
         </View>
       </View>
       {error && <Text style={[s.dim, s.warnText]}>{error}</Text>}
       <Tap style={[s.button, busy && s.buttonOff]} disabled={busy} onPress={save}>
-        <Text style={s.buttonText}>Add</Text>
+        <Text style={s.buttonText}>{say.cards.add}</Text>
       </Tap>
     </>
   );
@@ -764,7 +755,7 @@ export function LogBox(props: {
       setText("");
       setState({
         status: "logged",
-        note: result.added.length ? result.note || null : result.note || "Nothing to log in that. Try describing the food.",
+        note: result.added.length ? result.note || null : result.note || say.cards.nothingToLogInThat,
       });
     } catch (e) {
       props.onError((e as Error).message);
@@ -778,7 +769,7 @@ export function LogBox(props: {
   const photo = async () => {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert("Camera needed", "Allow camera access in settings to log food by photo.");
+      Alert.alert(say.cards.cameraNeeded, say.cards.allowCameraAccessInSettings);
       return;
     }
     const shot = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1 });
@@ -797,7 +788,7 @@ export function LogBox(props: {
     }
     if (!data) {
       setState({ status: "idle" });
-      props.onError("Could not read the photo. Try again.");
+      props.onError(say.cards.couldNotReadThePhoto);
       return;
     }
     await send({ text: text.trim() || undefined, image: { media_type: "image/jpeg", data } });
@@ -806,11 +797,11 @@ export function LogBox(props: {
   if (!props.coach || byHand) {
     return (
       <View style={s.card}>
-        <Text style={s.cardTitle}>Log food</Text>
+        <Text style={s.cardTitle}>{say.cards.logFood}</Text>
         <ByHand date={props.date} onLogged={props.onLogged} onFailed={props.onFailed} onDone={() => setByHand(false)} />
         {props.coach && (
           <Tap onPress={() => setByHand(false)} accessibilityRole="button">
-            <Text style={s.dim}>Describe it to the coach instead</Text>
+            <Text style={s.dim}>{say.cards.describeItToTheCoach}</Text>
           </Tap>
         )}
       </View>
@@ -818,19 +809,19 @@ export function LogBox(props: {
   }
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Log food</Text>
+      <Text style={s.cardTitle}>{say.cards.logFood}</Text>
       <TextInput
         style={[s.input, s.multiline]}
         value={text}
         onChangeText={setText}
-        placeholder="What did you eat? e.g. 2 eggs on toast and a banana"
+        placeholder={say.cards.whatDidYouEatE}
         placeholderTextColor={c.dim}
         multiline
         editable={!busy}
       />
       <View style={s.row}>
         <Tap style={[s.button, s.buttonGhost]} onPress={photo} disabled={busy}>
-          <Text style={s.buttonGhostText}>Photo</Text>
+          <Text style={s.buttonGhostText}>{say.cards.photo}</Text>
         </Tap>
         <Tap
           style={[s.button, s.flex, (!text.trim() || busy) && s.buttonOff]}
@@ -840,13 +831,13 @@ export function LogBox(props: {
           {busy ? (
             <ActivityIndicator color={c.dim} />
           ) : (
-            <Text style={[s.buttonText, !text.trim() && s.buttonTextOff]}>Log</Text>
+            <Text style={[s.buttonText, !text.trim() && s.buttonTextOff]}>{say.cards.log}</Text>
           )}
         </Tap>
       </View>
       {note && <Text style={s.note}>{note}</Text>}
       <Tap onPress={() => setByHand(true)} accessibilityRole="button">
-        <Text style={s.dim}>I know the numbers: type them in</Text>
+        <Text style={s.dim}>{say.cards.iKnowTheNumbersType}</Text>
       </Tap>
     </View>
   );
@@ -866,17 +857,17 @@ export function Entries(props: { day: Day; onDelete: (id: number) => void; onEdi
     const kcal = Number(editing.kcal);
     const protein = Number(editing.protein.replace(",", "."));
     const name = editing.name.trim();
-    if (!name) return Alert.alert("Name it", "The entry needs a name.");
+    if (!name) return Alert.alert(say.cards.nameIt, say.cards.theEntryNeedsAName);
     if (!editing.kcal.trim() || !editing.protein.trim() || !(kcal >= 0 && kcal <= 5000) || !(protein >= 0 && protein <= 300)) {
-      return Alert.alert("Check the numbers", "Protein needs to be 0 to 300g and calories 0 to 5,000.");
+      return Alert.alert(say.cards.checkTheNumbers, say.cards.proteinNeedsToBe0);
     }
     props.onEdit(editing.id, { description: name, quantity: editing.quantity.trim() || null, kcal: Math.round(kcal), protein_g: protein });
     setEditing(null);
   };
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Logged</Text>
-      {!day.locked && <Text style={s.dim}>Tap an entry to change its name, amount or numbers.</Text>}
+      <Text style={s.cardTitle}>{say.cards.logged}</Text>
+      {!day.locked && <Text style={s.dim}>{say.cards.tapAnEntryToChange}</Text>}
       {entries.map((e) =>
         editing?.id === e.id ? (
           <View key={e.id} style={[s.entryEdit, s.habitRule]}>
@@ -884,33 +875,33 @@ export function Entries(props: { day: Day; onDelete: (id: number) => void; onEdi
               style={s.input}
               value={editing.name}
               onChangeText={set("name")}
-              placeholder="What it was"
+              placeholder={say.cards.whatItWas}
               placeholderTextColor={c.dim}
               maxLength={120}
-              accessibilityLabel="Name"
+              accessibilityLabel={say.common.name}
             />
             <TextInput
               style={s.input}
               value={editing.quantity}
               onChangeText={set("quantity")}
-              placeholder="How much, e.g. 2 slices"
+              placeholder={say.cards.howMuchEG2}
               placeholderTextColor={c.dim}
               maxLength={60}
-              accessibilityLabel="Quantity"
+              accessibilityLabel={say.cards.quantity}
             />
             <View style={s.row}>
               <View style={s.flex}>
-                <Text style={s.dim}>Protein, g</Text>
+                <Text style={s.dim}>{say.cards.proteinG}</Text>
                 <TextInput
                   style={s.input}
                   value={editing.protein}
                   onChangeText={set("protein")}
                   keyboardType="decimal-pad"
-                  accessibilityLabel="Protein in grams"
+                  accessibilityLabel={say.cards.proteinInGrams}
                 />
               </View>
               <View style={s.flex}>
-                <Text style={s.dim}>Calories</Text>
+                <Text style={s.dim}>{say.common.calories}</Text>
                 <TextInput
                   style={s.input}
                   value={editing.kcal}
@@ -918,16 +909,16 @@ export function Entries(props: { day: Day; onDelete: (id: number) => void; onEdi
                   keyboardType="number-pad"
                   returnKeyType="done"
                   onSubmitEditing={save}
-                  accessibilityLabel="Calories"
+                  accessibilityLabel={say.common.calories}
                 />
               </View>
             </View>
             <View style={s.row}>
               <Tap style={[s.button, s.buttonGhost, s.flex]} onPress={() => setEditing(null)}>
-                <Text style={s.buttonGhostText}>Cancel</Text>
+                <Text style={s.buttonGhostText}>{say.common.cancel}</Text>
               </Tap>
               <Tap style={[s.button, s.flex]} onPress={save}>
-                <Text style={s.buttonText}>Save</Text>
+                <Text style={s.buttonText}>{say.common.save}</Text>
               </Tap>
             </View>
           </View>
@@ -946,25 +937,25 @@ export function Entries(props: { day: Day; onDelete: (id: number) => void; onEdi
                 })
               }
               accessibilityRole="button"
-              accessibilityLabel={`Edit ${e.description}`}
+              accessibilityLabel={say.cards.edit(e.description)}
             >
               <View style={s.flex}>
                 <Text style={s.entryName}>{e.description}</Text>
                 {e.quantity && <Text style={s.dim}>{e.quantity}</Text>}
               </View>
               <View style={s.right}>
-                <Text style={s.entryName}>{Math.round(e.protein_g)}g</Text>
-                <Text style={s.dim}>{e.kcal.toLocaleString()} kcal</Text>
+                <Text style={s.entryName}>{say.cards.g(Math.round(e.protein_g))}</Text>
+                <Text style={s.dim}>{say.cards.kcal(e.kcal)}</Text>
               </View>
             </Tap>
             <Tap
               hitSlop={10}
               disabled={day.locked}
-              accessibilityLabel={`Remove ${e.description}`}
+              accessibilityLabel={say.cards.remove(e.description)}
               onPress={() =>
-                Alert.alert("Remove entry?", e.description, [
-                  { text: "Keep", style: "cancel" },
-                  { text: "Remove", style: "destructive", onPress: () => onDelete(e.id) },
+                Alert.alert(say.cards.removeEntry, e.description, [
+                  { text: say.cards.keep, style: "cancel" },
+                  { text: say.cards.remove2, style: "destructive", onPress: () => onDelete(e.id) },
                 ])
               }
             >

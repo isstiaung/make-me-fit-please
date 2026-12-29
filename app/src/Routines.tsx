@@ -13,9 +13,10 @@ import { Icon, IconButton, LoadNotice, Tap } from "./ui";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
 import { defaultsFor } from "./workoutGuess";
+import { say } from "./text";
 
 const REST = [0, 30, 45, 60, 90, 120, 150, 180];
-const clock = (s: number) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "no rest");
+const clock = (s: number) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : say.routines.noRest);
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 24) || "x";
 
 export function RoutineScreen({ routineKey, onBack }: { routineKey: string | null; onBack: () => void }) {
@@ -23,8 +24,8 @@ export function RoutineScreen({ routineKey, onBack }: { routineKey: string | nul
   return (
     <ScrollView contentContainerStyle={r.scroll} keyboardShouldPersistTaps="handled">
       <View style={r.headerRow}>
-        <IconButton name="arrow-left" label="Back" onPress={onBack} />
-        <Text style={r.h1}>{routineKey ? "Edit routine" : "New routine"}</Text>
+        <IconButton name="arrow-left" label={say.common.back} onPress={onBack} />
+        <Text style={r.h1}>{routineKey ? say.routines.editRoutine : say.routines.newRoutine}</Text>
       </View>
       <LoadNotice state={state} onRetry={reload} />
       {data && <Editor settings={data} routineKey={routineKey} onDone={onBack} />}
@@ -70,8 +71,8 @@ function Editor({ settings, routineKey, onDone }: { settings: Settings; routineK
   const persist = () =>
     save.run(async () => {
       const title = routine.title.trim();
-      if (!title) throw new Error("Give the routine a name.");
-      if (!routine.exercises.length) throw new Error("Add at least one exercise.");
+      if (!title) throw new Error(say.routines.giveTheRoutineAName);
+      if (!routine.exercises.length) throw new Error(say.routines.addAtLeastOneExercise);
       const key = routine.key || `r_${slug(title)}_${Date.now().toString(36)}`;
       const next = { ...routine, key, title };
       const sessions = existing ? training.sessions.map((x) => (x.key === existing.key ? next : x)) : [...training.sessions, next];
@@ -80,10 +81,10 @@ function Editor({ settings, routineKey, onDone }: { settings: Settings; routineK
       onDone();
     });
   const del = () =>
-    Alert.alert(`Delete ${routine.title}?`, "Workouts already done with it stay in your history.", [
-      { text: "Keep it", style: "cancel" },
+    Alert.alert(say.routines.deleteText(routine.title), say.routines.workoutsAlreadyDoneWithIt, [
+      { text: say.common.keepIt, style: "cancel" },
       {
-        text: "Delete",
+        text: say.routines.deleteText2,
         style: "destructive",
         onPress: () =>
           save.run(async () => {
@@ -96,9 +97,9 @@ function Editor({ settings, routineKey, onDone }: { settings: Settings; routineK
 
   return (
     <View style={r.wrap}>
-      <TextInput style={r.titleInput} value={routine.title} onChangeText={(title) => setRoutine({ ...routine, title })} placeholder="Name, such as Upper body" placeholderTextColor={c.dim} maxLength={60} />
-      {inOrder && <Text style={r.dim}>This routine is part of your plan. Changes apply from today; its place in the order stays the same.</Text>}
-      <Text style={r.label}>Where</Text>
+      <TextInput style={r.titleInput} value={routine.title} onChangeText={(title) => setRoutine({ ...routine, title })} placeholder={say.routines.nameSuchAsUpperBody} placeholderTextColor={c.dim} maxLength={60} />
+      {inOrder && <Text style={r.dim}>{say.routines.thisRoutineIsPartOf}</Text>}
+      <Text style={r.label}>{say.routines.where}</Text>
       <View style={r.chips}>
         {(["home", "gym", "park", "anywhere"] as Place[]).map((p) => (
           <Tap key={p} style={[r.chip, routine.place === p && r.chipOn]} onPress={() => setRoutine({ ...routine, place: p })} accessibilityState={{ selected: routine.place === p }}>
@@ -106,7 +107,7 @@ function Editor({ settings, routineKey, onDone }: { settings: Settings; routineK
           </Tap>
         ))}
       </View>
-      <Text style={r.label}>About {routine.minutes} minutes</Text>
+      <Text style={r.label}>{say.routines.aboutMinutes(routine.minutes)}</Text>
       <View style={r.chips}>
         {[20, 30, 45, 60, 75, 90].map((m) => (
           <Tap key={m} style={[r.chip, routine.minutes === m && r.chipOn]} onPress={() => setRoutine({ ...routine, minutes: m })} accessibilityState={{ selected: routine.minutes === m }}>
@@ -115,7 +116,7 @@ function Editor({ settings, routineKey, onDone }: { settings: Settings; routineK
         ))}
       </View>
 
-      <Text style={r.label}>Exercises</Text>
+      <Text style={r.label}>{say.common.exercises}</Text>
       {routine.exercises.map((e, i) => {
         const entry = e.id ? lib.byId.get(e.id) : lib.exercises.find((x) => x.name.toLowerCase() === e.name.toLowerCase());
         const missing = entry ? missingAt(entry, lib.kit, routine.place) : [];
@@ -123,55 +124,55 @@ function Editor({ settings, routineKey, onDone }: { settings: Settings; routineK
           <View key={`${i}-${e.name}`} style={r.exercise}>
             <View style={r.exHead}>
               <ExerciseThumb exercise={entry} size={48} />
-              <Tap style={r.flex} onPress={() => setPicking(i)} accessibilityRole="button" accessibilityLabel={`${e.name}. Swap`}>
+              <Tap style={r.flex} onPress={() => setPicking(i)} accessibilityRole="button" accessibilityLabel={say.routines.swap(e.name)}>
                 <Text style={r.exName}>{e.name}</Text>
-                <Text style={r.dim}>Tap to swap</Text>
+                <Text style={r.dim}>{say.routines.tapToSwap}</Text>
               </Tap>
-              <IconButton name="arrow-up" label="Move up" disabled={i === 0} onPress={() => move(i, i - 1)} />
-              <IconButton name="trash-can-outline" label={`Remove ${e.name}`} onPress={() => remove(i)} />
+              <IconButton name="arrow-up" label={say.routines.moveUp} disabled={i === 0} onPress={() => move(i, i - 1)} />
+              <IconButton name="trash-can-outline" label={say.common.remove(e.name)} onPress={() => remove(i)} />
             </View>
-            {missing.length > 0 && <Text style={r.warn}>Needs {missing.map((m) => EQUIPMENT_NAME[m].toLowerCase()).join(" and ")}, which your {PLACE_NAME[routine.place].toLowerCase()} kit doesn't have.</Text>}
+            {missing.length > 0 && <Text style={r.warn}>{say.routines.needsWhichYourKitDoesnt({ missing: missing.map((m) => EQUIPMENT_NAME[m].toLowerCase()).join(" and "), placeName: PLACE_NAME[routine.place].toLowerCase() })}</Text>}
             <View style={r.exRow}>
-              <Text style={r.small}>Sets</Text>
-              <Tap style={r.step} onPress={() => setSets(i, e.sets - 1)} accessibilityLabel="One set fewer">
+              <Text style={r.small}>{say.routines.sets}</Text>
+              <Tap style={r.step} onPress={() => setSets(i, e.sets - 1)} accessibilityLabel={say.routines.oneSetFewer}>
                 <Icon name="minus" size={20} color={c.text} />
               </Tap>
               <Text style={r.count}>{e.sets}</Text>
-              <Tap style={r.step} onPress={() => setSets(i, e.sets + 1)} accessibilityLabel="One set more">
+              <Tap style={r.step} onPress={() => setSets(i, e.sets + 1)} accessibilityLabel={say.routines.oneSetMore}>
                 <Icon name="plus" size={20} color={c.text} />
               </Tap>
-              <TextInput style={r.target} value={e.target} onChangeText={(v) => setTarget(i, v)} placeholder="8-12 reps" placeholderTextColor={c.dim} maxLength={60} accessibilityLabel="Target" />
+              <TextInput style={r.target} value={e.target} onChangeText={(v) => setTarget(i, v)} placeholder={say.routines.n812Reps} placeholderTextColor={c.dim} maxLength={60} accessibilityLabel={say.routines.target} />
             </View>
-            {e.ramp?.sets && <Text style={r.dim}>Steps up each block: {e.ramp.sets.join(", ")} sets.</Text>}
+            {e.ramp?.sets && <Text style={r.dim}>{say.routines.stepsUpEachBlockSets(e.ramp.sets.join(", "))}</Text>}
             <View style={r.chips}>
               {REST.map((sec) => (
                 <Tap key={sec} style={[r.restChip, (e.rest_seconds ?? 0) === sec && r.chipOn]} onPress={() => edit(i, { rest_seconds: sec })} accessibilityState={{ selected: (e.rest_seconds ?? 0) === sec }}>
-                  <Text style={[r.chipText, (e.rest_seconds ?? 0) === sec && r.chipTextOn]}>{sec ? clock(sec) : "No rest"}</Text>
+                  <Text style={[r.chipText, (e.rest_seconds ?? 0) === sec && r.chipTextOn]}>{sec ? clock(sec) : say.routines.noRest2}</Text>
                 </Tap>
               ))}
             </View>
-            <TextInput style={r.note} value={e.note} onChangeText={(note) => edit(i, { note })} placeholder="A note for yourself" placeholderTextColor={c.dim} maxLength={200} />
+            <TextInput style={r.note} value={e.note} onChangeText={(note) => edit(i, { note })} placeholder={say.routines.aNoteForYourself} placeholderTextColor={c.dim} maxLength={200} />
           </View>
         );
       })}
       <Tap style={r.add} onPress={() => setPicking("add")} accessibilityRole="button">
         <Icon name="plus" size={22} color={c.text} />
-        <Text style={r.addText}>Add an exercise</Text>
+        <Text style={r.addText}>{say.routines.addAnExercise}</Text>
       </Tap>
 
       {save.error && <Text style={r.warn}>{save.error}</Text>}
       <Tap style={[r.primary, save.busy && r.faded]} onPress={persist} disabled={save.busy} accessibilityRole="button">
-        <Text style={r.primaryText}>{save.busy ? "Saving" : "Save routine"}</Text>
+        <Text style={r.primaryText}>{save.busy ? say.common.saving : say.routines.saveRoutine}</Text>
       </Tap>
       {existing && !inOrder && (
         <Tap style={r.ghost} onPress={del}>
-          <Text style={r.ghostWarn}>Delete routine</Text>
+          <Text style={r.ghostWarn}>{say.routines.deleteRoutine}</Text>
         </Tap>
       )}
 
       <ExercisePicker
         visible={picking != null}
-        title={typeof picking === "number" ? `Swap ${routine.exercises[picking]?.name ?? ""}` : "Add an exercise"}
+        title={typeof picking === "number" ? say.routines.swap2(routine.exercises[picking]?.name ?? "") : say.routines.addAnExercise}
         place={routine.place}
         onPick={pick}
         onClose={() => setPicking(null)}

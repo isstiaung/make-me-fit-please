@@ -1,11 +1,12 @@
 // The smallest day that still counts: an emergency floor. Pure, so it is tested without a phone.
 import type { Day } from "./api";
 import { minimumTime } from "./fold";
+import { say } from "./text";
 
 /** How long the floor circuit runs. */
 export const CIRCUIT_SECONDS = 10 * 60;
 /** One round; repeat until the time is up. */
-export const CIRCUIT = ["10 push-ups", "15 squats", "20-second plank", "15 calf raises", "10 sit-ups"];
+export const CIRCUIT = [say.minimum.n10PushUps, say.minimum.n15Squats, say.minimum.n20SecondPlank, say.minimum.n15CalfRaises, say.minimum.n10SitUps];
 
 export type Minimum = {
   /** Whether to offer it at all: today's open day with a floor left, in the evening or after a miss. */

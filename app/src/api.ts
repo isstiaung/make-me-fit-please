@@ -1,5 +1,6 @@
 import { connection, type Connection, rememberUnits, rememberZone, stillOn } from "./connection";
 import type { Units } from "./units";
+import { say } from "./text";
 
 /** An exercise picture: 0 is the start position, 1 the end. Served as a public static file. */
 export const exerciseImage = (picture: string, n: 0 | 1) => `${connection()?.url ?? ""}/exercises/${encodeURIComponent(picture)}/${n}.webp`;
@@ -282,15 +283,15 @@ export class ApiError extends Error {
     super(message);
   }
 }
-const NO_CONNECTION = "No connection. Check your signal and try again.";
+const NO_CONNECTION = say.api.noConnectionCheckYourSignal;
 /** Workout requests give up after this, so a signal that is there but dead does not hold up the queue. */
 const WORKOUT_TIMEOUT_MS = 15_000;
 /** Any other request gives up after this, so no button waits for ever. */
 const TIMEOUT_MS = 20_000;
 /** For what is slow when all is well: the coach writing, an import, everything as one file. */
 const SLOW_TIMEOUT_MS = 180_000;
-const TOO_SLOW = "Your server took too long to answer. Try again.";
-const WRONG_KEY = "Your server does not accept this phone's app key. Enter the new one in Settings, Server.";
+const TOO_SLOW = say.api.yourServerTookTooLong;
+const WRONG_KEY = say.api.yourServerDoesNotAccept;
 
 // Reads under way. Asking for the same thing twice at once is one request, but never across a
 // change: a read that began before a change was sent may not have that change in it.
@@ -323,7 +324,7 @@ async function ask<T>(path: string, init: RequestInit | undefined, timeoutMs: nu
   try {
     const answer = await send<T>(path, { ...init, signal: controller.signal });
     // Another server's data must never be shown, or kept, as this one's.
-    if (!stillOn(server)) throw new ApiError("This phone has left that server.", null);
+    if (!stillOn(server)) throw new ApiError(say.api.thisPhoneHasLeftThat, null);
     // The day, the settings and progress all say who they are about.
     rememberUnits((answer as { person?: { units?: Units } } | null)?.person?.units);
     return answer;
@@ -336,13 +337,13 @@ async function ask<T>(path: string, init: RequestInit | undefined, timeoutMs: nu
 }
 
 async function send<T>(path: string, init: RequestInit, to: Connection | null = connection()): Promise<T> {
-  if (!to) throw new ApiError("This phone is not connected to a server yet.", null);
+  if (!to) throw new ApiError(say.api.thisPhoneIsNotConnected, null);
   let response: Response;
   try {
     response = await fetch(`${to.url}${path}`, {
       ...init,
       headers: {
-        Authorization: `Bearer ${to.key}`,
+        Authorization: say.api.bearer(to.key),
         "Content-Type": "application/json",
         ...init?.headers,
       },
@@ -355,7 +356,7 @@ async function send<T>(path: string, init: RequestInit, to: Connection | null = 
     // An answer that is not the backend's own, such as a wifi sign-in page, is no connection.
     if (!body && response.status < 500) throw new ApiError(NO_CONNECTION, null);
     if (response.status === 401) throw new ApiError(WRONG_KEY, 401);
-    throw new ApiError(body?.error ?? `Request failed (${response.status})`, response.status);
+    throw new ApiError(body?.error ?? say.api.requestFailed(response.status), response.status);
   }
   return body;
 }
@@ -365,11 +366,11 @@ export async function tryConnection(to: Connection): Promise<string | null> {
   try {
     const settings = await send<Partial<Settings>>("/v1/settings", { signal: AbortSignal.timeout(15_000) }, to);
     // Something else that answers in the same way would be believed, and break every screen.
-    return settings.targets && settings.reminders ? null : "Something answered at that address, but it is not a Make Me Fit Please server. Check the address.";
+    return settings.targets && settings.reminders ? null : say.api.somethingAnsweredAtThatAddress;
   } catch (e) {
     const status = e instanceof ApiError ? e.status : null;
-    if (status === 401) return "That server answered, but the app key is not right. Copy it again, or make a new one with npm run new-key.";
-    return "Could not reach a server at that address. Check it for typos. A brand-new server can take a few minutes to answer.";
+    if (status === 401) return say.api.thatServerAnsweredButThe;
+    return say.api.couldNotReachAServer;
   }
 }
 

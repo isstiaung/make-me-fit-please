@@ -9,6 +9,7 @@ import { MUSCLE_NAME } from "./exerciseLibrary";
 import { ease, ms, useReducedMotion } from "./motion";
 import { c, f } from "./theme";
 import { Icon } from "./ui";
+import { say } from "./text";
 
 /** What the picture needs to know about an exercise; the library and a workout both carry it. */
 type Pictured = { picture: string | null; images: number; shown?: string; primary: Muscle[]; secondary: Muscle[] };
@@ -54,7 +55,7 @@ export function ExercisePicture({ exercise, height = 220, map = true }: { exerci
   }
   return (
     <View style={b.shown}>
-      <View style={[b.picture, { height }]} accessible accessibilityLabel={`${moves ? "The start and end of the movement" : "The position to hold"}.${exercise.shown ? ` ${exercise.shown}` : ""}`}>
+      <View style={[b.picture, { height }]} accessible accessibilityLabel={say.exerciseBits.movesAndShown({ moves, shown: exercise.shown })}>
         <Image source={exerciseImage(picture, 0)} style={StyleSheet.absoluteFill} contentFit="contain" cachePolicy="disk" onError={() => setFailed(picture)} />
         {moves && (
           <Animated.View style={[StyleSheet.absoluteFill, b.over, { opacity: fade }]}>
@@ -91,8 +92,8 @@ export function HowTo({ steps, tip, style }: { steps: string[]; tip?: string; st
           {n + 1}. {line}
         </Text>
       ))}
-      {!!tip && <Text style={style}>Watch out: {tip}</Text>}
-      <Text style={[style, b.dim]}>Written with AI and not checked by a coach. Stop if something hurts.</Text>
+      {!!tip && <Text style={style}>{say.exerciseBits.watchOut(tip)}</Text>}
+      <Text style={[style, b.dim]}>{say.exerciseBits.writtenWithAiAndNot}</Text>
     </>
   );
 }
@@ -132,7 +133,7 @@ export function BodyMap({ levels, scale = 0.62 }: { levels: Partial<Record<Muscl
   const data: ExtendedBodyPart[] = [...bySlug].map(([slug, intensity]) => ({ slug, intensity }));
   const shown = (Object.entries(levels) as [Muscle, number][]).filter(([, l]) => l > 0).map(([m]) => MUSCLE_NAME[m]);
   return (
-    <View style={b.bodies} accessible accessibilityLabel={shown.length ? `Muscles worked: ${shown.join(", ")}` : "No muscles recorded"}>
+    <View style={b.bodies} accessible accessibilityLabel={shown.length ? say.exerciseBits.musclesWorked(shown.join(", ")) : say.exerciseBits.noMusclesRecorded}>
       <Body data={data} side="front" scale={scale} colors={SHADES} defaultFill={c.line} border="none" />
       <Body data={data} side="back" scale={scale} colors={SHADES} defaultFill={c.line} border="none" />
     </View>

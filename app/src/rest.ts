@@ -5,6 +5,7 @@ import * as Notifications from "expo-notifications";
 import { Platform, Vibration } from "react-native";
 import { makeStore } from "./store";
 import { IDLE_TIMER, timerReducer, type Timer, type TimerEvent } from "./timer";
+import { say } from "./text";
 
 const timer = makeStore<Timer>(IDLE_TIMER);
 const REST_ID = "rest";
@@ -35,7 +36,7 @@ function arm(next: Timer) {
   if (Platform.OS === "android" && ms > 3000) {
     Notifications.scheduleNotificationAsync({
       identifier: REST_ID,
-      content: { title: "Rest over", body: next.label },
+      content: { title: say.rest.restOver, body: next.label },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(next.endsAt), channelId: "anchors" },
     }).catch(() => {});
   }

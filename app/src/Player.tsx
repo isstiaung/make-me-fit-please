@@ -25,6 +25,7 @@ import { ease, ms, tick, useReducedMotion } from "./motion";
 import { RestBar } from "./Workout";
 import { ShareWorkoutButton } from "./WorkoutShare";
 import { distanceText, distanceUnit, loadStep, readDistance, readWeight, volume as volumeWords, weightText, weightUnit } from "./units";
+import { say } from "./text";
 
 type Props = { date: string; wid: string; onClose: () => void; openExercise: (name: string, id: string | null) => void };
 /** What is typed into a set, in the person's units (`kg` may be pounds, `km` miles). `min` keeps minutes as typed ("25." on the way to "25.5"); `sec` is what is saved. */
@@ -63,10 +64,10 @@ const nextOpenExercise = (w: LiveWorkout, i: number) => {
 const upNext = (w: LiveWorkout, i: number) => {
   if (i < w.exercises.length) {
     const n = firstOpenSet(w, i);
-    if (n != null) return n === 0 ? w.exercises[i].name : `${w.exercises[i].name}, set ${n + 1}`;
+    if (n != null) return n === 0 ? w.exercises[i].name : say.player.set({ name: w.exercises[i].name, n: n + 1 });
   }
   const j = nextOpenExercise(w, Math.min(i, w.exercises.length - 1));
-  return j == null ? "Finish the workout" : w.exercises[j].name;
+  return j == null ? say.player.finishTheWorkout : w.exercises[j].name;
 };
 
 /** What a set's boxes start at: this set if logged, the set before it today, today's aim, the same set last time, the target. */
@@ -88,7 +89,7 @@ function guessFor(w: LiveWorkout, i: number, set: number) {
 }
 
 const TYPE_MARK: Record<SetType, string> = { normal: "", warmup: "W", drop: "D", failure: "F" };
-const TYPE_NAME: Record<SetType, string> = { normal: "Normal set", warmup: "Warm-up", drop: "Drop set", failure: "To failure" };
+const TYPE_NAME: Record<SetType, string> = { normal: say.player.normalSet, warmup: say.player.warmUp, drop: say.player.dropSet, failure: say.player.toFailure };
 /** Hevy numbers only the normal and failure sets; warm-ups and drops carry a letter. */
 function setLabel(e: WorkoutExercise, set: number) {
   const type = e.types?.[set] ?? "normal";
@@ -138,12 +139,12 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
     return (
       <View style={s.screen}>
         <View style={s.top}>
-          <IconButton name="chevron-down" label="Close" onPress={onClose} />
+          <IconButton name="chevron-down" label={say.common.close} onPress={onClose} />
         </View>
-        <Text style={s.dim}>{live.error ?? "Loading the workout."}</Text>
+        <Text style={s.dim}>{live.error ?? say.player.loadingTheWorkout}</Text>
         {live.error && (
           <Tap style={s.ghost} onPress={live.reload}>
-            <Text style={s.ghostText}>Try again</Text>
+            <Text style={s.ghostText}>{say.common.tryAgain}</Text>
           </Tap>
         )}
       </View>
@@ -181,23 +182,23 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
     const short = w.progress && w.progress.done < w.progress.needed_for_full;
     if (!open) return go();
     Alert.alert(
-      "Finish the workout?",
-      `${open} ${open === 1 ? "set is" : "sets are"} not ticked.${short ? ` A full day needs ${w.progress!.needed_for_full} sets; you have ${w.progress!.done}.` : ""}`,
+      say.player.finishTheWorkout2,
+      say.player.notTicked({ open, short, neededForFull: w.progress!.needed_for_full, done: w.progress!.done }),
       [
-        { text: "Keep going", style: "cancel" },
-        { text: "Finish", onPress: go },
+        { text: say.player.keepGoing, style: "cancel" },
+        { text: say.player.finish, onPress: go },
       ],
     );
   };
   const discard = () =>
-    Alert.alert("Discard this workout?", "Its sets will be deleted.", [
-      { text: "Keep it", style: "cancel" },
+    Alert.alert(say.player.discardThisWorkout, say.player.itsSetsWillBeDeleted, [
+      { text: say.common.keepIt, style: "cancel" },
       {
-        text: "Discard",
+        text: say.player.discard,
         style: "destructive",
         onPress: async () => {
           const problem = await live.discard();
-          if (problem) return Alert.alert("Not discarded", problem);
+          if (problem) return Alert.alert(say.player.notDiscarded, problem);
           stopTimer();
           noteRunning({ ...w, status: "finished" });
           onClose();
@@ -212,30 +213,30 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
   return (
     <View style={s.screen}>
       <View style={s.top}>
-        <IconButton name="chevron-down" label="Minimise the workout" onPress={onClose} />
+        <IconButton name="chevron-down" label={say.player.minimiseTheWorkout} onPress={onClose} />
         <View style={s.flex}>
           <Text style={s.topTitle} numberOfLines={1}>
             {w.title}
           </Text>
           <Text style={s.topLine} numberOfLines={1}>
-            {w.status === "active" ? <Elapsed since={startedAt} /> : "Not started"}
-            {`  ·  ${w.sets.length} of ${totalSets} sets`}
-            {w.progress ? (w.progress.done >= w.progress.needed_for_full ? "  ·  full day reached" : `  ·  ${w.progress.needed_for_full} for a full day`) : ""}
+            {w.status === "active" ? <Elapsed since={startedAt} /> : say.player.notStarted}
+            {say.player.ofSets({ sets: w.sets.length, totalSets })}
+            {w.progress ? (w.progress.done >= w.progress.needed_for_full ? say.player.fullDayReached : say.player.forAFullDay(w.progress.needed_for_full)) : ""}
           </Text>
         </View>
         {w.status === "planned" ? (
           <Tap style={s.topButton} onPress={() => live.act("start")}>
-            <Text style={s.topButtonText}>Start</Text>
+            <Text style={s.topButtonText}>{say.common.start}</Text>
           </Tap>
         ) : (
           <Tap style={s.topButton} onPress={finish}>
-            <Text style={s.topButtonText}>Finish</Text>
+            <Text style={s.topButtonText}>{say.player.finish}</Text>
           </Tap>
         )}
       </View>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.stripWrap} contentContainerStyle={s.strip}>
-        <Tap style={[s.stripItem, view === "list" && s.stripOn]} onPress={() => setView(view === "list" ? "focus" : "list")} accessibilityLabel="All exercises">
+        <Tap style={[s.stripItem, view === "list" && s.stripOn]} onPress={() => setView(view === "list" ? "focus" : "list")} accessibilityLabel={say.player.allExercises}>
           <Icon name="format-list-bulleted" size={18} color={view === "list" ? c.accentInk : c.text} />
         </Tap>
         {w.exercises.map((e, i) => {
@@ -250,22 +251,22 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
             </Tap>
           );
         })}
-        <Tap style={s.stripItem} onPress={() => setPicker({ mode: "add" })} accessibilityLabel="Add an exercise">
+        <Tap style={s.stripItem} onPress={() => setPicker({ mode: "add" })} accessibilityLabel={say.player.addAnExercise}>
           <Icon name="plus" size={18} color={c.text} />
         </Tap>
       </ScrollView>
 
       {!w.exercises.length ? (
         <View style={s.empty}>
-          <Text style={s.emptyTitle}>An empty workout</Text>
-          <Text style={s.dim}>Add exercises as you go. Each one starts with three sets.</Text>
+          <Text style={s.emptyTitle}>{say.player.anEmptyWorkout}</Text>
+          <Text style={s.dim}>{say.player.addExercisesAsYouGo}</Text>
           <Tap style={s.primary} onPress={() => setPicker({ mode: "add" })}>
             <Icon name="plus" size={22} color={c.accentInk} />
-            <Text style={s.primaryText}>Add an exercise</Text>
+            <Text style={s.primaryText}>{say.player.addAnExercise}</Text>
           </Tap>
           {!w.is_plan && (
             <Tap style={s.ghost} onPress={discard}>
-              <Text style={s.ghostText}>Discard workout</Text>
+              <Text style={s.ghostText}>{say.player.discardWorkout}</Text>
             </Tap>
           )}
         </View>
@@ -305,7 +306,7 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
 
       <ExercisePicker
         visible={picker != null}
-        title={picker?.mode === "swap" ? `Swap ${w.exercises[picker.exercise]?.name ?? "exercise"}` : "Add an exercise"}
+        title={picker?.mode === "swap" ? say.player.swap(w.exercises[picker.exercise]?.name) : say.player.addAnExercise}
         place={w.place}
         initialMuscle={picker?.mode === "swap" ? (w.exercises[picker.exercise]?.info?.primary[0] ?? null) : null}
         onPick={pick}
@@ -328,16 +329,16 @@ export function OutboxNote() {
   const { entries, stuck, refused } = outbox.use();
   if (refused) {
     return (
-      <Tap flat style={s.error} onPress={clearRefused} accessibilityRole="button" accessibilityHint="Dismisses this message">
+      <Tap flat style={s.error} onPress={clearRefused} accessibilityRole="button" accessibilityHint={say.player.dismissesThisMessage}>
         <Text style={s.errorText}>{refused}</Text>
       </Tap>
     );
   }
   if (!stuck || !entries.length) return null;
   return (
-    <Tap flat style={s.waiting} onPress={() => flush()} accessibilityRole="button" accessibilityHint="Tries to send them now">
+    <Tap flat style={s.waiting} onPress={() => flush()} accessibilityRole="button" accessibilityHint={say.player.triesToSendThemNow}>
       <Icon name="cloud-upload-outline" size={20} color={c.dim} />
-      <Text style={[s.dim, s.flex]}>{waitingText(entries.length)} Tap to try now.</Text>
+      <Text style={[s.dim, s.flex]}>{say.player.tapToTryNow(waitingText(entries.length))}</Text>
     </Tap>
   );
 }
@@ -348,7 +349,7 @@ export function WorkoutBar({ onOpen }: { onOpen: (date: string, wid: string) => 
   const since = useSecondsSince(now?.startedAt ?? null);
   if (!now) return null;
   return (
-    <Tap flat style={s.bar} onPress={() => onOpen(now.date, now.wid)} accessibilityRole="button" accessibilityLabel={`${now.title}, ${clock(since)}. Back to the workout`}>
+    <Tap flat style={s.bar} onPress={() => onOpen(now.date, now.wid)} accessibilityRole="button" accessibilityLabel={say.player.backToTheWorkout({ title: now.title, since: clock(since) })}>
       <Icon name="dumbbell" size={22} color={c.accent} />
       <View style={s.flex}>
         <Text style={s.barTitle} numberOfLines={1}>
@@ -356,7 +357,7 @@ export function WorkoutBar({ onOpen }: { onOpen: (date: string, wid: string) => 
         </Text>
         <Text style={s.barClock}>{clock(since)}</Text>
       </View>
-      <Text style={s.barGo}>Back to it</Text>
+      <Text style={s.barGo}>{say.player.backToIt}</Text>
       <Icon name="chevron-up" size={22} color={c.text} />
     </Tap>
   );
@@ -396,9 +397,9 @@ function Focus(props: {
   const aim = w.aims[i];
 
   const remove = () =>
-    Alert.alert(`Remove ${e.name}?`, logged.length ? "Its ticked sets will be deleted." : "", [
-      { text: "Keep it", style: "cancel" },
-      { text: "Remove", style: "destructive", onPress: () => { change({ op: "remove_exercise", exercise: i }); props.onStructural(); props.goTo(Math.max(0, i - 1)); } },
+    Alert.alert(say.player.remove(e.name), logged.length ? say.player.itsTickedSetsWillBe : "", [
+      { text: say.common.keepIt, style: "cancel" },
+      { text: say.player.remove2, style: "destructive", onPress: () => { change({ op: "remove_exercise", exercise: i }); props.onStructural(); props.goTo(Math.max(0, i - 1)); } },
     ]);
 
   return (
@@ -409,17 +410,16 @@ function Focus(props: {
         <View style={s.flex}>
           <Text style={s.name}>{e.name}</Text>
           <Text style={s.dim}>
-            {e.sets} {e.sets === 1 ? "set" : "sets"} of {e.target}
-            {e.rest_seconds ? `, rest ${clock(e.rest_seconds)}` : ""}
+            {say.player.ofText({ sets: e.sets, target: e.target, restSeconds: e.rest_seconds, restSeconds2: clock(e.rest_seconds) })}
           </Text>
         </View>
-        <IconButton name="dots-horizontal" label={`Change ${e.name}`} onPress={() => setSheet({ name: "exercise" })} />
+        <IconButton name="dots-horizontal" label={say.player.change(e.name)} onPress={() => setSheet({ name: "exercise" })} />
       </View>
       {aim ? (
         <Text style={s.aim}>{aim.text}</Text>
       ) : prev ? (
         <Text style={s.dim}>
-          Last time, {shortDate(prev.date)}: {prev.sets.filter((x) => x.set_type !== "warmup").map(describeSet).join(", ")}
+          {say.player.lastTime({ date: shortDate(prev.date), sets: prev.sets.filter((x) => x.set_type !== "warmup").map(describeSet).join(", ") })}
         </Text>
       ) : null}
 
@@ -428,7 +428,7 @@ function Focus(props: {
       ) : (
         <View style={s.allDone}>
           <Icon name="check-circle" size={28} color={c.accent} />
-          <Text style={s.allDoneText}>All {e.sets} sets done</Text>
+          <Text style={s.allDoneText}>{say.player.allSetsDone(e.sets)}</Text>
         </View>
       )}
 
@@ -437,16 +437,16 @@ function Focus(props: {
       {!!entry?.instructions.length && (
         <Tap onPress={() => setHowTo(!howTo)} style={s.howToHead} accessibilityState={{ expanded: howTo }}>
           <Icon name={howTo ? "chevron-up" : "information-outline"} size={18} color={c.dim} />
-          <Text style={s.howToTitle}>{howTo ? "Hide how to" : "How to do it"}</Text>
+          <Text style={s.howToTitle}>{howTo ? say.player.hideHowTo : say.player.howToDoIt}</Text>
         </Tap>
       )}
       {howTo && entry && <HowTo steps={entry.instructions} tip={entry.tip} style={s.howToLine} />}
 
       <View style={s.table}>
         <View style={s.tableHead}>
-          <Text style={[s.th, s.colSet]}>Set</Text>
-          <Text style={[s.th, s.flex]}>Last time</Text>
-          <Text style={[s.th, s.flex]}>Today</Text>
+          <Text style={[s.th, s.colSet]}>{say.player.set2}</Text>
+          <Text style={[s.th, s.flex]}>{say.player.lastTime2}</Text>
+          <Text style={[s.th, s.flex]}>{say.common.today}</Text>
           <View style={s.colTick} />
         </View>
         {Array.from({ length: e.sets }, (_, n) => {
@@ -454,8 +454,8 @@ function Focus(props: {
           const was = prev?.sets.filter((x) => x.set_type !== "warmup")[n];
           const type = e.types?.[n] ?? "normal";
           return (
-            <Tap key={n} style={[s.tr, n === current && s.trOn]} onPress={() => setChosen(n)} accessibilityLabel={`Set ${n + 1}`}>
-              <Tap style={[s.badge, type !== "normal" && s.badgeTyped, type === "failure" && s.badgeFail]} onPress={() => setSheet({ name: "set", set: n })} accessibilityLabel={`Set ${n + 1}: ${TYPE_NAME[type]}. Change`}>
+            <Tap key={n} style={[s.tr, n === current && s.trOn]} onPress={() => setChosen(n)} accessibilityLabel={say.player.set3(n + 1)}>
+              <Tap style={[s.badge, type !== "normal" && s.badgeTyped, type === "failure" && s.badgeFail]} onPress={() => setSheet({ name: "set", set: n })} accessibilityLabel={say.player.setChange({ n: n + 1, typeName: TYPE_NAME[type] })}>
                 <Text style={[s.badgeText, type !== "normal" && s.badgeTypedText]}>{setLabel(e, n)}</Text>
               </Tap>
               <Text style={[s.td, s.flex, s.dimCell]}>{was ? describeSet(was) : "–"}</Text>
@@ -466,7 +466,7 @@ function Focus(props: {
                 onPress={() => (row ? change({ op: "set", exercise: i, set: n, done: false }) : setChosen(n))}
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: !!row }}
-                accessibilityLabel={row ? `Untick set ${n + 1}` : `Set ${n + 1}, not done`}
+                accessibilityLabel={row ? say.player.untickSet(n + 1) : say.player.setNotDone(n + 1)}
               >
                 <Icon name="check-bold" size={18} color={row ? c.accentInk : c.dim} />
               </Tap>
@@ -475,49 +475,49 @@ function Focus(props: {
         })}
         <Tap style={s.addSet} onPress={() => change({ op: "add_set", exercise: i })}>
           <Icon name="plus" size={18} color={c.text} />
-          <Text style={s.addSetText}>Add a set</Text>
+          <Text style={s.addSetText}>{say.player.addASet}</Text>
         </Tap>
       </View>
 
       <View style={s.navRow}>
         <Tap style={[s.navButton, i === 0 && s.faded]} disabled={i === 0} onPress={() => props.goTo(i - 1)}>
           <Icon name="chevron-left" size={22} color={c.text} />
-          <Text style={s.navText}>Previous</Text>
+          <Text style={s.navText}>{say.player.previous}</Text>
         </Tap>
         <Tap style={[s.navButton, i === w.exercises.length - 1 && s.faded]} disabled={i === w.exercises.length - 1} onPress={() => props.goTo(i + 1)}>
-          <Text style={s.navText}>Next</Text>
+          <Text style={s.navText}>{say.common.next}</Text>
           <Icon name="chevron-right" size={22} color={c.text} />
         </Tap>
       </View>
 
       <Sheet visible={sheet?.name === "exercise"} onClose={closeSheet} title={e.name}>
-        <SheetItem icon="swap-horizontal" text="Swap for another exercise" onPress={() => { closeSheet(); props.onSwap(); }} />
-        <Text style={s.sheetLabel}>Rest after each set</Text>
+        <SheetItem icon="swap-horizontal" text={say.player.swapForAnotherExercise} onPress={() => { closeSheet(); props.onSwap(); }} />
+        <Text style={s.sheetLabel}>{say.player.restAfterEachSet}</Text>
         <View style={s.restChoices}>
           {REST_CHOICES.map((sec) => (
             <Tap key={sec} style={[s.restChoice, e.rest_seconds === sec && s.restChoiceOn]} onPress={() => change({ op: "rest", exercise: i, seconds: sec })} accessibilityState={{ selected: e.rest_seconds === sec }}>
-              <Text style={[s.restChoiceText, e.rest_seconds === sec && s.restChoiceTextOn]}>{sec ? clock(sec) : "Off"}</Text>
+              <Text style={[s.restChoiceText, e.rest_seconds === sec && s.restChoiceTextOn]}>{sec ? clock(sec) : say.player.off}</Text>
             </Tap>
           ))}
         </View>
-        {i > 0 && <SheetItem icon="arrow-up" text="Move up" onPress={() => { change({ op: "move_exercise", exercise: i, to: i - 1 }); props.onStructural(); props.goTo(i - 1); closeSheet(); }} />}
-        {i < w.exercises.length - 1 && <SheetItem icon="arrow-down" text="Move down" onPress={() => { change({ op: "move_exercise", exercise: i, to: i + 1 }); props.onStructural(); props.goTo(i + 1); closeSheet(); }} />}
-        <SheetItem icon="chart-line" text="History and how to" onPress={() => { closeSheet(); props.openExercise(e.name, e.id); }} />
-        {w.exercises.length > 1 && <SheetItem icon="trash-can-outline" text="Remove from this workout" warn onPress={() => { closeSheet(); remove(); }} />}
+        {i > 0 && <SheetItem icon="arrow-up" text={say.player.moveUp} onPress={() => { change({ op: "move_exercise", exercise: i, to: i - 1 }); props.onStructural(); props.goTo(i - 1); closeSheet(); }} />}
+        {i < w.exercises.length - 1 && <SheetItem icon="arrow-down" text={say.player.moveDown} onPress={() => { change({ op: "move_exercise", exercise: i, to: i + 1 }); props.onStructural(); props.goTo(i + 1); closeSheet(); }} />}
+        <SheetItem icon="chart-line" text={say.player.historyAndHowTo} onPress={() => { closeSheet(); props.openExercise(e.name, e.id); }} />
+        {w.exercises.length > 1 && <SheetItem icon="trash-can-outline" text={say.player.removeFromThisWorkout} warn onPress={() => { closeSheet(); remove(); }} />}
       </Sheet>
 
-      <Sheet visible={sheet?.name === "set"} onClose={closeSheet} title={sheet?.name === "set" ? `Set ${sheet.set + 1}` : ""}>
+      <Sheet visible={sheet?.name === "set"} onClose={closeSheet} title={sheet?.name === "set" ? say.player.set4(sheet.set + 1) : ""}>
         {sheet?.name === "set" && (["normal", "warmup", "drop", "failure"] as SetType[]).map((t) => (
           <SheetItem
             key={t}
             icon={(e.types?.[sheet.set] ?? "normal") === t ? "radiobox-marked" : "radiobox-blank"}
             text={TYPE_NAME[t]}
-            detail={t === "warmup" ? "Does not count toward a full day or your records" : undefined}
+            detail={t === "warmup" ? say.player.doesNotCountTowardA : undefined}
             onPress={() => { change({ op: "set_type", exercise: i, set: sheet.set, type: t }); closeSheet(); }}
           />
         ))}
         {sheet?.name === "set" && e.sets > 1 && (
-          <SheetItem icon="trash-can-outline" text="Remove this set" warn onPress={() => { change({ op: "remove_set", exercise: i, set: sheet.set }); props.onStructural(); setChosen(null); closeSheet(); }} />
+          <SheetItem icon="trash-can-outline" text={say.player.removeThisSet} warn onPress={() => { change({ op: "remove_set", exercise: i, set: sheet.set }); props.onStructural(); setChosen(null); closeSheet(); }} />
         )}
       </Sheet>
     </ScrollView>
@@ -594,7 +594,7 @@ function SetCard(props: {
     const after = { ...w, sets: [...w.sets, { exercise_idx: i, set_idx: set } as LiveWorkout["sets"][number]] };
     const nextEx = firstOpenSet(after, i) != null ? i : nextOpenExercise(after, i);
     if (nextEx == null) {
-      startRest(Math.min(e.rest_seconds, 30), "Finish the workout");
+      startRest(Math.min(e.rest_seconds, 30), say.player.finishTheWorkout);
       return;
     }
     startRest(e.rest_seconds, upNext(after, nextEx));
@@ -610,30 +610,30 @@ function SetCard(props: {
     <View style={s.setCard}>
       <View style={s.setHead}>
         <Text style={s.setTitle}>
-          {(e.types?.[set] ?? "normal") === "normal" ? `Set ${set + 1} of ${e.sets}` : `${TYPE_NAME[e.types![set]]}, set ${set + 1}`}
+          {(e.types?.[set] ?? "normal") === "normal" ? say.player.setOf({ set: set + 1, sets: e.sets }) : say.player.set5({ typeName: TYPE_NAME[e.types![set]], set: set + 1 })}
         </Text>
-        {isDone && <Text style={s.editing}>Editing a ticked set</Text>}
+        {isDone && <Text style={s.editing}>{say.player.editingATickedSet}</Text>}
       </View>
 
       {timing && (
         <View style={s.timerBox}>
           <Text style={[s.timer, left != null && left < 0 && s.timerOver]}>{left != null ? (left >= 0 ? clock(left) : `+${clock(-left)}`) : clock(running)}</Text>
-          <Text style={s.dim}>{left != null ? (left >= 0 ? (inMinutes ? "Time left" : "Hold") : "Time's up. Tap done when you stop") : "Set in progress. Adjust the numbers if you need to"}</Text>
+          <Text style={s.dim}>{left != null ? (left >= 0 ? (inMinutes ? say.player.timeLeft : say.player.hold) : say.player.timesUpTapDoneWhen) : say.player.setInProgressAdjustThe}</Text>
         </View>
       )}
       {!(timing && e.kind === "duration") && (
         <View style={s.steppers}>
           {e.kind === "weight_reps" && <Stepper label={weightUnit()} value={kg} onText={(v) => props.setDraft(key, { kg: v })} onStep={(d) => step("kg", d * loadStep(e.info?.equipment ?? []))} decimal />}
-          {(e.kind === "weight_reps" || e.kind === "reps") && <Stepper label="reps" value={reps} onText={(v) => props.setDraft(key, { reps: v })} onStep={(d) => step("reps", d)} />}
+          {(e.kind === "weight_reps" || e.kind === "reps") && <Stepper label={say.player.reps} value={reps} onText={(v) => props.setDraft(key, { reps: v })} onStep={(d) => step("reps", d)} />}
           {e.kind === "duration" &&
             (inMinutes ? (
-              <Stepper label="minutes" value={minutes} onText={typeMinutes} onStep={(d) => step("sec", d * 60)} decimal />
+              <Stepper label={say.player.minutes} value={minutes} onText={typeMinutes} onStep={(d) => step("sec", d * 60)} decimal />
             ) : (
-              <Stepper label="seconds" value={sec} onText={(v) => props.setDraft(key, { sec: v })} onStep={(d) => step("sec", d * 5)} />
+              <Stepper label={say.player.seconds} value={sec} onText={(v) => props.setDraft(key, { sec: v })} onStep={(d) => step("sec", d * 5)} />
             ))}
           {e.kind === "cardio" && (
             <>
-              {!timing && <Stepper label="minutes" value={minutes} onText={typeMinutes} onStep={(d) => step("sec", d * 60)} decimal />}
+              {!timing && <Stepper label={say.player.minutes} value={minutes} onText={typeMinutes} onStep={(d) => step("sec", d * 60)} decimal />}
               <Stepper label={distanceUnit()} value={km} onText={(v) => props.setDraft(key, { km: v })} onStep={(d) => step("km", d * 0.5)} decimal />
             </>
           )}
@@ -643,22 +643,22 @@ function SetCard(props: {
       {timing ? (
         <Tap style={s.primary} onPress={log} accessibilityRole="button">
           <Icon name="check-bold" size={24} color={c.accentInk} />
-          <Text style={s.primaryText}>Done</Text>
+          <Text style={s.primaryText}>{say.common.done}</Text>
         </Tap>
       ) : (
         <View style={s.setButtons}>
           <Tap style={[s.primary, s.flex]} onPress={begin} accessibilityRole="button">
             <Icon name={e.kind === "duration" ? "timer-outline" : "play"} size={24} color={c.accentInk} />
-            <Text style={s.primaryText}>{e.kind === "duration" ? (inMinutes ? "Start the timer" : "Start the hold") : e.kind === "cardio" ? "Start" : "Start set"}</Text>
+            <Text style={s.primaryText}>{e.kind === "duration" ? (inMinutes ? say.player.startTheTimer : say.player.startTheHold) : e.kind === "cardio" ? say.common.start : say.player.startSet}</Text>
           </Tap>
-          <Tap style={s.tickBig} onPress={log} accessibilityRole="button" accessibilityLabel={isDone ? "Save the change" : "Tick it without timing"}>
+          <Tap style={s.tickBig} onPress={log} accessibilityRole="button" accessibilityLabel={isDone ? say.player.saveTheChange : say.player.tickItWithoutTiming}>
             <Icon name="check-bold" size={26} color={c.text} />
           </Tap>
         </View>
       )}
       {timing && (
         <Tap onPress={endSet} style={s.cancelTimer}>
-          <Text style={s.dim}>Cancel the timer</Text>
+          <Text style={s.dim}>{say.player.cancelTheTimer}</Text>
         </Tap>
       )}
     </View>
@@ -669,7 +669,7 @@ function SetCard(props: {
 function Stepper(props: { label: string; value: string; onText: (v: string) => void; onStep: (direction: 1 | -1) => void; decimal?: boolean }) {
   return (
     <View style={s.stepper}>
-      <Tap style={s.stepButton} onPress={() => props.onStep(-1)} hitSlop={4} accessibilityLabel={`Less ${props.label}`}>
+      <Tap style={s.stepButton} onPress={() => props.onStep(-1)} hitSlop={4} accessibilityLabel={say.player.less(props.label)}>
         <Icon name="minus" size={26} color={c.text} />
       </Tap>
       <View style={s.stepValue}>
@@ -685,7 +685,7 @@ function Stepper(props: { label: string; value: string; onText: (v: string) => v
         />
         <Text style={s.stepLabel}>{props.label}</Text>
       </View>
-      <Tap style={s.stepButton} onPress={() => props.onStep(1)} hitSlop={4} accessibilityLabel={`More ${props.label}`}>
+      <Tap style={s.stepButton} onPress={() => props.onStep(1)} hitSlop={4} accessibilityLabel={say.player.more(props.label)}>
         <Icon name="plus" size={26} color={c.text} />
       </Tap>
     </View>
@@ -708,20 +708,20 @@ function ListView({ w, change, open, onAdd, onDiscard }: { w: LiveWorkout; chang
                   {e.name}
                 </Text>
                 <Text style={s.dim} numberOfLines={1}>
-                  {done} of {e.sets} sets{logged.length ? `: ${logged.map(describeSet).join(", ")}` : ""}
+                  {say.player.ofSets2({ done, sets: e.sets, logged: logged.length, logged2: logged.map(describeSet).join(", ") })}
                 </Text>
               </View>
             </Tap>
-            <IconButton name="arrow-up" label={`Move ${e.name} up`} disabled={i === 0} onPress={() => change({ op: "move_exercise", exercise: i, to: i - 1 })} />
-            <IconButton name="arrow-down" label={`Move ${e.name} down`} disabled={i === w.exercises.length - 1} onPress={() => change({ op: "move_exercise", exercise: i, to: i + 1 })} />
+            <IconButton name="arrow-up" label={say.player.moveUp2(e.name)} disabled={i === 0} onPress={() => change({ op: "move_exercise", exercise: i, to: i - 1 })} />
+            <IconButton name="arrow-down" label={say.player.moveDown2(e.name)} disabled={i === w.exercises.length - 1} onPress={() => change({ op: "move_exercise", exercise: i, to: i + 1 })} />
             <IconButton
               name="trash-can-outline"
-              label={`Remove ${e.name}`}
+              label={say.common.remove(e.name)}
               disabled={w.exercises.length === 1}
               onPress={() =>
-                Alert.alert(`Remove ${e.name}?`, done ? "Its ticked sets will be deleted." : "", [
-                  { text: "Keep it", style: "cancel" },
-                  { text: "Remove", style: "destructive", onPress: () => change({ op: "remove_exercise", exercise: i }) },
+                Alert.alert(say.player.remove(e.name), done ? say.player.itsTickedSetsWillBe : "", [
+                  { text: say.common.keepIt, style: "cancel" },
+                  { text: say.player.remove2, style: "destructive", onPress: () => change({ op: "remove_exercise", exercise: i }) },
                 ])
               }
             />
@@ -730,11 +730,11 @@ function ListView({ w, change, open, onAdd, onDiscard }: { w: LiveWorkout; chang
       })}
       <Tap style={s.primary} onPress={onAdd}>
         <Icon name="plus" size={22} color={c.accentInk} />
-        <Text style={s.primaryText}>Add an exercise</Text>
+        <Text style={s.primaryText}>{say.player.addAnExercise}</Text>
       </Tap>
       {onDiscard && (
         <Tap style={s.ghost} onPress={onDiscard}>
-          <Text style={s.ghostText}>Discard workout</Text>
+          <Text style={s.ghostText}>{say.player.discardWorkout}</Text>
         </Tap>
       )}
     </ScrollView>
@@ -767,27 +767,27 @@ function Summary({ w, elapsed, onClose, onResume, error, waiting }: { w: LiveWor
       routinesChanged();
       setKeep({
         status: "saved",
-        note: body.mode === "update" ? `${w.routine_title} now matches this workout.` : `Saved as ${body.title}. It is in your routines on the Train tab.`,
+        note: body.mode === "update" ? say.player.nowMatchesThisWorkout(w.routine_title) : say.player.savedAsItIsIn(body.title),
       });
     });
 
   return (
     <ScrollView contentContainerStyle={[s.focus, s.summary]}>
       <View style={s.top}>
-        <IconButton name="close" label="Close" onPress={onClose} />
+        <IconButton name="close" label={say.common.close} onPress={onClose} />
       </View>
-      <Text style={s.doneTitle}>Workout done</Text>
+      <Text style={s.doneTitle}>{say.player.workoutDone}</Text>
       <Text style={s.dim}>{w.title}</Text>
       <View style={s.stats}>
-        <Stat value={clock(elapsed)} label="time" />
+        <Stat value={clock(elapsed)} label={say.player.time} />
         <Stat value={String(w.sets.length)} label={w.sets.length === 1 ? "set" : "sets"} />
-        {volume > 0 && <Stat value={volumeWords(volume)} label="lifted" />}
+        {volume > 0 && <Stat value={volumeWords(volume)} label={say.common.lifted} />}
       </View>
       {w.progress && (
         <Text style={w.progress.done >= w.progress.needed_for_full ? s.aim : s.note}>
           {w.progress.done >= w.progress.needed_for_full
-            ? `${w.progress.done} sets: enough for a full day.`
-            : `${w.progress.done} of the ${w.progress.needed_for_full} sets a full day needs.`}
+            ? say.player.setsEnoughForAFull(w.progress.done)
+            : say.player.ofTheSetsAFull({ done: w.progress.done, neededForFull: w.progress.needed_for_full })}
         </Text>
       )}
       {records.data && records.data.sets > 0 && <ShareWorkoutButton workout={records.data} elapsedMinutes={elapsed > 0 ? Math.round(elapsed / 60) : null} />}
@@ -800,7 +800,7 @@ function Summary({ w, elapsed, onClose, onResume, error, waiting }: { w: LiveWor
                 <Text style={s.recordTitle}>
                   {r.exercise}: {describeSet(r.set)}
                 </Text>
-                <Text style={s.dim}>Your best ever. It was {describeSet(r.previous)}.</Text>
+                <Text style={s.dim}>{say.player.yourBestEverItWas(describeSet(r.previous))}</Text>
               </View>
             </View>
           ))}
@@ -808,17 +808,17 @@ function Summary({ w, elapsed, onClose, onResume, error, waiting }: { w: LiveWor
       )}
       {Object.keys(muscles).length > 0 && (
         <View style={s.card}>
-          <Text style={s.cardTitle}>Muscles worked</Text>
+          <Text style={s.cardTitle}>{say.player.musclesWorked}</Text>
           <BodyMap levels={levelsFrom(muscles)} />
         </View>
       )}
       <View style={s.card}>
-        <Text style={s.cardTitle}>Keep it for next time</Text>
+        <Text style={s.cardTitle}>{say.player.keepItForNextTime}</Text>
         {keep.status === "saved" ? (
           <Text style={s.aim}>{keep.note}</Text>
         ) : keep.status === "naming" ? (
           <>
-            <TextInput style={s.nameInput} value={name} onChangeText={setName} placeholder="Name the routine"
+            <TextInput style={s.nameInput} value={name} onChangeText={setName} placeholder={say.player.nameTheRoutine}
               placeholderTextColor={c.dim}
               maxLength={60}
               autoFocus
@@ -826,7 +826,7 @@ function Summary({ w, elapsed, onClose, onResume, error, waiting }: { w: LiveWor
               onSubmitEditing={() => name.trim() && !save.busy && saveRoutine({ mode: "new", title: name.trim(), id: routineId })}
             />
             <Tap style={[s.primary, (!name.trim() || save.busy) && s.faded]} disabled={!name.trim() || save.busy} onPress={() => saveRoutine({ mode: "new", title: name.trim(), id: routineId })}>
-              <Text style={s.primaryText}>{save.busy ? "Saving" : "Save routine"}</Text>
+              <Text style={s.primaryText}>{save.busy ? say.common.saving : say.player.saveRoutine}</Text>
             </Tap>
           </>
         ) : (
@@ -834,12 +834,12 @@ function Summary({ w, elapsed, onClose, onResume, error, waiting }: { w: LiveWor
             {w.routine_key && w.changed_from_routine && (
               <Tap style={s.primary} onPress={() => saveRoutine({ mode: "update" })} disabled={save.busy}>
                 <Icon name="content-save-outline" size={22} color={c.accentInk} />
-                <Text style={s.primaryText}>Update {w.routine_title}</Text>
+                <Text style={s.primaryText}>{say.player.update(w.routine_title)}</Text>
               </Tap>
             )}
-            {w.routine_key && w.changed_from_routine && <Text style={s.dim}>Your changes today become the routine from now on.</Text>}
+            {w.routine_key && w.changed_from_routine && <Text style={s.dim}>{say.player.yourChangesTodayBecomeThe}</Text>}
             <Tap style={s.ghost} onPress={() => setKeep({ status: "naming" })}>
-              <Text style={s.ghostText}>Save as a new routine</Text>
+              <Text style={s.ghostText}>{say.player.saveAsANewRoutine}</Text>
             </Tap>
           </>
         )}
@@ -848,11 +848,11 @@ function Summary({ w, elapsed, onClose, onResume, error, waiting }: { w: LiveWor
       <OutboxNote />
       {error && !waiting && <Text style={s.errorText}>{error}</Text>}
       <Tap style={s.primary} onPress={onClose}>
-        <Text style={s.primaryText}>Done</Text>
+        <Text style={s.primaryText}>{say.common.done}</Text>
       </Tap>
       {!w.locked && (
         <Tap style={s.ghost} onPress={onResume}>
-          <Text style={s.ghostText}>Resume to add or fix sets</Text>
+          <Text style={s.ghostText}>{say.player.resumeToAddOrFix}</Text>
         </Tap>
       )}
     </ScrollView>
@@ -899,7 +899,7 @@ function Sheet({ visible, onClose, title, children }: { visible: boolean; onClos
     <Modal visible={mounted} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
       <View style={s.sheetRoom} pointerEvents={visible ? "auto" : "none"}>
         <Animated.View style={[StyleSheet.absoluteFill, { opacity: open }]}>
-          <Tap flat style={s.scrim} onPress={onClose} accessibilityLabel="Close" />
+          <Tap flat style={s.scrim} onPress={onClose} accessibilityLabel={say.common.close} />
         </Animated.View>
         <Animated.View
           style={[s.sheet, still || !height ? { opacity: open } : { transform: [{ translateY: open.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) }] }]}

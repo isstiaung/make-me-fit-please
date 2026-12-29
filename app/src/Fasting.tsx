@@ -13,6 +13,7 @@ import { c, f } from "./theme";
 import { Icon, LoadNotice, Tap } from "./ui";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
+import { say } from "./text";
 
 type RunningFast = Pick<Fast, "id" | "started_at" | "goal_hours">;
 
@@ -72,33 +73,33 @@ function Running({ fast, compact, onEnd, onEdit, busy }: { fast: RunningFast; co
           <Text style={s.ringPctSmall}>{Math.floor(p.share * 100)}%</Text>
         ) : (
           <>
-            <Text style={s.ringLabel}>{p.reached ? "Goal reached" : "Left"}</Text>
+            <Text style={s.ringLabel}>{p.reached ? say.fasting.goalReached : say.fasting.left}</Text>
             <Text style={s.ringTime}>{p.reached ? `+${hms(p.over)}` : hms(p.left)}</Text>
-            <Text style={s.ringSub}>{hms(p.elapsed)} fasted</Text>
+            <Text style={s.ringSub}>{say.fasting.fasted(hms(p.elapsed))}</Text>
           </>
         )}
       </Ring>
       <View style={compact ? s.flex : s.runningInfo}>
         {compact && (
           <>
-            <Text style={s.compactTitle}>{p.reached ? "Fast goal reached" : `${hms(p.left)} to go`}</Text>
+            <Text style={s.compactTitle}>{p.reached ? say.fasting.fastGoalReached : say.fasting.toGo(hms(p.left))}</Text>
             <Text style={s.dim}>
-              {hms(p.elapsed)} of {fast.goal_hours} h. Ends {clockTime(goalAt(fast).toISOString())}
+              {say.fasting.ofHEnds({ elapsed: hms(p.elapsed), goalHours: fast.goal_hours, clockTime: clockTime(goalAt(fast).toISOString()) })}
             </Text>
           </>
         )}
         {!compact && (
           <>
             <Text style={s.dim}>
-              Started {clockTime(fast.started_at)} {dayName(fast.started_at)}. Goal at {clockTime(goalAt(fast).toISOString())} {dayName(goalAt(fast).toISOString())}.
+              {say.fasting.startedGoalAt({ clockTime: clockTime(fast.started_at), startedAt: dayName(fast.started_at), clockTime2: clockTime(goalAt(fast).toISOString()), toISOString: dayName(goalAt(fast).toISOString()) })}
             </Text>
             <View style={s.adjustRow}>
-              <Text style={[s.dim, s.flex]}>Started earlier or later?</Text>
-              <Tap style={s.step} onPress={() => moveStart(-30)} disabled={busy} accessibilityLabel="Start 30 minutes earlier">
-                <Text style={s.stepText}>−30m</Text>
+              <Text style={[s.dim, s.flex]}>{say.fasting.startedEarlierOrLater}</Text>
+              <Tap style={s.step} onPress={() => moveStart(-30)} disabled={busy} accessibilityLabel={say.fasting.start30MinutesEarlier}>
+                <Text style={s.stepText}>{say.fasting.n30m}</Text>
               </Tap>
-              <Tap style={s.step} onPress={() => moveStart(30)} disabled={busy} accessibilityLabel="Start 30 minutes later">
-                <Text style={s.stepText}>+30m</Text>
+              <Tap style={s.step} onPress={() => moveStart(30)} disabled={busy} accessibilityLabel={say.fasting.start30MinutesLater}>
+                <Text style={s.stepText}>{say.fasting.n30m2}</Text>
               </Tap>
             </View>
             <GoalChips value={fast.goal_hours} onPick={(g) => onEdit({ goal_hours: g })} disabled={busy} />
@@ -106,7 +107,7 @@ function Running({ fast, compact, onEnd, onEdit, busy }: { fast: RunningFast; co
         )}
         <Tap style={[s.endButton, compact && s.endCompact, busy && s.faded]} onPress={onEnd} disabled={busy} accessibilityRole="button">
           <Icon name="silverware-fork-knife" size={18} color={c.accentInk} />
-          <Text style={s.endText}>End fast</Text>
+          <Text style={s.endText}>{say.fasting.endFast}</Text>
         </Tap>
       </View>
     </View>
@@ -118,7 +119,7 @@ function GoalChips({ value, onPick, disabled }: { value: number; onPick: (g: num
     <View style={s.chips}>
       {GOALS.map((g) => (
         <Tap key={g} style={[s.chip, g === value && s.chipOn]} onPress={() => onPick(g)} disabled={disabled} accessibilityRole="button" accessibilityState={{ selected: g === value }}>
-          <Text style={[s.chipText, g === value && s.chipTextOn]}>{g} h</Text>
+          <Text style={[s.chipText, g === value && s.chipTextOn]}>{say.fasting.h(g)}</Text>
         </Tap>
       ))}
     </View>
@@ -143,7 +144,7 @@ export function FastingCard({ compact }: { compact?: boolean }) {
     // Only when the day's view of the running fast changes; reloading answers it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runningKey]);
-  const action = useAction((message) => Alert.alert("Fasting", message));
+  const action = useAction((message) => Alert.alert(say.fasting.fasting, message));
   const [goal, setGoal] = useState<number | null>(null);
   const data = load.data;
 
@@ -178,10 +179,10 @@ export function FastingCard({ compact }: { compact?: boolean }) {
     <View style={s.card}>
       <View style={s.headRow}>
         <Icon name="timer-sand" size={20} color={c.accent} />
-        <Text style={[s.cardTitle, s.flex]}>Fasting</Text>
+        <Text style={[s.cardTitle, s.flex]}>{say.fasting.fasting}</Text>
         {data?.week.fasts ? (
           <Text style={s.dim}>
-            {data.week.reached} of {data.week.fasts} this week
+            {say.fasting.ofThisWeek({ reached: data.week.reached, fasts: data.week.fasts })}
           </Text>
         ) : null}
       </View>
@@ -193,22 +194,22 @@ export function FastingCard({ compact }: { compact?: boolean }) {
             style={s.discard}
             disabled={action.busy}
             onPress={() =>
-              Alert.alert("Discard this fast?", "It is removed, not saved as a fast. Use End fast to keep it.", [
-                { text: "Keep it", style: "cancel" },
-                { text: "Discard", style: "destructive", onPress: () => act(() => api.deleteFast(current.id)) },
+              Alert.alert(say.fasting.discardThisFast, say.fasting.itIsRemovedNotSaved, [
+                { text: say.common.keepIt, style: "cancel" },
+                { text: say.fasting.discard, style: "destructive", onPress: () => act(() => api.deleteFast(current.id)) },
               ])
             }
           >
-            <Text style={s.discardText}>Discard this fast</Text>
+            <Text style={s.discardText}>{say.fasting.discardThisFast2}</Text>
           </Tap>
         </>
       ) : data ? (
         <>
-          {!data.recent.length && <Text style={s.dim}>Start when you finish eating. Pick a goal; the app counts down and rings when you reach it.</Text>}
+          {!data.recent.length && <Text style={s.dim}>{say.fasting.startWhenYouFinishEating}</Text>}
           <GoalChips value={chosen} onPick={setGoal} disabled={action.busy} />
           <Tap style={[s.startButton, action.busy && s.faded]} onPress={() => act(() => api.startFast(chosen))} disabled={action.busy} accessibilityRole="button">
             <Icon name="play" size={20} color={c.accentInk} />
-            <Text style={s.endText}>Start {/^(8|11|18)/.test(String(chosen)) ? "an" : "a"} {chosen}-hour fast</Text>
+            <Text style={s.endText}>{say.fasting.startHourFast({ test: /^(8|11|18)/.test(String(chosen)), chosen })}</Text>
           </Tap>
         </>
       ) : null}
@@ -219,16 +220,16 @@ export function FastingCard({ compact }: { compact?: boolean }) {
               key={r.id}
               style={s.historyRow}
               onLongPress={() =>
-                Alert.alert("Delete this fast?", `${hours(r.hours)} from ${clockTime(r.started_at)} ${dayName(r.started_at)}.`, [
-                  { text: "Keep", style: "cancel" },
-                  { text: "Delete", style: "destructive", onPress: () => act(() => api.deleteFast(r.id)) },
+                Alert.alert(say.fasting.deleteThisFast, say.fasting.from({ hours: hours(r.hours), clockTime: clockTime(r.started_at), startedAt: dayName(r.started_at) }), [
+                  { text: say.fasting.keep, style: "cancel" },
+                  { text: say.fasting.deleteText, style: "destructive", onPress: () => act(() => api.deleteFast(r.id)) },
                 ])
               }
-              accessibilityHint="Hold to delete"
+              accessibilityHint={say.fasting.holdToDelete}
             >
               <Icon name={r.reached ? "check-circle" : "circle-outline"} size={18} color={r.reached ? c.accent : c.dim} />
               <Text style={[s.historyText, s.flex]}>
-                {dayName(r.started_at)[0].toUpperCase() + dayName(r.started_at).slice(1)}, {clockTime(r.started_at)} to {clockTime(r.ended_at!)}
+                {say.fasting.to({ startedAt: dayName(r.started_at)[0].toUpperCase() + dayName(r.started_at).slice(1), clockTime: clockTime(r.started_at), clockTime2: clockTime(r.ended_at!) })}
               </Text>
               <Text style={s.historyHours}>
                 {hours(r.hours)}
@@ -236,7 +237,7 @@ export function FastingCard({ compact }: { compact?: boolean }) {
               </Text>
             </Tap>
           ))}
-          {data.longest_hours != null && <Text style={s.dim}>Longest: {hours(data.longest_hours)}{data.week.average_hours != null ? `. This week's average: ${hours(data.week.average_hours)}` : ""}.</Text>}
+          {data.longest_hours != null && <Text style={s.dim}>{say.fasting.longest({ longest: hours(data.longest_hours), average: data.week.average_hours == null ? null : hours(data.week.average_hours) })}</Text>}
         </View>
       )}
     </View>
