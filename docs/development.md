@@ -55,6 +55,7 @@ two together (`scripts/config.mjs`).
 | `text.ts` | Every word the app shows |
 | `units.ts` | Kilograms or pounds, for showing and for typing in |
 | `Welcome.tsx`, `Scanner.tsx`, `connection.ts` | The first screens, reading the code setup draws, and which server this phone uses |
+| `CodeCamera.tsx`, `modules/code-scanner` | The camera that reads that code on Android: our own small native module, so that Google's ML Kit stays out. `CodeCamera.ios.tsx` uses `expo-camera`, which `package.json` keeps out of the Android build |
 | `day.ts`, `DayContext.tsx` | The day on screen, shared by every tab: what is stored, what is still being saved, what went wrong |
 | `useLoad.ts`, `load.ts` | Loading everything else, with one way to wait, fail and try again |
 | `screens.tsx`, `cards.tsx` | Home, Train and Eat, and the cards on them |
@@ -68,7 +69,7 @@ two together (`scripts/config.mjs`).
 | `motion.ts` | How things move: speeds, curves, less motion, and the light buzz |
 
 `app/android` is generated and not kept, so a change to it goes in `app/plugins` (the launch screen's colour
-is one).
+is one), and Android code of our own in `app/modules`.
 
 ## Rules worth knowing before you change something
 

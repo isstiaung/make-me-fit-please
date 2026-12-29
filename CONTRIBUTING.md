@@ -53,7 +53,8 @@ Then open **Make Me Fit** on the emulator. `10.0.2.2` is how the emulator reache
 ## Ground rules
 
 - **One person per server.** No accounts, and no central service.
-- **Nothing is sent anywhere** the owner did not set up: no analytics, no crash reports.
+- **Nothing is sent anywhere** the owner did not set up: no analytics, no crash reports. Check what a new
+  package brings with it: Google's ML Kit, for one, reports to Google.
 - **Safe limits stay in code.** The calorie floor, the protein range and the pace limits are in
   `worker/src/targets.ts`, and no setting or coach can go past them.
 - **The server decides, the app shows.** Day status, streak and fines are worked out in

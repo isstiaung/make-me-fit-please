@@ -81,7 +81,9 @@ for (const [name, value] of Object.entries(local)) {
 const everything = spawnSync("unzip", ["-p", built], { maxBuffer: 1 << 30 }).stdout;
 if (!everything?.length) stop("The built file could not be read back.");
 if (everything.includes(homedir())) stop(`The built file contains the path of your home folder, ${homedir()}. It was not signed.`);
-console.log("\nNothing from app/.env, and no path from this computer, is in the build.");
+// Its libraries report to Google, and the app promises that it contacts only the owner's server and GitHub.
+if (/libbarhopper|mlkit/i.test(spawnSync("unzip", ["-l", built], { encoding: "utf8" }).stdout)) stop("The built file contains Google's ML Kit, which reports to Google. It was not signed.");
+console.log("\nNothing from app/.env, and no path from this computer, is in the build, and Google's ML Kit is not.");
 
 const out = join(APP, "dist");
 mkdirSync(out, { recursive: true });
