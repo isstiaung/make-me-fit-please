@@ -1,8 +1,8 @@
-// Small pieces that show an exercise: its photos played as a loop, the muscles it works on a
+// Small pieces that show an exercise: its pictures played as a loop, the muscles it works on a
 // body, and muscle labels.
 import { Image } from "expo-image";
 import { useEffect, useRef, useState } from "react";
-import { Animated, StyleSheet, Text, View } from "react-native";
+import { Animated, type StyleProp, StyleSheet, Text, type TextStyle, View } from "react-native";
 import Body, { type ExtendedBodyPart, type Slug } from "react-native-body-highlighter";
 import { exerciseImage, type Muscle } from "./api";
 import { MUSCLE_NAME } from "./exerciseLibrary";
@@ -10,16 +10,28 @@ import { ease, ms, useReducedMotion } from "./motion";
 import { c, f } from "./theme";
 import { Icon } from "./ui";
 
+/** What the picture needs to know about an exercise; the library and a workout both carry it. */
+type Pictured = { picture: string | null; images: number; shown?: string; primary: Muscle[]; secondary: Muscle[] };
+
+/** The muscles an exercise works as levels for the body: main ones full, the others faint. */
+export const musclesOf = (e: { primary: Muscle[]; secondary: Muscle[] }): Partial<Record<Muscle, number>> =>
+  Object.fromEntries([...e.secondary.map((m) => [m, 1]), ...e.primary.map((m) => [m, 3])]);
+
 /**
- * The start and end photos, crossfading back and forth so the movement reads like a short
- * clip. When the phone asks for less motion, the start photo stays still.
+ * The start and end pictures, crossfading back and forth so the movement reads like a short
+ * clip. A hold has one, which stays still, and so does the start when the phone asks for less
+ * motion. Without a picture the body shows the muscles worked, unless `map` is false because
+ * the page already draws it.
  */
-export function ExercisePhotos({ id, images, height = 220, rounded = 18 }: { id: string | null; images: number; height?: number; rounded?: number }) {
+export function ExercisePicture({ exercise, height = 220, map = true }: { exercise: Pictured | null | undefined; height?: number; map?: boolean }) {
   const fade = useRef(new Animated.Value(0)).current;
-  const [failed, setFailed] = useState(false);
+  // Which picture did not load, not just that one did not: the player keeps this in place from one exercise to the next.
+  const [failed, setFailed] = useState<string | null>(null);
   const still = useReducedMotion();
+  const picture = exercise?.images && exercise.picture !== failed ? exercise.picture : null;
+  const moves = !!picture && (exercise?.images ?? 0) > 1;
   useEffect(() => {
-    if (!id || images < 2 || still) return;
+    if (!moves || still) return;
     const loop = Animated.loop(
       Animated.sequence([
         Animated.delay(700),
@@ -33,37 +45,55 @@ export function ExercisePhotos({ id, images, height = 220, rounded = 18 }: { id:
       loop.stop();
       fade.setValue(0);
     };
-  }, [id, images, still, fade]);
-  if (!id || images < 2 || failed) {
-    return (
-      <View style={[b.photoEmpty, { height: Math.min(height, 96), borderRadius: rounded }]}>
-        <Icon name="dumbbell" size={40} color={c.line} />
-        <Text style={b.dim}>{failed ? "The photos did not load." : "No photos for this one."}</Text>
-      </View>
-    );
+  }, [picture, moves, still, fade]);
+  if (!exercise) return null;
+  if (!picture) {
+    if (!map || !exercise.primary.length) return null;
+    // The body is drawn 400 high at full size.
+    return <BodyMap levels={musclesOf(exercise)} scale={height / 400} />;
   }
   return (
-    <View style={[b.photo, { height, borderRadius: rounded }]} accessible accessibilityLabel="Photos of the start and end of the movement">
-      <Image source={exerciseImage(id, 0)} style={StyleSheet.absoluteFill} contentFit="contain" cachePolicy="disk" onError={() => setFailed(true)} />
-      <Animated.View style={[StyleSheet.absoluteFill, { opacity: fade }]}>
-        <Image source={exerciseImage(id, 1)} style={StyleSheet.absoluteFill} contentFit="contain" cachePolicy="disk" />
-      </Animated.View>
+    <View style={b.shown}>
+      <View style={[b.picture, { height }]} accessible accessibilityLabel={`${moves ? "The start and end of the movement" : "The position to hold"}.${exercise.shown ? ` ${exercise.shown}` : ""}`}>
+        <Image source={exerciseImage(picture, 0)} style={StyleSheet.absoluteFill} contentFit="contain" cachePolicy="disk" onError={() => setFailed(picture)} />
+        {moves && (
+          <Animated.View style={[StyleSheet.absoluteFill, b.over, { opacity: fade }]}>
+            <Image source={exerciseImage(picture, 1)} style={StyleSheet.absoluteFill} contentFit="contain" cachePolicy="disk" />
+          </Animated.View>
+        )}
+      </View>
+      {!!exercise.shown && <Text style={b.dim}>{exercise.shown}</Text>}
     </View>
   );
 }
 
 /** A small still of the start position, for list rows. */
-export function ExerciseThumb({ id, images, size = 52 }: { id: string | null; images: number; size?: number }) {
-  // Which photo did not load, not just that one did not: a list row is used again for another exercise.
+export function ExerciseThumb({ exercise, size = 52 }: { exercise: { picture: string | null; images: number } | null | undefined; size?: number }) {
+  // Which picture did not load, not just that one did not: a list row is used again for another exercise.
   const [failed, setFailed] = useState<string | null>(null);
-  if (!id || images < 1 || failed === id) {
+  const picture = exercise?.images ? exercise.picture : null;
+  if (!picture || failed === picture) {
     return (
       <View style={[b.thumb, b.thumbEmpty, { width: size, height: size }]}>
         <Icon name="dumbbell" size={size * 0.45} color={c.dim} />
       </View>
     );
   }
-  return <Image source={exerciseImage(id, 0)} style={[b.thumb, { width: size, height: size }]} contentFit="cover" cachePolicy="disk" recyclingKey={id} onError={() => setFailed(id)} />;
+  return <Image source={exerciseImage(picture, 0)} style={[b.thumb, { width: size, height: size }]} contentFit="contain" cachePolicy="disk" recyclingKey={picture} onError={() => setFailed(picture)} />;
+}
+
+/** The numbered steps, then the mistake to avoid. */
+export function HowTo({ steps, tip, style }: { steps: string[]; tip?: string; style: StyleProp<TextStyle> }) {
+  return (
+    <>
+      {steps.map((line, n) => (
+        <Text key={n} style={style}>
+          {n + 1}. {line}
+        </Text>
+      ))}
+      {!!tip && <Text style={style}>Watch out: {tip}</Text>}
+    </>
+  );
 }
 
 const SLUGS: Record<Muscle, Slug[]> = {
@@ -136,9 +166,11 @@ export function MuscleChips({ primary, secondary }: { primary: Muscle[]; seconda
 
 const b = StyleSheet.create({
   dim: { color: c.dim, fontSize: 13, fontFamily: f.regular },
-  // The photos are shot on white; a white plate keeps them from looking cut out.
-  photo: { backgroundColor: c.plate, overflow: "hidden" },
-  photoEmpty: { backgroundColor: c.bg, alignItems: "center", justifyContent: "center", gap: 6 },
+  shown: { gap: 6 },
+  // The pictures fade to black at their edges, so on black they have no visible frame.
+  picture: { backgroundColor: c.plate, overflow: "hidden", borderRadius: 18 },
+  // Covers the start picture, so the two never show at once at the end of the movement.
+  over: { backgroundColor: c.plate },
   thumb: { borderRadius: 12, backgroundColor: c.plate, alignItems: "center", justifyContent: "center", overflow: "hidden" },
   thumbEmpty: { backgroundColor: c.bg },
   bodies: { flexDirection: "row", justifyContent: "center", gap: 4 },

@@ -592,7 +592,7 @@ async function loadDay(db: D1Database, date: string) {
   );
   const briefRow = brief.results[0] as { body: string } | undefined;
   const storedBrief = briefRow ? (JSON.parse(briefRow.body) as Brief) : null;
-  // Each exercise named with its library entry, so the app can show its photo (older plans name them only).
+  // Each exercise named with its library entry, so the app can show its picture (older plans name them only).
   const parsedBrief = storedBrief
     ? { ...storedBrief, session: { ...storedBrief.session, exercises: storedBrief.session.exercises.map((e) => ({ ...e, id: resolveId(e.name, e.id) })) } }
     : null;

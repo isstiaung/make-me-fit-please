@@ -13,7 +13,7 @@ you weigh and eat unless you switch on the AI coach or a partner page.
 
 <p>
   <img src="docs/images/home.webp" width="24%" alt="Home: 13 days in a row, and the next thing to do is weigh in.">
-  <img src="docs/images/workout.webp" width="24%" alt="A workout: back squat, set 1 of 3, with a photo, weight and reps.">
+  <img src="docs/images/workout.webp" width="24%" alt="A workout: back squat, set 1 of 3, with a picture, weight and reps.">
   <img src="docs/images/eat.webp" width="24%" alt="Eat: 38 of 160 grams of protein, with eggs and yoghurt ticked.">
   <img src="docs/images/progress.webp" width="24%" alt="Progress: the 7-day average weight, waist and estimated body fat.">
 </p>
@@ -21,8 +21,8 @@ you weigh and eat unless you switch on the AI coach or a partner page.
 <sub>An invented person's numbers.</sub>
 
 **You need** an Android phone (Android 8 or newer), a computer to set it up once, and a Cloudflare
-account on the $5-a-month Workers plan. You type a few commands; the guides give you each one. An AI key is optional. There is no iPhone version, and none is
-planned, but a contribution would be welcome.
+account on the $5-a-month Workers plan. You type a few commands; the guides give you each one. An AI key is optional. There is no iPhone version to
+download, but you can [build one yourself](docs/runbooks/build-for-iphone.md), without reminders.
 
 > This is a personal tool, not medical advice. Talk to a doctor before changing how you eat or train
 > if you are pregnant, have a medical condition, or have had an eating disorder. It is for adults.
@@ -34,7 +34,7 @@ planned, but a contribution would be welcome.
   without your weights? Say so, and the sessions change until you are back.
 - **Four kinds of day.** Full, light, an emergency floor for bad days, and a day off for travel. See
   [how it works](docs/how-it-works.md).
-- **Workouts, set by set,** with photos, rest timers, records and charts. About 900 exercises. Sets
+- **Workouts, set by set,** with pictures, rest timers, records and charts. About 1,100 exercises. Sets
   you tick without signal are kept and sent later.
 - **Food in one tap.** Your usual protein foods are a list to tick. Anything else is typed in.
 - **Reminders that stop when you have done the thing,** and a wake-up alarm that rings until you
@@ -94,9 +94,11 @@ Kilograms and centimetres only, for now.
 
 ## Credits
 
-Exercise names, instructions and photos are from
-[free-exercise-db](https://github.com/yuhonas/free-exercise-db), in the public domain. The rest is in
-[third-party notices](THIRD-PARTY.md), and each release carries the full licence texts.
+The exercise pictures are from
+[Open Exercise Illustrations](https://github.com/hitmanrepo/open-exercise-illustrations), in the public
+domain. They were made with AI. The instructions were written for this app, also with AI, and no coach
+has checked them. The rest is in [third-party notices](THIRD-PARTY.md), and each release carries the
+full licence texts.
 
 ## Licence
 

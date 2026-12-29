@@ -236,4 +236,4 @@ export function differsFromRoutine(exercises: SessionExercise[], routine: { name
 
 /** The library facts about an exercise that the workout screen shows beside it. */
 export const infoOf = (entry: LibraryExercise | null) =>
-  entry ? { id: entry.id, primary: entry.primary, secondary: entry.secondary, equipment: entry.equipment, images: entry.images } : null;
+  entry ? { id: entry.id, primary: entry.primary, secondary: entry.secondary, equipment: entry.equipment, picture: entry.picture, images: entry.images, ...(entry.shown ? { shown: entry.shown } : {}) } : null;

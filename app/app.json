@@ -6,6 +6,9 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
+    "ios": {
+      "bundleIdentifier": "me.isstiaung.makemefitplease"
+    },
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#11143A",
@@ -45,7 +48,8 @@
       [
         "expo-notifications",
         {
-          "color": "#FFB81C"
+          "color": "#FFB81C",
+          "enableRemoteNotifications": false
         }
       ],
       [

@@ -122,7 +122,7 @@ function Editor({ settings, routineKey, onDone }: { settings: Settings; routineK
         return (
           <View key={`${i}-${e.name}`} style={r.exercise}>
             <View style={r.exHead}>
-              <ExerciseThumb id={entry?.id ?? null} images={entry?.images ?? 0} size={48} />
+              <ExerciseThumb exercise={entry} size={48} />
               <Tap style={r.flex} onPress={() => setPicking(i)} accessibilityRole="button" accessibilityLabel={`${e.name}. Swap`}>
                 <Text style={r.exName}>{e.name}</Text>
                 <Text style={r.dim}>Tap to swap</Text>

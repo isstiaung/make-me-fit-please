@@ -16,7 +16,7 @@ export function fromLibrary(e: LibraryExercise): WorkoutExercise {
     kind: e.kind,
     note: "",
     ...defaultsFor(e.kind),
-    info: { id: e.id, primary: e.primary, secondary: e.secondary, equipment: e.equipment, images: e.images },
+    info: { id: e.id, primary: e.primary, secondary: e.secondary, equipment: e.equipment, picture: e.picture, images: e.images, shown: e.shown },
   };
 }
 

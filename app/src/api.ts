@@ -1,7 +1,7 @@
 import { connection, type Connection, rememberZone, stillOn } from "./connection";
 
-/** A library exercise's photo: 0 is the start position, 1 the end. Served as a public static file. */
-export const exerciseImage = (id: string, n: 0 | 1) => `${connection()?.url ?? ""}/exercises/${encodeURIComponent(id)}/${n}.jpg`;
+/** An exercise picture: 0 is the start position, 1 the end. Served as a public static file. */
+export const exerciseImage = (picture: string, n: 0 | 1) => `${connection()?.url ?? ""}/exercises/${encodeURIComponent(picture)}/${n}.webp`;
 
 export type FoodEntry = {
   id: number;
@@ -62,8 +62,13 @@ export type LibraryExercise = {
   level: string;
   mechanic: "compound" | "isolation" | null;
   instructions: string[];
-  /** 2 when it has start and end photos. */
+  tip?: string;
+  /** The picture's folder on the server, or null. Several exercises can share one. */
+  picture: string | null;
+  /** 2 when there is a start and an end picture, 1 for a hold. */
   images: number;
+  /** What is different in the picture, when it is only a close match. */
+  shown?: string;
   custom?: boolean;
 };
 
@@ -83,7 +88,7 @@ export type WorkoutExercise = PlannedExercise & {
   rest_seconds: number;
   id: string | null;
   kind: ExerciseKind;
-  info: { id: string; primary: Muscle[]; secondary: Muscle[]; equipment: Equipment[]; images: number } | null;
+  info: { id: string; primary: Muscle[]; secondary: Muscle[]; equipment: Equipment[]; picture: string | null; images: number; shown?: string } | null;
 };
 export type PastSet = WorkoutSet & { set_type?: SetType };
 /** A workout as the workout screen shows it. Built by the backend (workoutRoutes.ts). */

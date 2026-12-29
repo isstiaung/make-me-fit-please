@@ -91,7 +91,7 @@ export function TodayWorkout({ day, links, onError }: { day: Day; links: TrainLi
           const ticked = day.session_sets.filter((x) => x.exercise_idx === i).length;
           return (
             <View key={`${i}-${e.name}`} style={t.exRow}>
-              <ExerciseThumb id={entry?.id ?? null} images={entry?.images ?? 0} size={44} />
+              <ExerciseThumb exercise={entry} size={44} />
               <View style={t.flex}>
                 <Text style={t.exName} numberOfLines={2}>
                   {e.name}
@@ -291,7 +291,7 @@ export function TrainLinksCard({ links }: { links: TrainLinks }) {
       <Tap style={t.link} onPress={links.openLibrary} accessibilityRole="button">
         <Icon name="book-open-variant" size={24} color={c.accent} />
         <Text style={t.linkTitle}>Exercises</Text>
-        <Text style={t.dim}>Photos, muscles, how to, your history</Text>
+        <Text style={t.dim}>Pictures, muscles, how to, your history</Text>
       </Tap>
       <Tap style={t.link} onPress={links.openAnalytics} accessibilityRole="button">
         <Icon name="chart-bar" size={24} color={c.accent} />
