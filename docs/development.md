@@ -32,7 +32,7 @@ flowchart LR
 | `plan.ts`, `progression.ts`, `swaps.ts` | Which session is next, how it steps up, and stand-ins for missing equipment |
 | `workouts.ts`, `workoutRoutes.ts` | Changing a workout while it is being done |
 | `history.ts`, `records.ts`, `analytics.ts` | Past workouts, personal records, sets per muscle |
-| `library.ts`, `library.json`, `exercise-names.json` | The exercise library, and matching names to it |
+| `library.ts`, `library.json`, `exercise-names.json` | The exercise library, and matching names to it. A test writes the [list of exercises without a picture](exercises-without-a-picture.md) from it |
 | `budget.ts`, `supplements.ts`, `fasting.ts`, `maintenance.ts` | What their names say |
 | `claude.ts`, `brief.ts`, `review.ts` | The AI coach's three jobs and their instructions |
 | `summary.ts` | The weekly review without an AI key |
