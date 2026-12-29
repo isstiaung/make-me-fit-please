@@ -44,5 +44,13 @@
     "check": "tsc --noEmit && vitest run",
     "release": "node scripts/release.mjs"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "react-native-svg": {
+      "css-select": "^7.0.0"
+    },
+    "@expo/fingerprint": {
+      "minimatch": "^11.0.8"
+    }
+  }
 }
