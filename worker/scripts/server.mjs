@@ -25,7 +25,7 @@ const OWN = join(ROOT, "server.json");
 const BUILT = join(ROOT, "wrangler.deploy.json");
 const APP_RELEASES = "https://github.com/isstiaung/make-me-fit-please/releases/latest";
 
-const UPLOAD_TRIES = 5;
+const TRIES = 5;
 
 class Stop extends Error {}
 const stop = (message) => {
@@ -115,39 +115,48 @@ function build() {
   return config;
 }
 
+/**
+ * Runs a longer wrangler step, and again if only the connection dropped, which is common in a
+ * first upload. What arrived is kept, and a database change is made whole or not at all, so
+ * trying again is safe. Anything else would only fail the same way. Returns wrangler's report.
+ */
+function patiently(args, env = {}) {
+  const report = join(tmpdir(), `fit-${randomBytes(6).toString("hex")}.ndjson`);
+  try {
+    for (let attempt = 1; ; attempt++) {
+      rmSync(report, { force: true });
+      const { ok } = wrangler(args, { env: { ...env, WRANGLER_OUTPUT_FILE_PATH: report }, allowFailure: true });
+      const lines = existsSync(report) ? readFileSync(report, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+      if (ok) return lines;
+      if (attempt === TRIES || !lines.some((l) => droppedConnection(l))) {
+        stop("That step did not finish. What went wrong is printed above. Nothing is lost: run the same command again to carry on.");
+      }
+      say(`\nThe connection to Cloudflare dropped. Trying again (${attempt + 1} of ${TRIES})...`);
+    }
+  } finally {
+    rmSync(report, { force: true });
+  }
+}
+
 /** Sends the code, with any secrets in the same step, so the server is never live without its key. Returns its addresses. */
 function send(secrets = null) {
   build();
   const work = join(tmpdir(), `fit-${randomBytes(6).toString("hex")}`);
   mkdirSync(work, { mode: 0o700 });
   try {
-    const report = join(work, "report.ndjson");
     const args = ["deploy", "-c", BUILT];
     if (secrets) {
       const file = join(work, "secrets.json");
       writeFileSync(file, JSON.stringify(secrets), { mode: 0o600 });
       args.push("--secrets-file", file);
     }
-    let lines = [];
-    for (let attempt = 1; ; attempt++) {
-      rmSync(report, { force: true });
-      const { ok } = wrangler(args, { env: { WRANGLER_OUTPUT_FILE_PATH: report }, allowFailure: true });
-      lines = existsSync(report) ? readFileSync(report, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
-      if (ok) break;
-      // A dropped connection is common in a long first upload. What arrived is kept, so trying
-      // again carries on. Anything else would only fail the same way.
-      if (attempt === UPLOAD_TRIES || !lines.some((l) => droppedConnection(l))) {
-        stop("The server was not sent. What went wrong is printed above. Nothing is lost: run the same command again to carry on.");
-      }
-      say(`\nThe connection to Cloudflare dropped. Trying again (${attempt + 1} of ${UPLOAD_TRIES})...`);
-    }
-    const targets = lines.filter((l) => l.type === "deploy").flatMap((l) => l.targets ?? []);
+    const targets = patiently(args).filter((l) => l.type === "deploy").flatMap((l) => l.targets ?? []);
     return targets.map((t) => (/^https?:/.test(t) ? t : `https://${t}`).replace(/ .*$/, "")).filter((t) => /^https:\/\/[^ ]+\.[a-z]/.test(t));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
 }
-const migrate = () => wrangler(["d1", "migrations", "apply", own().database_name, "--remote", "-c", BUILT], { env: { CI: "1" } });
+const migrate = () => patiently(["d1", "migrations", "apply", own().database_name, "--remote", "-c", BUILT], { CI: "1" });
 
 const newKey = () => randomBytes(24).toString("base64url");
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
