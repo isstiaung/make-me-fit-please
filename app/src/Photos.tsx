@@ -7,8 +7,9 @@ import { c, f } from "./theme";
 import { Tap } from "./ui";
 import { useAction } from "./useAction";
 
-// Progress photos never leave the phone: they are kept in the app's private folder and are
-// not uploaded, backed up to the server or shown on the partner page.
+// Progress photos never leave the phone unless the person copies them out: they are kept in the app's
+// private folder and are not uploaded, backed up to the server or shown on the partner page.
+// Android's own cloud backup is off for the app (`allowBackup` in app.json, decision 187).
 type Angle = "front" | "side";
 type Photo = { date: string; angle: Angle; uri: string };
 
@@ -128,8 +129,8 @@ export function Photos({ today }: { today: string }) {
         );
       })}
       <Text style={s.dim}>
-        Weekly, same pose, light and time of day. Stored inside this app only, so they are lost if the app is
-        uninstalled. Copying them out puts a copy in a folder you choose; nothing is sent anywhere unless you pick a
+        Weekly, same pose, light and time of day. Stored inside this app only and not in the phone's Google backup, so
+        they go if you uninstall the app or lose the phone. Copying them out puts a copy in a folder you choose; nothing is sent anywhere unless you pick a
         cloud folder.
       </Text>
       {photos.length > 0 && (
