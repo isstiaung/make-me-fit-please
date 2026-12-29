@@ -234,7 +234,7 @@ async function prove(address, key) {
 function showConnection(address, key) {
   say();
   // Only on a screen: in a saved log it would be a picture of the key.
-  const code = process.stdout.isTTY ? drawCode(encode(connectText(address, key), { ecc: "M", border: 3 }), process.stdout.columns ?? 80) : "";
+  const code = process.stdout.isTTY ? drawCode(encode(connectText(address, key), { ecc: "L", border: 2 }), process.stdout.columns ?? 80) : "";
   if (code) {
     say("In the app on your phone, tap Scan the code and point it at this:");
     say();

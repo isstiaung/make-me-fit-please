@@ -80,7 +80,7 @@ describe("the code to scan", () => {
     expect(readPaste(connectText(address, key))).toEqual({ url: address, key });
   });
   it("is drawn whole, two rows to a line, or not at all", () => {
-    const code = encode(connectText(address, key), { ecc: "M", border: 3 });
+    const code = encode(connectText(address, key), { ecc: "L", border: 2 });
     const lines = drawCode(code, 80).split("\n").map((l: string) => l.replace(/\x1b\[[0-9;]*m/g, ""));
     expect(lines).toHaveLength(Math.ceil(code.size / 2));
     // Read back from the picture, every square is where the code has it.
