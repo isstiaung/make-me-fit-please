@@ -824,7 +824,13 @@ function VoiceCard({ data, save }: CardProps) {
     >
       <TextInput style={[s.input, s.multiline]} value={v} onChangeText={setV} multiline maxLength={voice.max} accessibilityLabel={say.settings.howTheCoachTalks} />
       {v.trim() !== voice.usual.trim() && (
-        <Tap style={s.ghost} onPress={() => setV(voice.usual)}>
+        <Tap
+          style={s.ghost}
+          onPress={() => {
+            setV(voice.usual);
+            void save("voice", { text: "" }, say.settings.theCoachIsBackTo);
+          }}
+        >
           <Text style={s.ghostText}>{say.settings.putTheUsualVoiceBack}</Text>
         </Tap>
       )}
@@ -1131,7 +1137,7 @@ function TrainingCard({ data, save }: CardProps) {
                 {e.target}
                 {e.note ? <Text style={s.dim}>{`. ${e.note}`}</Text> : null}
                 {e.ramp?.sets ? <Text style={s.dim}>{say.settings.setsByBlock(e.ramp.sets.join(", "))}</Text> : null}
-                {e.ramp?.target ? <Text style={s.dim}>{say.settings.byBlock(e.ramp.target.join("; "))}</Text> : null}
+                {e.ramp?.target ? <Text style={s.dim}>{say.settings.eachBlock(e.ramp.target)}</Text> : null}
               </Text>
             ))}
           </Card>
@@ -1163,7 +1169,7 @@ function OrderCard({ data, save, days }: CardProps & { days: number[] }) {
     <Card title={say.settings.theOrder} hint={say.settings.thePlanGoesThroughThese} onSave={changed ? submit : undefined} saveLabel={say.settings.saveTheOrder}>
       {!order.length && <Text style={s.body}>{routines.length ? say.settings.nothingYetAddARoutine : say.settings.youHaveNoRoutinesYet}</Text>}
       {order.map((key, n) => (
-        <View key={`${n}-${key}`} style={s.row}>
+        <View key={`${n}-${key}`} style={[s.row, { alignItems: "center" }]}>
           <Text style={[s.body, s.flex]}>{`${n + 1}. ${title(key)}`}</Text>
           <IconButton name="arrow-up" label={say.settings.moveUp(title(key))} disabled={n === 0} onPress={() => move(n, n - 1)} />
           <IconButton name="arrow-down" label={say.settings.moveDown(title(key))} disabled={n === order.length - 1} onPress={() => move(n, n + 1)} />
@@ -1219,7 +1225,7 @@ function StarterCard({ onChoose }: { onChoose: (plan: StarterId, title: string) 
                     <View key={key}>
                       <Text style={s.label}>{say.settings.aboutMinutes2({ title: x.title, minutes: x.minutes })}</Text>
                       {x.exercises.map((e, i) => (
-                        <Text key={i} style={s.dim}>{say.settings.exerciseSteps({ name: e.name, how: e.ramp?.target ? say.settings.targetsInTurn(e.ramp.target) : say.settings.setsInTurn({ sets: e.ramp?.sets ? [...new Set(e.ramp.sets)] : [e.sets], target: e.target }) })}</Text>
+                        <Text key={i} style={s.dim}>{say.settings.exerciseSteps({ name: e.name, how: e.ramp?.target ? say.settings.eachBlock(e.ramp.target) : say.settings.setsInTurn({ sets: e.ramp?.sets ? [...new Set(e.ramp.sets)] : [e.sets], target: e.target }) })}</Text>
                       ))}
                     </View>
                   )

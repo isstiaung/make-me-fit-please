@@ -39,7 +39,7 @@ from, and can switch later in **Settings, Training plan, Other plans**:
 
 | Plan | What it is | Days a week |
 |---|---|---|
-| At home, with dumbbells | Strength at home, turn about with easy runs | 4 |
+| Home with dumbbells | Strength at home, with easy runs between | 4 |
 | No equipment | The same, using your bodyweight | 4 |
 | Gym | Barbell strength: squat, bench, row, deadlift, press | 3 |
 | Running first | From one minute at a time to half an hour in one go, over ten weeks, with one strength day | 4 |

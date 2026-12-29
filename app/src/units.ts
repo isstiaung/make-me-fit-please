@@ -49,8 +49,12 @@ export const readBodyWeight = (text: string): number | null => {
 
 // ---- What is lifted.
 export const load = (kg: number): string => `${weightText(kg)} ${weightUnit()}`;
-/** Everything lifted in a workout or a week: "8,250 lb", "12.4 t". Tonnes are only used with kilograms. */
-export const volume = (kg: number): string => (imperial() ? say.units.lb(Math.round(shownKg(kg))) : kg >= 1000 ? `${(kg / 1000).toFixed(1)} t` : say.units.kg(Math.round(kg)));
+/** Everything lifted in a workout or a year: "8,250 lb", "1.2M lb", "12.4 t". Tonnes are only used with kilograms. */
+export const volume = (kg: number): string => {
+  if (!imperial()) return kg >= 1000 ? `${(kg / 1000).toFixed(1)} t` : say.units.kg(Math.round(kg));
+  const lb = shownKg(kg);
+  return lb >= 1e6 ? say.units.millionLb((lb / 1e6).toFixed(1)) : say.units.lb(Math.round(lb));
+};
 /** One press of + or −, in the units shown: the smallest pair of plates, or the next bell. */
 export const loadStep = (equipment: string[]): number =>
   imperial() ? (equipment.includes("barbell") ? 5 : equipment.includes("kettlebell") ? 5 : 2.5) : equipment.includes("barbell") ? 2.5 : equipment.includes("kettlebell") ? 4 : 1;

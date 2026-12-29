@@ -1,7 +1,7 @@
 // Points the camera at the code that setup draws in the terminal. The code holds the server's
 // address and key, so nothing has to be typed.
 import { CameraView, useCameraPermissions } from "expo-camera";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Linking, Modal, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { readPaste } from "./address";
@@ -17,6 +17,14 @@ export function Scanner({ onRead, onClose }: { onRead: (found: { url: string; ke
   const [permission, ask] = useCameraPermissions();
   const [wrong, setWrong] = useState(false);
   const insets = useSafeAreaInsets();
+  // Android shows the page behind until the camera's first picture, so it is covered. Not for long,
+  // in case a phone never says that its camera is ready.
+  const [covered, setCovered] = useState(true);
+  useEffect(() => {
+    if (!permission?.granted) return;
+    const uncover = setTimeout(() => setCovered(false), 1500);
+    return () => clearTimeout(uncover);
+  }, [permission?.granted]);
   // The camera reports the same code many times a second.
   const done = useRef(false);
   const read = (text: string) => {
@@ -31,7 +39,8 @@ export function Scanner({ onRead, onClose }: { onRead: (found: { url: string; ke
       <View style={q.fill}>
         {permission?.granted ? (
           <>
-            <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={(e) => read(e.data)} />
+            <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={(e) => read(e.data)} onCameraReady={() => setCovered(false)} />
+            {covered && <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]} />}
             <View style={q.frame} pointerEvents="none" />
           </>
         ) : (

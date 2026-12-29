@@ -92,7 +92,9 @@ function Lifetime({ data }: { data: ProfileData }) {
 function Stat({ value, label }: { value: string; label: string }) {
   return (
     <View style={s.stat}>
-      <Text style={s.statValue}>{value}</Text>
+      <Text style={s.statValue} numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Text>
       <Text style={s.dim}>{label}</Text>
     </View>
   );

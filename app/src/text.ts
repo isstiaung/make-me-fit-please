@@ -1046,7 +1046,7 @@ export const say = {
     daysBeforeThisArePractice: "Days before this are practice and never count. From this date, every day you do not close is a miss. It cannot be moved once it arrives.",
     startDateSaved: "Start date saved.",
     startDateYearMonthDay: "Start date (year-month-day)",
-    sessionOf: ({ week, at, order }: { week: undefined | string; at: string; order: number }) => `${week ? `Week ${week}, ` : ""}session ${at} of ${order}`,
+    sessionOf: ({ week, at, order }: { week: undefined | string; at: string; order: number }) => `${week ? `Week ${week}, session` : "Session"} ${at} of ${order}`,
     optionalAnyDay: "Optional, any day",
     everyOtherDay: "Every other day",
     trainingDays: "Training days",
@@ -1056,7 +1056,16 @@ export const say = {
     pickAtLeastOneDay: "Pick at least one day.",
     aboutMinutes: ({ heading, minutes }: { heading: string; minutes: number }) => `${heading}. About ${minutes} minutes.`,
     setsByBlock: (sets: string) => `. Sets by block: ${sets}`,
-    byBlock: (target: string) => `. By block: ${target}`,
+    /** One line for each block, with blocks that ask for the same thing together. The last one goes on. */
+    eachBlock: (targets: string[]) =>
+      targets
+        .flatMap((target, i) => {
+          if (target === targets[i - 1]) return [];
+          let last = i;
+          while (targets[last + 1] === target) last++;
+          return `\n${last === targets.length - 1 ? `From block ${i + 1}` : last > i ? `Blocks ${i + 1} to ${last + 1}` : `Block ${i + 1}`}: ${target}`;
+        })
+        .join(""),
     pickAtLeastOneTraining: "Pick at least one training day.",
     orderSavedThePlanGoes: "Order saved. The plan goes on from here.",
     nothingIsPlannedNowEvery: "Nothing is planned now. Every day is a walk.",
@@ -1078,7 +1087,6 @@ export const say = {
     readOneThroughAndSwitch: "Read one through, and switch if it suits you better.",
     yourPlanNow: (title: string) => `${title} (your plan now)`,
     aboutMinutes2: ({ title, minutes }: { title: string; minutes: number }) => `${title}, about ${minutes} minutes`,
-    targetsInTurn: (targets: string[]) => targets.join("; then "),
     setsInTurn: ({ sets, target }: { sets: number[]; target: string }) => `${sets.join(", then ")} x ${target}`,
     exerciseSteps: ({ name, how }: { name: string; how: string }) => `${name}: ${how}`,
     switchToThisPlan: "Switch to this plan",
@@ -1220,6 +1228,7 @@ export const say = {
 
   units: {
     lb: (shownKg: number) => `${shownKg.toLocaleString()} lb`,
+    millionLb: (millions: string) => `${millions}M lb`,
     kg: (kg: number) => `${kg.toLocaleString()} kg`,
   },
 
