@@ -20,6 +20,10 @@ you weigh and eat unless you switch on the AI coach or a partner page.
 
 <sub>An invented person's numbers.</sub>
 
+One week in 45 seconds. It has captions and no sound, and the week is invented too.
+
+https://github.com/user-attachments/assets/b55c21f8-714b-4b10-a050-b1171f1e97e0
+
 **You need** an Android phone (Android 8 or newer), a computer to set it up once, and a Cloudflare
 account on the $5-a-month Workers plan. You type a few commands; the guides give you each one. An AI key is optional. There is no iPhone version to
 download, but you can [build one yourself](docs/runbooks/build-for-iphone.md), without reminders.
