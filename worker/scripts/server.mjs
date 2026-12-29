@@ -310,8 +310,8 @@ async function setup() {
   const key = hasKey ? null : newKey();
   const ai = secretNames.includes("ANTHROPIC_API_KEY") ? "" : await askForAiKey();
   say();
-  say("Sending the server to Cloudflare. The first time also sends about 1,800 exercise photos, so it can");
-  say("take several minutes. If Cloudflare asks you to pick a workers.dev address, any free name will do.");
+  say("Sending the server to Cloudflare. The first time also sends the exercise pictures, so it can take");
+  say("a few minutes. If Cloudflare asks you to pick a workers.dev address, any free name will do.");
   const secrets = { ...(key ? { APP_TOKEN: key } : {}), ...(ai ? { ANTHROPIC_API_KEY: ai } : {}) };
   const addresses = send(Object.keys(secrets).length ? secrets : null);
   const address = addressOf(own(), addresses);
