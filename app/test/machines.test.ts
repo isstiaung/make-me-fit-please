@@ -6,7 +6,7 @@ import { dataOf, errorOf, loadReducer, type Load } from "../src/load";
 import { describeMeasure, describeSet, plot } from "../src/chart";
 import { back, closeSettings, openAway, openExercise, openExercises, openSettings, openSettingsSection, openTab, openPlayer, openRoutine, openWorkout, openWorkouts, pageKey, START, tabOf } from "../src/nav";
 import { actionReducer, canStart, IDLE, type Action } from "../src/action";
-import { CIRCUIT_SECONDS, circuitLeft, circuitState, minimum, minimumStage, type Minimum } from "../src/minimum";
+import { CIRCUIT_SECONDS, circuitLeft, circuitState, floorsLeft, minimum, minimumStage, type Minimum } from "../src/minimum";
 import { categoryFor, dueOn, fromForm, supplementNudgeItems, laterId, momentPrefix, guessMoment, guessSupplement, momentOccurrences, momentText, readPress } from "../src/supplements";
 import { watchLink } from "../src/watchLink";
 import { DAYS_AHEAD, EVERY_MINUTES, NUDGE_EVERY_MINUTES, FULL_DAYS, isLoud, LOUD_MINUTES, nudgeId, nudges, nudgeText, quietAhead, quietDay, ringOn, ringTimes, SPARSE_DAYS, SUPPLEMENT_BUDGET, supplementDays, type OpenItem } from "../src/cadence";
@@ -222,6 +222,15 @@ describe("the minimum day", () => {
     expect(minimum(day({ ...base, day_type: "light", close_options: floor(true) } as Partial<Day>), true).offered).toBe(false);
     expect(minimum(day({ ...base, locked: true, close_options: floor(true) } as Partial<Day>), true).offered).toBe(false);
     expect(minimum(day({ ...base, standing: { ...base.standing, floors_this_week: 2 }, close_options: floor(false) } as Partial<Day>), true).offered).toBe(false);
+  });
+  it("counts a day closed as a floor among the floors used", () => {
+    const left = (over: Partial<Day>) => floorsLeft(day({ ...base, ...over } as Partial<Day>));
+    expect([left({}), left({ day_type: "floor" }), left({ day_type: "full" })]).toEqual([2, 1, 2]);
+    expect(left({ day_type: "floor", standing: { ...base.standing, floors_this_week: 1 } })).toBe(0);
+    // The limit can be lowered in Settings after floors were used.
+    expect(left({ day_type: "floor", max_floors_per_week: 1, standing: { ...base.standing, floors_this_week: 1 } })).toBe(0);
+    // Practice floors do not use up the allowance.
+    expect(left({ day_type: "floor", standing: { ...base.standing, started: false } })).toBe(2);
   });
   it("reports the steps and takes the backend's word on closing", () => {
     const m = minimum(day({ ...base, close_options: floor(false, "An emergency floor needs 3 items.") } as Partial<Day>), true);

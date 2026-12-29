@@ -11,7 +11,7 @@ import { currencyFor } from "./money";
 import { leaveServer } from "./leave";
 import { Scanner } from "./Scanner";
 import { STARTER_LIST } from "./starters";
-import { c, f } from "./theme";
+import { c, f, headline } from "./theme";
 import { Tap } from "./ui";
 import { useAction } from "./useAction";
 import { heightText, readBodyWeight, readHeight, setUnits, type Units, unitsFor, weightText, weightUnit, weightWords } from "./units";
@@ -486,8 +486,8 @@ const w = StyleSheet.create({
   scroll: { padding: 20, paddingBottom: 56, gap: 16 },
   center: { flex: 1, justifyContent: "center", padding: 24, gap: 12 },
   flex: { flex: 1 },
-  hero: { color: c.text, fontSize: 60, lineHeight: 62, fontFamily: f.display, letterSpacing: 0.3, paddingTop: 24 },
-  h1: { color: c.text, fontSize: 48, lineHeight: 52, fontFamily: f.display, letterSpacing: 0.3 },
+  hero: { ...headline(60), color: c.text, letterSpacing: 0.3, paddingTop: 24 },
+  h1: { ...headline(48), color: c.text, letterSpacing: 0.3 },
   body: { color: c.text, fontSize: 16, lineHeight: 23, fontFamily: f.regular },
   dim: { color: c.dim, fontSize: 14, lineHeight: 20, fontFamily: f.regular },
   link: { color: c.accent, fontSize: 15, lineHeight: 24, fontFamily: f.semi },

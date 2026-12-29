@@ -18,9 +18,10 @@ import { fromKey, longDate, todayKey } from "./dates";
 import type { HealthState } from "./health";
 import { sendOnWhatsApp } from "./share";
 import { briefPhase } from "./briefPhase";
-import { c, f } from "./theme";
+import { c, f, headline } from "./theme";
 import { useDay } from "./DayContext";
 import { closeCardOpen } from "./fold";
+import { floorsLeft } from "./minimum";
 import type { Focus } from "./links";
 import type { Tab } from "./nav";
 import { newId } from "./outbox";
@@ -379,7 +380,6 @@ export function AwayRow({ day, onPress }: { day: Day; onPress: () => void }) {
 }
 
 export function CloseDay({ day, isToday, onPick, onAway }: { day: Day; isToday: boolean; onPick: (type: DayType | null) => void; onAway: () => void }) {
-  const floorsLeft = day.max_floors_per_week - day.standing.floors_this_week;
   const { focus } = useDay();
   const [opened, setOpened] = useState(false);
   // A reminder or the Next headline that leads here opens it, and it stays open after that.
@@ -432,7 +432,7 @@ export function CloseDay({ day, isToday, onPick, onAway }: { day: Day; isToday: 
               {blocked && !day.locked
                 ? rule?.blocked_by
                 : o.type === "floor"
-                  ? say.cards.leftThisWeek({ detail: o.detail, floorsLeft: Math.max(floorsLeft, 0) })
+                  ? say.cards.leftThisWeek({ detail: o.detail, floorsLeft: floorsLeft(day) })
                   : o.detail}
             </Text>
           </Tap>
@@ -977,7 +977,7 @@ export const s = StyleSheet.create({
   tabText: { color: c.dim, fontSize: 15, fontFamily: f.semi },
   tabTextOn: { color: c.accent },
   restart: { borderColor: c.accent, borderWidth: 1 },
-  restartTitle: { color: c.accent, fontSize: 28, lineHeight: 30, fontFamily: f.display },
+  restartTitle: { ...headline(28), color: c.accent },
   scroll: { padding: 16, paddingBottom: 48, gap: 12 },
   center: { flex: 1, justifyContent: "center", padding: 24, gap: 8 },
   loading: { marginTop: 48 },
@@ -985,14 +985,14 @@ export const s = StyleSheet.create({
   headerText: { flex: 1, alignItems: "center" },
   nav: { color: c.text, fontSize: 34, paddingHorizontal: 12, lineHeight: 38, fontFamily: f.regular },
   navOff: { color: c.line },
-  h1: { color: c.text, fontSize: 34, lineHeight: 36, fontFamily: f.display, letterSpacing: 0.3 },
+  h1: { ...headline(34), color: c.text, letterSpacing: 0.3 },
   dim: { color: c.dim, fontSize: 13, fontFamily: f.regular },
   standing: { color: c.accent, fontSize: 14, textAlign: "center", fontFamily: f.semi },
   body: { color: c.text, fontSize: 15, lineHeight: 22, fontFamily: f.regular },
   label: { color: c.dim, fontSize: 12, marginTop: 4, fontFamily: f.semi },
   focus: { color: c.accent, fontSize: 15, lineHeight: 22, fontFamily: f.semi },
   session: { paddingTop: 4 },
-  sessionTitle: { color: c.text, fontSize: 26, lineHeight: 28, fontFamily: f.display, letterSpacing: 0.3 },
+  sessionTitle: { ...headline(26), color: c.text, letterSpacing: 0.3 },
   swapRow: { marginTop: 8 },
   aheadRow: { flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 12, borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth },
   aheadDate: { minWidth: 40, alignItems: "center" },

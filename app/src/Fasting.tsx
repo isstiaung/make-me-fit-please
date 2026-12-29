@@ -9,7 +9,7 @@ import { useDay } from "./DayContext";
 import { armFastAlarm, goalAt } from "./fastAlarm";
 import { fastProgress, hms } from "./fastMath";
 import { useSecondsSince } from "./clock";
-import { c, f } from "./theme";
+import { c, f, headline } from "./theme";
 import { Icon, LoadNotice, Tap } from "./ui";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
@@ -259,7 +259,7 @@ const s = StyleSheet.create({
   ringTime: { color: c.text, fontSize: 44, lineHeight: 48, fontFamily: f.display, fontVariant: ["tabular-nums"] },
   ringSub: { color: c.dim, fontSize: 13, fontFamily: f.medium, fontVariant: ["tabular-nums"] },
   ringPctSmall: { color: c.text, fontSize: 22, fontFamily: f.display },
-  compactTitle: { color: c.text, fontSize: 22, lineHeight: 26, fontFamily: f.display, fontVariant: ["tabular-nums"] },
+  compactTitle: { ...headline(22), color: c.text, fontVariant: ["tabular-nums"] },
   adjustRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   step: { minHeight: 40, minWidth: 56, borderRadius: 10, borderColor: c.line, borderWidth: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 8 },
   stepText: { color: c.text, fontSize: 14, fontFamily: f.semi },

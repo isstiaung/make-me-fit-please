@@ -16,7 +16,7 @@ import { noteRunning, running, setKey, useLiveWorkout } from "./liveWorkout";
 import { newId, waitingText } from "./outbox";
 import { clearRefused, flush, outbox, settled } from "./workoutSync";
 import { endSet, relabelRest, startRest, startSet, stopTimer, useRest, useTimer } from "./rest";
-import { c, f } from "./theme";
+import { c, f, headline } from "./theme";
 import { routinesChanged } from "./TrainTab";
 import { Icon, IconButton, Tap } from "./ui";
 import { useAction } from "./useAction";
@@ -956,7 +956,7 @@ const s = StyleSheet.create({
   emptyTitle: { color: c.text, fontSize: 30, fontFamily: f.display },
   focus: { paddingHorizontal: 16, paddingBottom: 48, gap: 12 },
   nameRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
-  name: { color: c.text, fontSize: 32, lineHeight: 34, fontFamily: f.display, letterSpacing: 0.3 },
+  name: { ...headline(32), color: c.text, letterSpacing: 0.3 },
   note: { color: c.text, fontSize: 15, lineHeight: 21, fontFamily: f.regular },
   aim: { color: c.accent, fontSize: 15, lineHeight: 21, fontFamily: f.semi },
   howToHead: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 32 },
@@ -1011,9 +1011,9 @@ const s = StyleSheet.create({
   listNum: { color: c.dim, fontSize: 18, fontFamily: f.display, width: 22, textAlign: "center" },
   listName: { color: c.text, fontSize: 18, fontFamily: f.bold },
   summary: { paddingTop: 4 },
-  doneTitle: { color: c.accent, fontSize: 44, lineHeight: 46, fontFamily: f.display },
+  doneTitle: { ...headline(44), color: c.accent },
   stats: { flexDirection: "row", gap: 28 },
-  statValue: { color: c.text, fontSize: 32, lineHeight: 34, fontFamily: f.display, fontVariant: ["tabular-nums"] },
+  statValue: { ...headline(32), color: c.text, fontVariant: ["tabular-nums"] },
   card: { backgroundColor: c.card, borderRadius: 22, padding: 16, gap: 12 },
   cardTitle: { color: c.dim, fontSize: 14, fontFamily: f.semi },
   record: { flexDirection: "row", alignItems: "center", gap: 12 },

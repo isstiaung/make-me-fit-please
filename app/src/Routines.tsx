@@ -7,7 +7,7 @@ import { api, type LibraryExercise, type Place, type PlannedExercise, type Plann
 import { ExerciseThumb } from "./ExerciseBits";
 import { EQUIPMENT_NAME, missingAt, PLACE_NAME, useLibrary } from "./exerciseLibrary";
 import { ExercisePicker } from "./ExercisePicker";
-import { c, f } from "./theme";
+import { c, f, headline } from "./theme";
 import { routinesChanged } from "./TrainTab";
 import { Icon, IconButton, LoadNotice, Tap } from "./ui";
 import { useAction } from "./useAction";
@@ -186,7 +186,7 @@ const r = StyleSheet.create({
   flex: { flex: 1 },
   faded: { opacity: 0.5 },
   headerRow: { flexDirection: "row", alignItems: "center", gap: 4, marginLeft: -8, marginBottom: 8 },
-  h1: { color: c.text, fontSize: 36, lineHeight: 38, fontFamily: f.display, letterSpacing: 0.3, flex: 1, paddingTop: 4 },
+  h1: { ...headline(36), color: c.text, letterSpacing: 0.3, flex: 1, paddingTop: 4 },
   wrap: { gap: 12 },
   dim: { color: c.dim, fontSize: 13, lineHeight: 18, fontFamily: f.regular },
   warn: { color: c.warn, fontSize: 13, lineHeight: 18, fontFamily: f.semi },

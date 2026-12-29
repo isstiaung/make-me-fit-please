@@ -11,7 +11,7 @@ import { ExerciseThumb } from "./ExerciseBits";
 import { PLACE_NAME, useLibrary } from "./exerciseLibrary";
 import { noteRunning, running } from "./liveWorkout";
 import { choosePlan, outbox, startExtra, startPlan } from "./workoutSync";
-import { c, f } from "./theme";
+import { c, f, headline } from "./theme";
 import { Icon, LoadNotice, Tap } from "./ui";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
@@ -306,7 +306,7 @@ const t = StyleSheet.create({
   dim: { color: c.dim, fontSize: 13, lineHeight: 18, fontFamily: f.regular },
   warn: { color: c.warn, fontSize: 13, lineHeight: 18, fontFamily: f.semi, marginTop: 2 },
   today: { gap: 10 },
-  title: { color: c.text, fontSize: 30, lineHeight: 32, fontFamily: f.display, letterSpacing: 0.3 },
+  title: { ...headline(30), color: c.text, letterSpacing: 0.3 },
   exList: { gap: 8, marginTop: 2 },
   exRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   exName: { color: c.text, fontSize: 15, fontFamily: f.semi },

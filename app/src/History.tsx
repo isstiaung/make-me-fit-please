@@ -8,7 +8,7 @@ import { BodyMap, ExercisePicture, HowTo, MuscleChips, musclesOf } from "./Exerc
 import { EQUIPMENT_NAME, KIND_NAME, useLibrary } from "./exerciseLibrary";
 import { ExerciseList } from "./ExercisePicker";
 import { fromKey } from "./dates";
-import { c, f } from "./theme";
+import { c, f, headline } from "./theme";
 import { Icon, IconButton, LoadNotice, Tap } from "./ui";
 import { useLoad } from "./useLoad";
 import { ShareWorkoutButton } from "./WorkoutShare";
@@ -323,11 +323,11 @@ const s = StyleSheet.create({
   flex: { flex: 1 },
   header: { gap: 10, paddingBottom: 4 },
   headerRow: { flexDirection: "row", alignItems: "center", gap: 4, marginLeft: -8 },
-  h1: { color: c.text, fontSize: 36, lineHeight: 38, fontFamily: f.display, letterSpacing: 0.3, flex: 1, paddingTop: 4 },
+  h1: { ...headline(36), color: c.text, letterSpacing: 0.3, flex: 1, paddingTop: 4 },
   dim: { color: c.dim, fontSize: 13, lineHeight: 18, fontFamily: f.regular },
   body: { color: c.text, fontSize: 15, lineHeight: 22, fontFamily: f.regular },
   strong: { color: c.text, fontSize: 15, fontFamily: f.semi },
-  section: { color: c.text, fontSize: 22, lineHeight: 24, fontFamily: f.display, letterSpacing: 0.3, marginTop: 22, marginBottom: 4 },
+  section: { ...headline(22), color: c.text, letterSpacing: 0.3, marginTop: 22, marginBottom: 4 },
   sectionCount: { color: c.dim, fontSize: 14, fontFamily: f.medium },
   row: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 12, borderBottomColor: c.line, borderBottomWidth: StyleSheet.hairlineWidth },
   rowValue: { color: c.text, fontSize: 18, fontFamily: f.display, fontVariant: ["tabular-nums"] },
@@ -344,7 +344,7 @@ const s = StyleSheet.create({
   },
   stats: { flexDirection: "row", gap: 24 },
   stat: { flexShrink: 1 },
-  statValue: { color: c.text, fontSize: 34, lineHeight: 36, fontFamily: f.display, fontVariant: ["tabular-nums"] },
+  statValue: { ...headline(34), color: c.text, fontVariant: ["tabular-nums"] },
   card: { backgroundColor: c.card, borderRadius: 22, padding: 18, gap: 10 },
   cardHead: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 28 },
   cardTitle: { color: c.dim, fontSize: 14, fontFamily: f.semi },
@@ -352,9 +352,9 @@ const s = StyleSheet.create({
   recordRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   recordText: { color: c.accent, fontSize: 13, fontFamily: f.semi, flex: 1 },
   setIndex: { color: c.dim, fontSize: 13, fontFamily: f.medium, width: 18, textAlign: "right", fontVariant: ["tabular-nums"] },
-  setText: { color: c.text, fontSize: 20, lineHeight: 24, fontFamily: f.display, fontVariant: ["tabular-nums"], letterSpacing: 0.3 },
+  setText: { ...headline(20), color: c.text, fontVariant: ["tabular-nums"], letterSpacing: 0.3 },
   lead: { gap: 2 },
-  huge: { color: c.accent, fontSize: 76, lineHeight: 78, fontFamily: f.display, fontVariant: ["tabular-nums"], paddingTop: 6 },
+  huge: { ...headline(76), color: c.accent, fontVariant: ["tabular-nums"], paddingTop: 6 },
   leadLine: { color: c.text, fontSize: 18, fontFamily: f.semi },
   chart: { height: CHART_HEIGHT + 12, justifyContent: "center" },
   plot: { height: CHART_HEIGHT, marginHorizontal: 6 },

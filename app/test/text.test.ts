@@ -35,6 +35,12 @@ describe("the app's words", () => {
     expect(files.flatMap((f) => wordsIn(f, readFileSync(new URL(f, SRC), "utf8")))).toEqual([]);
   });
 
+  it("say one set and several sets apart", () => {
+    expect([1, 4].map((n) => say.player.allSetsDone(n))).toEqual(["Set done", "All 4 sets done"]);
+    expect([1, 4].map((planned) => say.cards.sessionOfSets({ done: 0, planned }))).toEqual(["Session: 0 of 1 set.", "Session: 0 of 4 sets."]);
+    expect(say.profile.exercisesSets({ title: "Walk", exercises: 1, sets: 1 })).toBe("Walk: 1 exercise, 1 set");
+  });
+
   it("are noticed when they are not", () => {
     expect(wordsIn("x.tsx", "const x = <Text>Hello</Text>;")).toHaveLength(1);
     expect(wordsIn("x.ts", "const x = `${n} sets to go`; const y = 'one two';")).toHaveLength(2);

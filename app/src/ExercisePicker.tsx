@@ -8,7 +8,7 @@ import { api, type Equipment, type ExerciseKind, type LibraryExercise, type Musc
 import { ExerciseThumb } from "./ExerciseBits";
 import { addToLibrary, EQUIPMENT_LIST, EQUIPMENT_NAME, KIND_NAME, missingAt, MUSCLE_NAME, MUSCLES, musclesLine, PLACE_NAME, searchLibrary, useLibrary } from "./exerciseLibrary";
 import type { Load } from "./load";
-import { c, f } from "./theme";
+import { c, f, headline } from "./theme";
 import { Icon, IconButton, LoadNotice, Tap } from "./ui";
 import { useAction } from "./useAction";
 import { say } from "./text";
@@ -190,7 +190,7 @@ const p = StyleSheet.create({
   list: { paddingHorizontal: 16, paddingBottom: 48 },
   head: { gap: 10, paddingBottom: 8 },
   titleRow: { flexDirection: "row", alignItems: "center", gap: 6, marginLeft: -8 },
-  title: { color: c.text, fontSize: 30, lineHeight: 34, fontFamily: f.display, letterSpacing: 0.3, flex: 1 },
+  title: { ...headline(30), color: c.text, letterSpacing: 0.3, flex: 1 },
   search: { backgroundColor: c.card, borderColor: c.line, borderWidth: 1, borderRadius: 14, color: c.text, fontSize: 16, paddingHorizontal: 14, minHeight: 50, fontFamily: f.regular },
   chips: { gap: 8, paddingRight: 16 },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },

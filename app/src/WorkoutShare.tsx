@@ -10,7 +10,7 @@ import type { Workout } from "./api";
 import { bestSet, shareFacts } from "./shareFacts";
 import { describeSet } from "./chart";
 import { longDate } from "./dates";
-import { c, f } from "./theme";
+import { c, f, headline } from "./theme";
 import { Icon, IconButton, Tap } from "./ui";
 import { useAction } from "./useAction";
 import { say } from "./text";
@@ -132,13 +132,13 @@ function Picture({ workout, photo, elapsedMinutes, scale }: { workout: Workout; 
           <Text style={[s.when, { fontSize: z(12) }]}>{longDate(workout.date)}</Text>
         </View>
         <View style={s.flex} />
-        <Text style={[s.title, { fontSize: z(34), lineHeight: z(36) }]} numberOfLines={2}>
+        <Text style={[s.title, { fontSize: z(34), lineHeight: z(headline(34).lineHeight) }]} numberOfLines={2}>
           {workout.title}
         </Text>
         <View style={[s.facts, { gap: z(18), marginTop: z(10) }]}>
           {facts.map((x) => (
             <View key={x.label}>
-              <Text style={[s.factValue, { fontSize: z(26), lineHeight: z(28) }]}>{x.value}</Text>
+              <Text style={[s.factValue, { fontSize: z(26), lineHeight: z(headline(26).lineHeight) }]}>{x.value}</Text>
               <Text style={[s.factLabel, { fontSize: z(11) }]}>{x.label}</Text>
             </View>
           ))}

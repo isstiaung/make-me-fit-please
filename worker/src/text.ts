@@ -183,7 +183,7 @@ export const say = {
     sinceTheStart: (change: string) => `${change} since the start`,
     noWeighIn: "No weigh-in",
     protein: ({ eaten, target }: { eaten: number; target: number }) => `Protein ${eaten}/${target}g`,
-    sets: ({ done, planned }: { done: number; planned: number }) => `${done}/${planned} sets`,
+    sets: ({ done, planned }: { done: number; planned: number }) => `${done}/${planned} ${planned === 1 ? "set" : "sets"}`,
     nothingExpected: "Nothing expected",
     noSessionPlanned: "No session planned",
     habits: ({ done, total }: { done: number; total: number }) => `Habits ${done}/${total}`,

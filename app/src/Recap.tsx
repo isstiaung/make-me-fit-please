@@ -7,7 +7,7 @@ import { duration } from "./clock";
 import { api, type Recap as Data } from "./api";
 import { describeSet } from "./chart";
 import { fromKey } from "./dates";
-import { c, f } from "./theme";
+import { c, f, headline } from "./theme";
 import { Icon, LoadNotice, Tap } from "./ui";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
@@ -113,7 +113,7 @@ const s = StyleSheet.create({
   cardTitle: { color: c.dim, fontSize: 14, fontFamily: f.semi },
   picture: { backgroundColor: c.bg, borderRadius: 18, padding: 22, gap: 14 },
   week: { color: c.dim, fontSize: 14, fontFamily: f.semi },
-  hero: { color: c.accent, fontSize: 64, lineHeight: 64, fontFamily: f.display, fontVariant: ["tabular-nums"], paddingTop: 4 },
+  hero: { ...headline(64), color: c.accent, fontVariant: ["tabular-nums"], paddingTop: 4 },
   heroOf: { color: c.text, fontSize: 40, fontFamily: f.display },
   heroLabel: { color: c.text, fontSize: 18, fontFamily: f.semi },
   days: { flexDirection: "row", justifyContent: "space-between" },
@@ -126,7 +126,7 @@ const s = StyleSheet.create({
   discPractice: { borderStyle: "dashed" },
   facts: { flexDirection: "row", flexWrap: "wrap", rowGap: 12 },
   fact: { width: "50%" },
-  factValue: { color: c.text, fontSize: 34, lineHeight: 36, fontFamily: f.display, fontVariant: ["tabular-nums"] },
+  factValue: { ...headline(34), color: c.text, fontVariant: ["tabular-nums"] },
   factLabel: { color: c.dim, fontSize: 13, fontFamily: f.regular },
   empty: { color: c.dim, fontSize: 15, fontFamily: f.regular },
   record: { flexDirection: "row", alignItems: "center", gap: 8 },

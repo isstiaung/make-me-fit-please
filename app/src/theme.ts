@@ -36,3 +36,10 @@ export const f = {
   display: "BigShoulders_800ExtraBold",
   displayMedium: "BigShoulders_600SemiBold",
 };
+
+/**
+ * Big Shoulders at a size, for anything with letters in it. Its g, j, p, q and y hang a fifth of the
+ * size below the line, and Android cuts off what does not fit in the line height, so a tighter one
+ * slices them. Only digits, as in a timer, may sit closer.
+ */
+export const headline = (size: number) => ({ fontFamily: f.display, fontSize: size, lineHeight: Math.ceil(size * 1.2) });
