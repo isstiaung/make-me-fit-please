@@ -120,7 +120,8 @@ is one), and Android code of our own in `app/modules`.
 - **Tabs sleep under a page** (`Activity` in `App.tsx`): their state is kept and their effects stop, then
   run again. An effect in a tab must be safe to run twice.
 - In the app: `Tap` for anything pressable (`flat` when it runs from edge to edge), `useAction` for a button that waits, `useLoad` for a screen
-  that loads, and a font family from `theme.ts`, never `fontWeight`.
+  that loads, and a font family from `theme.ts`, never `fontWeight`. Big text with letters in it uses
+  `headline(size)`, which leaves room for the tails of g and y.
 
 ## Seeing how screens cope
 

@@ -20,15 +20,24 @@ export type Minimum = {
   blockedBy: string | null;
 };
 
+/**
+ * Emergency floors left in this day's week. The backend counts the week's other days, so a day closed
+ * as a floor takes one off here. A practice day, before the program starts, uses none.
+ */
+export function floorsLeft(day: Day): number {
+  const own = day.day_type === "floor" && day.standing.started ? 1 : 0;
+  return Math.max(0, day.max_floors_per_week - day.standing.floors_this_week - own);
+}
+
 export function minimum(day: Day, isToday: boolean, hour = 24): Minimum {
   const floor = day.close_options.find((o) => o.type === "floor");
-  const floorsLeft = Math.max(0, day.max_floors_per_week - day.standing.floors_this_week);
+  const left = floorsLeft(day);
   return {
-    offered: isToday && !day.day_type && !day.locked && floorsLeft > 0 && minimumTime(day, hour),
+    offered: isToday && !day.day_type && !day.locked && left > 0 && minimumTime(day, hour),
     weighed: day.weight_kg != null,
     ticks: day.checklist.filter((i) => i.done).length,
     ticksNeeded: day.floor_ticks,
-    floorsLeft,
+    floorsLeft: left,
     canClose: !!floor?.allowed,
     blockedBy: floor?.blocked_by ?? null,
   };

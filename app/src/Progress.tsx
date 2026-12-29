@@ -16,7 +16,7 @@ import { Photos } from "./Photos";
 import { RecapCard } from "./Recap";
 import { money } from "./money";
 import { sendOnWhatsApp } from "./share";
-import { c, f } from "./theme";
+import { c, f, headline } from "./theme";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
 import { LoadNotice, Tap, WeekStrip } from "./ui";
@@ -408,7 +408,7 @@ function ReviewCard({ data, onWrite }: { data: Data; onWrite: () => Promise<bool
 const s = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 48, gap: 12 },
   flex: { flex: 1 },
-  h1: { color: c.text, fontSize: 44, lineHeight: 46, fontFamily: f.display, letterSpacing: 0.3, paddingTop: 4, paddingBottom: 8 },
+  h1: { ...headline(44), color: c.text, letterSpacing: 0.3, paddingTop: 4, paddingBottom: 8 },
   loading: { marginTop: 48 },
   card: { backgroundColor: c.card, borderRadius: 22, padding: 18, gap: 10 },
   cardTitle: { color: c.dim, fontSize: 14, fontFamily: f.semi },
@@ -419,7 +419,7 @@ const s = StyleSheet.create({
   focus: { color: c.accent, fontSize: 15, lineHeight: 22, fontFamily: f.semi },
   warn: { color: c.warn },
   big: { color: c.text, fontSize: 68, lineHeight: 68, fontVariant: ["tabular-nums"], fontFamily: f.display },
-  mid: { color: c.text, fontSize: 38, lineHeight: 40, fontVariant: ["tabular-nums"], fontFamily: f.display, letterSpacing: 0.3 },
+  mid: { ...headline(38), color: c.text, fontVariant: ["tabular-nums"], letterSpacing: 0.3 },
   unit: { color: c.dim, fontSize: 15, fontFamily: f.medium },
   right: { alignItems: "flex-end", flexShrink: 1 },
   rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end", gap: 12 },
@@ -458,7 +458,7 @@ const s = StyleSheet.create({
   off: { backgroundColor: c.line },
   busy: { opacity: 0.5 },
   reached: { borderColor: c.accent, borderWidth: 2 },
-  reachedTitle: { color: c.accent, fontSize: 38, lineHeight: 40, fontFamily: f.display, letterSpacing: 0.3 },
+  reachedTitle: { ...headline(38), color: c.accent, letterSpacing: 0.3 },
   offText: { color: c.dim },
   ghost: {
     borderColor: c.line,

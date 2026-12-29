@@ -3,7 +3,7 @@ import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native
 import { api, type ProfileData } from "./api";
 import { describeSet } from "./chart";
 import { fromKey } from "./dates";
-import { c, f } from "./theme";
+import { c, f, headline } from "./theme";
 import { useLoad } from "./useLoad";
 import { Icon, IconButton, LoadNotice, Tap } from "./ui";
 import { bodyWeight, volume } from "./units";
@@ -329,7 +329,7 @@ function Recent({ data, openWorkout, openWorkouts }: { data: ProfileData } & Pic
 const s = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 48, gap: 12 },
   flex: { flex: 1 },
-  h1: { color: c.text, fontSize: 44, lineHeight: 46, fontFamily: f.display, letterSpacing: 0.3, paddingTop: 4 },
+  h1: { ...headline(44), color: c.text, letterSpacing: 0.3, paddingTop: 4 },
   loading: { marginTop: 48 },
   lead: { paddingVertical: 4, gap: 2 },
   huge: { color: c.accent, fontSize: 112, lineHeight: 108, fontFamily: f.display, fontVariant: ["tabular-nums"], paddingTop: 8 },
@@ -338,14 +338,14 @@ const s = StyleSheet.create({
   warn: { color: c.warn },
   stats: { flexDirection: "row", gap: 20, marginTop: 14, marginBottom: 8 },
   stat: { flexShrink: 1 },
-  statValue: { color: c.text, fontSize: 34, lineHeight: 36, fontFamily: f.display, fontVariant: ["tabular-nums"] },
+  statValue: { ...headline(34), color: c.text, fontVariant: ["tabular-nums"] },
   dim: { color: c.dim, fontSize: 13, lineHeight: 18, fontFamily: f.regular },
   strong: { color: c.text, fontSize: 15, fontFamily: f.semi },
   card: { backgroundColor: c.card, borderRadius: 22, padding: 18, gap: 12 },
   cardTitle: { color: c.dim, fontSize: 14, fontFamily: f.semi },
   rule: { height: StyleSheet.hairlineWidth, backgroundColor: c.line, marginVertical: 4 },
   calHead: { flexDirection: "row", alignItems: "center" },
-  calTitle: { color: c.text, fontSize: 28, lineHeight: 30, fontFamily: f.display, flex: 1, letterSpacing: 0.3 },
+  calTitle: { ...headline(28), color: c.text, flex: 1, letterSpacing: 0.3 },
   grid: { flexDirection: "row", flexWrap: "wrap" },
   cell: { width: `${100 / 7}%`, alignItems: "center", paddingVertical: 4, gap: 3 },
   weekday: { color: c.dim, fontSize: 12, fontFamily: f.medium, textAlign: "center" },

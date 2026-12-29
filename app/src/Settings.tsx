@@ -7,7 +7,7 @@ import { openAppSettings, setPhoneAlarm } from "./alarm";
 import { useDay } from "./DayContext";
 import { fromKey, shift, todayKey, toKey } from "./dates";
 import { EQUIPMENT_LIST, EQUIPMENT_NAME, loadLibrary } from "./exerciseLibrary";
-import { c, f } from "./theme";
+import { c, f, headline } from "./theme";
 import { readPaste } from "./address";
 import { Scanner } from "./Scanner";
 import { ToldList, voiceShown, voiceToSave } from "./CoachSettings";
@@ -1298,7 +1298,7 @@ const s = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", paddingVertical: 8 },
   back: { color: c.text, fontSize: 34, paddingHorizontal: 12, lineHeight: 38, fontFamily: f.regular },
   backSpace: { width: 44 },
-  h1: { color: c.text, fontSize: 44, lineHeight: 46, fontFamily: f.display, letterSpacing: 0.3, flex: 1 },
+  h1: { ...headline(44), color: c.text, letterSpacing: 0.3, flex: 1 },
   loading: { marginTop: 48 },
   card: { backgroundColor: c.card, borderRadius: 22, padding: 18, gap: 10 },
   cardTitle: { color: c.dim, fontSize: 14, fontFamily: f.semi },

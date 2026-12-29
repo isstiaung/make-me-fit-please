@@ -5,6 +5,9 @@
 // Not here: the starter foods (foods.ts), exercises and their instructions, and anything the server
 // says, which has a file like this of its own (worker/src/text.ts).
 
+/** "1 set", "3 sets". */
+const setCount = (n: number) => `${n} ${n === 1 ? "set" : "sets"}`;
+
 export const say = {
   common: {
     today: "Today",
@@ -52,7 +55,7 @@ export const say = {
 
   analytics: {
     sets: "Sets",
-    sets2: (n: number) => `${n} sets`,
+    sets2: (n: number) => setCount(n),
     workouts: "Workouts",
     n: (n: number) => `${n} ${n === 1 ? "workout" : "workouts"}`,
     minutes: "Minutes",
@@ -62,7 +65,7 @@ export const say = {
     musclesWorked: "Muscles worked",
     lastDays: (sp: "7" | "30") => `Last ${sp} days`,
     noSetsInTheLast: (span: "7" | "30") => `No sets in the last ${span} days.`,
-    sets3: ({ muscleName, sets }: { muscleName: string; sets: string }) => `${muscleName}: ${sets} sets`,
+    sets3: ({ muscleName, sets }: { muscleName: string; sets: string }) => `${muscleName}: ${sets} ${sets === "1" ? "set" : "sets"}`,
     aSetCountsInFull: "A set counts in full for the muscles an exercise mainly works and as half for the ones it works less. Warm-up sets don't count.",
     eachWeekThisWeek: ({ title, unit }: { title: string; unit: string }) => `${title} each week. This week ${unit}.`,
     thisWeek: (average: string | null) => `This week${average ? `. Weekly average before it: ${average}` : ""}`,
@@ -158,7 +161,7 @@ export const say = {
     travellingOrAwaySoNothing: ({ date, type, left }: { date: string; type: string; left: number }) => `${date}: ${type}. Travelling or away, so nothing was expected. ${left} left this month.`,
     weight: ({ weight, average }: { weight: string; average: string | null }) => `Weight ${weight}${average ? ` (7-day average ${average})` : ""}.`,
     proteinGKcal: ({ proteinG, proteinG2, kcal }: { proteinG: number; proteinG2: number; kcal: number }) => `Protein ${proteinG}/${proteinG2}g, ${kcal} kcal.`,
-    sessionOfSets: ({ done, planned }: { done: number; planned: number }) => `Session: ${done} of ${planned} sets.`,
+    sessionOfSets: ({ done, planned }: { done: number; planned: number }) => `Session: ${done} of ${setCount(planned)}.`,
     dayInARow: (streak: number) => `${streak} day${streak === 1 ? "" : "s"} in a row.`,
     dayOffToday: "Day off today",
     kitUntil: ({ kit, until }: { kit: string; until: string | null }) => `${kit}${until ? ` until ${until}` : ""}`,
@@ -438,7 +441,7 @@ export const say = {
     walk: "Walk",
     restDay30MinutesOr: "Rest day, 30 minutes or your step target",
     keepTraining: "Keep training",
-    ofSetsDone: ({ title, done, planned }: { title: string; done: number; planned: number }) => `${title}, ${done} of ${planned} sets done`,
+    ofSetsDone: ({ title, done, planned }: { title: string; done: number; planned: number }) => `${title}, ${done} of ${setCount(planned)} done`,
     train: (split: string) => `Train: ${split}`,
     pickFullLightOrFloor: "Pick full, light or floor below",
     gProtein: (left: number) => `${left}g protein`,
@@ -530,7 +533,7 @@ export const say = {
     notDiscarded: "Not discarded",
     minimiseTheWorkout: "Minimise the workout",
     notStarted: "Not started",
-    ofSets: ({ sets, totalSets }: { sets: number; totalSets: number }) => `  ·  ${sets} of ${totalSets} sets`,
+    ofSets: ({ sets, totalSets }: { sets: number; totalSets: number }) => `  ·  ${sets} of ${setCount(totalSets)}`,
     fullDayReached: "  ·  full day reached",
     forAFullDay: (neededForFull: number) => `  ·  ${neededForFull} for a full day`,
     allExercises: "All exercises",
@@ -550,7 +553,7 @@ export const say = {
     ofText: ({ sets, target, restSeconds, restSeconds2 }: { sets: number; target: string; restSeconds: number; restSeconds2: string }) => `${sets} ${sets === 1 ? "set" : "sets"} of ${target}${restSeconds ? `, rest ${restSeconds2}` : ""}`,
     change: (name: string) => `Change ${name}`,
     lastTime: ({ date, sets }: { date: string; sets: string }) => `Last time, ${date}: ${sets}`,
-    allSetsDone: (sets: number) => `All ${sets} sets done`,
+    allSetsDone: (sets: number) => (sets === 1 ? "Set done" : `All ${sets} sets done`),
     hideHowTo: "Hide how to",
     howToDoIt: "How to do it",
     set2: "Set",
@@ -589,15 +592,15 @@ export const say = {
     cancelTheTimer: "Cancel the timer",
     less: (label: string) => `Less ${label}`,
     more: (label: string) => `More ${label}`,
-    ofSets2: ({ done, sets, logged, logged2 }: { done: number; sets: number; logged: number; logged2: string }) => `${done} of ${sets} sets${logged ? `: ${logged2}` : ""}`,
+    ofSets2: ({ done, sets, logged, logged2 }: { done: number; sets: number; logged: number; logged2: string }) => `${done} of ${setCount(sets)}${logged ? `: ${logged2}` : ""}`,
     moveUp2: (name: string) => `Move ${name} up`,
     moveDown2: (name: string) => `Move ${name} down`,
     nowMatchesThisWorkout: (routineTitle: null | string) => `${routineTitle} now matches this workout.`,
     savedAsItIsIn: (title: string) => `Saved as ${title}. It is in your routines on the Train tab.`,
     workoutDone: "Workout done",
     time: "time",
-    setsEnoughForAFull: (done: number) => `${done} sets: enough for a full day.`,
-    ofTheSetsAFull: ({ done, neededForFull }: { done: number; neededForFull: number }) => `${done} of the ${neededForFull} sets a full day needs.`,
+    setsEnoughForAFull: (done: number) => `${setCount(done)}: enough for a full day.`,
+    ofTheSetsAFull: ({ done, neededForFull }: { done: number; neededForFull: number }) => `${done} of the ${setCount(neededForFull)} a full day needs.`,
     yourBestEverItWas: (before: string) => `Your best ever. It was ${before}.`,
     musclesWorked: "Muscles worked",
     keepItForNextTime: "Keep it for next time",
@@ -627,7 +630,7 @@ export const say = {
     previousMonth: "Previous month",
     nextMonth: "Next month",
     calendarDay: ({ date, status, workout }: { date: string; status: "off" | "open" | "future" | "practice" | "late" | "kept" | "miss"; workout: string | undefined }) => `${date}, ${status === "off" ? "day off" : status}${workout ? `, ${workout}` : ""}`,
-    exercisesSets: ({ title, exercises, sets }: { title: string; exercises: number; sets: number }) => `${title}: ${exercises} exercises, ${sets} sets`,
+    exercisesSets: ({ title, exercises, sets }: { title: string; exercises: number; sets: number }) => `${title}: ${exercises} exercise${exercises === 1 ? "" : "s"}, ${setCount(sets)}`,
     noWorkoutRecorded: "No workout recorded",
     weighed: (weight: string) => `. Weighed ${weight}`,
     seeThisWorkoutSetBy: "See this workout, set by set",
@@ -800,7 +803,7 @@ export const say = {
     targetHit: "Target hit",
     leftTodayAndWeek: ({ kcalLeft, kcalLeft2, weekNote }: { kcalLeft: number; kcalLeft2: number; weekNote: string }) => `${kcalLeft >= 0 ? `${kcalLeft.toLocaleString()} left today.` : `${kcalLeft2.toLocaleString()} over today; the rest of the week absorbs it.`}${weekNote}`,
     session: "Session",
-    sets: ({ done, planned }: { done: number; planned: number }) => `${done} / ${planned} sets`,
+    sets: ({ done, planned }: { done: number; planned: number }) => `${done} / ${setCount(planned)}`,
     noPlan: "No plan",
     connectYourWatch: "Connect your watch",
     bringsInSleepAndSteps: "Brings in sleep and steps from your watch, so you never type them.",
@@ -1177,7 +1180,7 @@ export const say = {
   trainTab: {
     aboutMinutes: ({ placeName, minutes, planned }: { placeName: string; minutes: number; planned: number }) => `${placeName}, about ${minutes} minutes${planned ? `, ${planned} ${planned === 1 ? "set" : "sets"}` : ""}`,
     fittedToWhatYouHave: ({ kit, until }: { kit: string; until: string | null }) => `Fitted to what you have right now (${kit})${until ? `, until ${until}` : ""}. Change it in Away, on Home.`,
-    doneOfSets: ({ duration, done, planned, neededForFull }: { duration: string; done: number; planned: number; neededForFull: number }) => `Done: ${duration}, ${done} of ${planned} sets${done >= neededForFull ? ", enough for a full day" : ""}`,
+    doneOfSets: ({ duration, done, planned, neededForFull }: { duration: string; done: number; planned: number; neededForFull: number }) => `Done: ${duration}, ${done} of ${setCount(planned)}${done >= neededForFull ? ", enough for a full day" : ""}`,
     starting: "Starting",
     startWorkout: "Start workout",
     backToTheWorkout: "Back to the workout",

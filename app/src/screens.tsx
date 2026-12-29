@@ -38,7 +38,7 @@ import { FastingCard } from "./Fasting";
 import { SupplementsCard } from "./SupplementsCard";
 import { Extras, Routines, TrainLinksCard, useRunningFromDay, type TrainLinks } from "./TrainTab";
 import { nextStep } from "./next";
-import { c, f } from "./theme";
+import { c, f, headline } from "./theme";
 import { useReducedMotion } from "./motion";
 import { Icon, IconButton, Meter, WeekStrip, Tap } from "./ui";
 import { say } from "./text";
@@ -395,13 +395,13 @@ export function EatScreen() {
 
 const h = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", paddingTop: 4, paddingBottom: 8 },
-  title: { color: c.text, fontSize: 44, lineHeight: 46, fontFamily: f.display, letterSpacing: 0.3 },
+  title: { ...headline(44), color: c.text, letterSpacing: 0.3 },
   date: { color: c.dim, fontSize: 14, fontFamily: f.medium },
   strip: { gap: 10, alignItems: "stretch", paddingBottom: 4 },
   hero: { flexDirection: "row", alignItems: "center", gap: 12, paddingTop: 12, paddingBottom: 16 },
   heroLabel: { color: c.accent, fontSize: 15, fontFamily: f.bold },
   // The line height leaves room for descenders, so the headline never runs into what is below it.
-  heroText: { color: c.text, fontSize: 60, lineHeight: 68, fontFamily: f.display, letterSpacing: 0.2 },
+  heroText: { ...headline(60), color: c.text, letterSpacing: 0.2 },
   heroDetail: { color: c.dim, fontSize: 15, lineHeight: 20, fontFamily: f.medium },
   sheet: { gap: 0, paddingVertical: 6 },
   sunday: { flexDirection: "row", alignItems: "center", gap: 12, borderColor: c.accent, borderWidth: 1 },

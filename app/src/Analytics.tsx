@@ -7,7 +7,7 @@ import { api, type Analytics, type Muscle } from "./api";
 import { fromKey } from "./dates";
 import { BodyMap, levelsFrom } from "./ExerciseBits";
 import { MUSCLE_NAME } from "./exerciseLibrary";
-import { c, f } from "./theme";
+import { c, f, headline } from "./theme";
 import { IconButton, LoadNotice, Tap } from "./ui";
 import { useLoad } from "./useLoad";
 import { volume } from "./units";
@@ -146,7 +146,7 @@ function MuscleWeeks({ data }: { data: Analytics }) {
 const a = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 60, gap: 12 },
   headerRow: { flexDirection: "row", alignItems: "center", gap: 4, marginLeft: -8 },
-  h1: { color: c.text, fontSize: 36, lineHeight: 38, fontFamily: f.display, letterSpacing: 0.3, flex: 1, paddingTop: 4 },
+  h1: { ...headline(36), color: c.text, letterSpacing: 0.3, flex: 1, paddingTop: 4 },
   dim: { color: c.dim, fontSize: 13, lineHeight: 18, fontFamily: f.regular },
   card: { backgroundColor: c.card, borderRadius: 22, padding: 18, gap: 12 },
   cardTitle: { color: c.text, fontSize: 22, fontFamily: f.display, letterSpacing: 0.3 },
@@ -160,7 +160,7 @@ const a = StyleSheet.create({
   track: { flex: 1, height: 10, borderRadius: 5, backgroundColor: c.bg, overflow: "hidden" },
   fill: { height: 10, borderRadius: 5, backgroundColor: c.accent },
   barValue: { color: c.text, fontSize: 15, fontFamily: f.display, width: 36, textAlign: "right", fontVariant: ["tabular-nums"] },
-  big: { color: c.accent, fontSize: 44, lineHeight: 48, fontFamily: f.display, fontVariant: ["tabular-nums"] },
+  big: { ...headline(44), color: c.accent, fontVariant: ["tabular-nums"] },
   columns: { flexDirection: "row", alignItems: "flex-end", gap: 6, height: 120, marginTop: 12 },
   column: { flex: 1, height: "100%", justifyContent: "flex-end", backgroundColor: c.bg, borderRadius: 6, overflow: "hidden" },
   columnFill: { backgroundColor: c.accentMid, borderRadius: 6 },
