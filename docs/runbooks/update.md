@@ -28,7 +28,7 @@ Download the new `make-me-fit-please.apk` from the [latest release](https://gith
 
 The copy made before an update is a `.sql` file of the whole database, for when something has gone badly wrong. It goes into a new, empty database:
 
-1. `npx wrangler d1 create make-me-fit-2`. It prints the new database's id.
+1. `npx wrangler d1 create make-me-fit-2`. It prints the new database's id. If it offers to add the database to `wrangler.jsonc`, say no: a changed file there stops later updates.
 2. `npx wrangler d1 execute make-me-fit-2 --remote --file backups/<the file>.sql`
 3. In `server.json`, change `database_name` and `database_id` to the new ones.
 4. `npm run deploy`.
