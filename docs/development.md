@@ -25,10 +25,13 @@ flowchart LR
 |---|---|
 | `index.ts` | The routes for a day, the partner page, and the night's work |
 | `clock.ts` | What day it is, in the person's time zone |
+| `text.ts` | Every word the server says to a person |
 | `config.ts` | Every setting and its default |
+| `units.ts` | Kilograms or pounds in everything the server writes |
 | `settings.ts` | Checking and saving settings, first-time setup |
 | `status.ts`, `streak.ts`, `stake.ts` | Day status, closing, the streak, fines |
 | `targets.ts` | Starting targets, and the limits nothing goes past |
+| `starters.ts` | The plans to start from, and switching between them |
 | `plan.ts`, `progression.ts`, `swaps.ts` | Which session is next, how it steps up, and stand-ins for missing equipment |
 | `workouts.ts`, `workoutRoutes.ts` | Changing a workout while it is being done |
 | `history.ts`, `records.ts`, `analytics.ts` | Past workouts, personal records, sets per muscle |
@@ -49,14 +52,16 @@ two together (`scripts/config.mjs`).
 
 | File in `app/src` | What it does |
 |---|---|
-| `Welcome.tsx`, `connection.ts` | The first screens, and which server this phone uses |
+| `text.ts` | Every word the app shows |
+| `units.ts` | Kilograms or pounds, for showing and for typing in |
+| `Welcome.tsx`, `Scanner.tsx`, `connection.ts` | The first screens, reading the code setup draws, and which server this phone uses |
 | `day.ts`, `DayContext.tsx` | The day on screen, shared by every tab: what is stored, what is still being saved, what went wrong |
 | `useLoad.ts`, `load.ts` | Loading everything else, with one way to wait, fail and try again |
 | `screens.tsx`, `cards.tsx` | Home, Train and Eat, and the cards on them |
 | `Player.tsx`, `workoutSync.ts`, `outbox.ts` | The workout screen, and keeping changes until they are sent |
 | `timer.ts`, `rest.ts`, `clock.ts` | The set clock and the rest between sets, and clocks that redraw only themselves |
 | `Progress.tsx`, `Profile.tsx`, `History.tsx`, `Analytics.tsx` | Progress and past training |
-| `Settings.tsx` | Settings, and the Away page |
+| `Settings.tsx`, `CoachSettings.tsx` | Settings, and the Away page |
 | `notifications.ts`, `supplementReminders.ts`, `cadence.ts` | What rings, and when |
 | `nav.ts`, `links.ts` | Moving between screens, and where a tapped reminder leads |
 | `theme.ts`, `ui.tsx` | Colours, fonts and shared parts |
@@ -69,6 +74,16 @@ is one).
 
 - **The server decides and the app shows.** The app never works out a status, a streak or a target
   again.
+- **Words live in one file on each side**, `app/src/text.ts` and `worker/src/text.ts`, and the code asks for
+  them by name: `say.settings.saveTheOrder`. A sentence with a number in it is a small function there, so
+  one and many can be worded apart. A test fails when a screen or an answer has words of its own. Not in
+  them: plans, exercises, what the coach is told, and the setup commands.
+- **Everything is stored in kilograms, centimetres and kilometres.** Turn it into words with `units.ts`,
+  on both sides, and never write "kg" yourself.
+- **A request has very little time.** Cloudflare's free plan allows 10 ms of work for each one, not
+  counting waiting. So a route uses the settings already loaded for it (`c.get("cfg")`), sends its
+  database statements in one `batch`, picks the fields it needs out of stored JSON in SQL, and leaves out
+  years it does not show. What `Config.get` returns is shared: never change it.
 - **Settings are versioned by date.** `Config.get(key, date)` gives what was in force that day, so the
   past is judged by the rules it had. Rules change on Mondays; foods and targets the next day.
 - **Every route that changes a day** refuses a locked one (`isLocked`). If it changes what a closed day
@@ -76,7 +91,7 @@ is one).
 - **The night's work** (`nightly`) must be safe to run twice, and one job failing must not stop the
   others.
 - **A new table** goes in `BACKUP_TABLES` or in the test's list of exceptions. A test fails otherwise.
-- **Every session in the starter plan** must be doable with no equipment. A test checks it.
+- **Every session in the home plan** must be doable with no equipment. A test checks it.
 - **Database changes only add** within a major version, so the last release still works with an updated
   database. One new file in `worker/migrations` per change.
 - **Changes to a workout** go through `workoutSync.ts`, never straight to the API, so they keep their

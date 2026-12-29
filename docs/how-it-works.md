@@ -34,15 +34,34 @@ off leaves it where it was.
 
 ## The plan
 
-Eight sessions in a fixed order, two weeks' worth, laid onto your training days. Other days are a walk.
+Sessions in a fixed order, laid onto your training days. Other days are a walk. You pick one to start
+from, and can switch later in **Settings, Training plan, Other plans**:
+
+| Plan | What it is | Days a week |
+|---|---|---|
+| At home, with dumbbells | Strength at home, turn about with easy runs | 4 |
+| No equipment | The same, using your bodyweight | 4 |
+| Gym | Barbell strength: squat, bench, row, deadlift, press | 3 |
+| Running first | From one minute at a time to half an hour in one go, over ten weeks, with one strength day | 4 |
+| Start empty | Build your own, or bring routines from Hevy | You choose |
 
 - A session you do not do moves to the next training day.
 - Training on a rest day pulls the rest forward.
 - Each time through the order, main exercises gain sets and runs get longer.
 - When every set of a lift reaches the top of its range, the app suggests a little more weight.
+- Switching plans keeps every routine you have, with your changes. Only the order is new.
+- You can change the days and the order yourself, and put your own routines in it.
 
 At setup, anything you lack the equipment for is replaced for good. While you are **away**, the same
 swaps are made until the date you give.
+
+## Kilograms or pounds
+
+Your choice, in **Settings, About you**. It covers your weight, your lifts, your measurements and your
+runs, on your phone, on the partner page and in what the coach writes. Everything is stored in
+kilograms and centimetres, so switching changes nothing you have recorded and can be undone.
+
+In pounds, a barbell goes up 5 lb at a time and dumbbells 2.5 lb.
 
 ## Food
 

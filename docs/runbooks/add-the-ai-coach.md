@@ -60,7 +60,13 @@ What you wrote in **Settings, What the coach knows**, and your last days: weight
 
 All of that goes to the provider you chose. Read what they do with it before you pick one: some free plans use what you send to train their models.
 
-To change how it talks to you, write that in **Right now** on the same page, such as "go easier on me this month".
+**Settings, What the coach knows, Everything the coach is told** shows it all, word for word.
+
+## Change how it talks
+
+It is blunt until you say otherwise. In **Settings, What the coach knows, How the coach talks**, write how you want it: gentler, funnier, shorter, in another language. **Put the usual voice back** undoes it.
+
+This changes how it sounds, never the rules or the limits on your targets. For something that passes, such as "go easier on me this month", use **Right now** on the same page.
 
 ## It did not work
 

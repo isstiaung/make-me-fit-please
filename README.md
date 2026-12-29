@@ -29,9 +29,9 @@ download, but you can [build one yourself](docs/runbooks/build-for-iphone.md), w
 
 ## What it does
 
-- **A plan that fits what you have.** Strength at home alternating with easy runs, starting gently and
-  adding a little every two weeks. Every session has a version that needs no equipment. Going away
-  without your weights? Say so, and the sessions change until you are back.
+- **A plan that fits what you have.** Start with one for home, for no equipment, for the gym or for
+  running, or build your own. They start gently and add a little as you go. Going away without your
+  weights? Say so, and the sessions change until you are back.
 - **Four kinds of day.** Full, light, an emergency floor for bad days, and a day off for travel. See
   [how it works](docs/how-it-works.md).
 - **Workouts, set by set,** with pictures, rest timers, records and charts. About 1,100 exercises. Sets
@@ -47,7 +47,9 @@ download, but you can [build one yourself](docs/runbooks/build-for-iphone.md), w
 All off until you switch them on.
 
 - **An AI coach,** with your own key from Claude, OpenAI, Gemini, Grok, OpenRouter, Amazon Bedrock or
-  another provider: a blunt note each morning, food estimated from a sentence or a photo, and a written weekly review that adjusts your targets inside safe limits.
+  another provider: a note each morning, food estimated from a
+  sentence or a photo, and a written weekly review that adjusts your targets inside safe limits. It is
+  blunt until you tell it how to talk, and the app shows you everything it is told.
 - **A page for a partner** who holds you to it: your streak, weight and last two weeks,
   behind a private link and a PIN.
 - **Fines** for the second miss in a row, if money motivates you. The app only counts; it never moves
@@ -59,8 +61,8 @@ All off until you switch them on.
 
 1. **[Set up your server](docs/runbooks/set-up-your-server.md).** One command. About ten minutes.
 2. **[Install the app](docs/runbooks/install-the-app.md)** from the
-   [latest release](https://github.com/isstiaung/make-me-fit-please/releases/latest) and type in the two
-   values setup printed.
+   [latest release](https://github.com/isstiaung/make-me-fit-please/releases/latest) and scan the code
+   setup drew.
 3. **[Your first day](docs/runbooks/your-first-day.md).**
 
 [All the guides](docs/runbooks/README.md) cover the AI coach, partner page, backups, updates, a lost
@@ -80,13 +82,13 @@ certificate's SHA-256 is
 
 | | |
 |---|---|
-| Cloudflare Workers Paid | $5 a month. It has not been tested on the free plan |
+| Cloudflare Workers Paid | $5 a month. The server is made small enough for the free plan, but that has not been tried on a free account yet |
 | The app | Free |
 | AI coach, if you want it | What your AI provider charges for your use. Set a limit with them |
 
 ## Units
 
-Kilograms and centimetres only, for now.
+Kilograms and centimetres, or pounds and inches. Choose when you set up, and change it whenever you like.
 
 ## Building it yourself
 

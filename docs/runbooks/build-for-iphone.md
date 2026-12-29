@@ -66,7 +66,7 @@ switches for them still show in Settings, and do nothing.
 
 7. The first time, the iPhone refuses to open it. In **Settings**, open **General**, then
    **VPN & Device Management**, and trust your own account.
-8. Open the app, type the server address and the app key, and tap **Connect**.
+8. Open the app and tap **Scan the code**, or type the server address and the app key and tap **Connect**.
 
 ## Updating it
 
