@@ -9,7 +9,7 @@ import { Config, eveningTimes, kitNow, profileText, type Person, type PlannedSes
 import { signedIn, type AccessApp } from "./access";
 import { dateKey, nightTime, setZone, todayKey } from "./clock";
 import { credentials, hasCoach, server } from "./server";
-import { kcalFloor } from "./targets";
+import { FALLBACK_TARGETS, kcalFloor } from "./targets";
 import { BACKUP_TABLES, backupRoutes, exportAll, saveBackup } from "./backup";
 import { renderPage, type PageDay } from "./page";
 import { fastingRoutes, runningFast } from "./fasting";
@@ -592,11 +592,7 @@ async function loadDay(db: D1Database, date: string) {
   const setRows = sets.results as SetRow[];
   const today = todayKey();
   const totalProtein = Math.round(rows.reduce((sum, r) => sum + r.protein_g, 0));
-  const targetRow = (targets.results[0] as { kcal: number; protein_g: number; steps: number }) ?? {
-    kcal: 2000,
-    protein_g: 120,
-    steps: 8000,
-  };
+  const targetRow = (targets.results[0] as { kcal: number; protein_g: number; steps: number }) ?? FALLBACK_TARGETS;
   const standingNow = standing(typeMap, date, programStart);
   const progress = sessionProgress(parsedBrief, setRows, rules);
   // Where the training plan stands on this day, and the two weeks after it.

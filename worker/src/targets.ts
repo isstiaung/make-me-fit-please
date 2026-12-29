@@ -3,6 +3,9 @@
 // Each proposed number comes with the sum behind it, so the app can show where it came from.
 import type { Person } from "./config";
 
+/** For a server with no targets saved yet. Setup saves the person's own. */
+export const FALLBACK_TARGETS = { kcal: 2000, protein_g: 120, steps: 8000 };
+
 /** Calories never go below this, whoever asks. */
 export const KCAL_FLOOR = 1500;
 export const KCAL_FLOOR_FEMALE = 1200;

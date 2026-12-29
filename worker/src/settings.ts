@@ -28,7 +28,7 @@ import { EQUIPMENT, EQUIPMENT_NAME, exerciseById, loadCustoms, missingKit, resol
 import { fitExercise } from "./swaps";
 import { minutesOf, setZone, todayKey as clockToday, validZone } from "./clock";
 import { server } from "./server";
-import { kcalFloor, PACES, proteinRange, propose, type Pace } from "./targets";
+import { FALLBACK_TARGETS, kcalFloor, PACES, proteinRange, propose, type Pace } from "./targets";
 import { trainingProblem } from "./plan";
 
 type Env = { DB: D1Database };
@@ -191,7 +191,7 @@ async function snapshot(db: D1Database, today: string) {
     .prepare("SELECT effective_from, kcal, protein_g, steps, reason FROM target_set WHERE effective_from <= ? ORDER BY effective_from DESC LIMIT 1")
     .bind(today)
     .first<{ effective_from: string; kcal: number; protein_g: number; steps: number; reason: string | null }>();
-  const now = targets ?? { effective_from: today, kcal: 2000, protein_g: 120, steps: 8000, reason: null };
+  const now = targets ?? { effective_from: today, ...FALLBACK_TARGETS, reason: null };
   // The next change already scheduled: one made here, or the coach's targets for next week.
   // A later row with the same numbers (the seeded start, a review that changed nothing) is not a change.
   const targetsPending = await db
@@ -376,7 +376,7 @@ export function settingsRoutes(deps: Deps) {
         .first<{ kcal: number; protein_g: number; steps: number }>();
     const tomorrow = addDays(today, 1);
     // Protein and steps are carried from what is already due tomorrow, which may have been set by hand today.
-    const current = (await targetOn(tomorrow)) ?? { kcal: 2000, protein_g: 120, steps: 8000 };
+    const current = (await targetOn(tomorrow)) ?? FALLBACK_TARGETS;
     let kcal: number;
     let next: Program;
     if (body.on) {
@@ -392,7 +392,7 @@ export function settingsRoutes(deps: Deps) {
       next = { ...program, maintenance_from: today, maintenance_hold_kg: average };
     } else {
       // The day maintenance began was still judged against the cutting target.
-      kcal = (await targetOn(program.maintenance_from!))?.kcal ?? 2000;
+      kcal = (await targetOn(program.maintenance_from!))?.kcal ?? FALLBACK_TARGETS.kcal;
       next = { ...program, maintenance_from: null, maintenance_hold_kg: null };
     }
     const reason = body.on ? "Maintenance began" : "Back to losing weight";

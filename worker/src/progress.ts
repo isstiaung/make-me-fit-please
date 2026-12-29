@@ -11,6 +11,7 @@ import { clampTargets, writeReview, type Review } from "./review";
 import { stakeLedger } from "./stake";
 import { dayStatus, programPhase, validDate } from "./status";
 import { addDays, standing, weekStart, type DayType } from "./streak";
+import { FALLBACK_TARGETS } from "./targets";
 
 /** How a day is described to the coach: its type if kept, otherwise its status. */
 export function describeDay(date: string, type: DayType | null, today: string, programStart: string): string {
@@ -82,7 +83,7 @@ export function currentTargets(rows: TargetRow[], nextMonday: string): TargetRow
   const before = rows
     .filter((t) => t.effective_from < nextMonday || (t.effective_from === nextMonday && chosen(t)))
     .sort((a, b) => b.effective_from.localeCompare(a.effective_from));
-  return before[0] ?? [...rows].sort((a, b) => a.effective_from.localeCompare(b.effective_from))[0] ?? { effective_from: nextMonday, kcal: 2000, protein_g: 120, steps: 8000 };
+  return before[0] ?? [...rows].sort((a, b) => a.effective_from.localeCompare(b.effective_from))[0] ?? { effective_from: nextMonday, ...FALLBACK_TARGETS };
 }
 
 async function loadProgress(db: D1Database, today: string) {
