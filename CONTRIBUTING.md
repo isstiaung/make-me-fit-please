@@ -8,7 +8,8 @@ An iPhone version isn't planned, but a contribution would be welcome.
 
 ## Getting it running
 
-You need Node.js 22.12 or newer, and for the app a JDK 17 or newer and the Android SDK.
+You need Node.js 22.12 or newer, and for the app a JDK 17 or newer and the Android SDK, with
+`ANDROID_HOME` set to its folder.
 
 In one terminal, a server on this computer:
 
@@ -18,15 +19,15 @@ echo 'APP_TOKEN=local-test-key' > .dev.vars
 npm run db:local && npm run dev
 ```
 
-In a second one, from the project's folder, the app:
+In a second one, from the project's folder and with an emulator running, the app:
 
 ```bash
 cd app && npm ci
-npx expo prebuild -p android && (cd android && ./gradlew assembleDebug)
+npx expo prebuild -p android && (cd android && ./gradlew installDebug)
 EXPO_PUBLIC_API_URL=http://10.0.2.2:8787 EXPO_PUBLIC_APP_TOKEN=local-test-key npx expo start
 ```
 
-`10.0.2.2` is how the Android emulator reaches your computer.
+Then open **Make Me Fit** on the emulator. `10.0.2.2` is how the emulator reaches your computer.
 
 ## What a pull request needs
 
