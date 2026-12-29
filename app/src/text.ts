@@ -521,7 +521,7 @@ export const say = {
     toFailure: "To failure",
     loadingTheWorkout: "Loading the workout.",
     finishTheWorkout2: "Finish the workout?",
-    notTicked: ({ open, short, neededForFull, done }: { open: number; short: null | boolean; neededForFull: number; done: number }) => `${open} ${open === 1 ? "set is" : "sets are"} not ticked.${short ? ` A full day needs ${neededForFull} sets; you have ${done}.` : ""}`,
+    notTicked: ({ open, fullDay }: { open: number; fullDay: { needs: number; done: number } | null }) => `${open} ${open === 1 ? "set is" : "sets are"} not ticked.${fullDay ? ` A full day needs ${fullDay.needs} sets; you have ${fullDay.done}.` : ""}`,
     keepGoing: "Keep going",
     finish: "Finish",
     discardThisWorkout: "Discard this workout?",

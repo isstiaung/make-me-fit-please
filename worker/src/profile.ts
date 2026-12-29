@@ -7,6 +7,7 @@ import { pastLifts, type LiftSummary } from "./hevy";
 import { loadWorkouts, summarise, type WorkoutSummary } from "./history";
 import { dayStatus } from "./status";
 import { addDays, weekStart, type DayType } from "./streak";
+import { say } from "./text";
 
 type Env = { DB: D1Database };
 type Deps = { todayKey: () => string };
@@ -80,7 +81,7 @@ export function profileRoutes(deps: Deps) {
   // One calendar month: how each day was closed, and what was trained on it.
   app.get("/calendar/:month", async (c) => {
     const month = c.req.param("month");
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ error: "month must look like 2026-12" }, 400);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ error: say.profile.monthMustLookLike2026 }, 400);
     const today = deps.todayKey();
     const cfg = c.get("cfg");
     const programStart = cfg.get("program", today).start;

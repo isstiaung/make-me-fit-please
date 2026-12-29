@@ -179,11 +179,12 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
       live.act("finish");
     };
     const open = totalSets - w.sets.length;
-    const short = w.progress && w.progress.done < w.progress.needed_for_full;
+    // Only the day's plan counts toward a full day; an extra workout has no count.
+    const short = w.progress && w.progress.done < w.progress.needed_for_full ? w.progress : null;
     if (!open) return go();
     Alert.alert(
       say.player.finishTheWorkout2,
-      say.player.notTicked({ open, short, neededForFull: w.progress!.needed_for_full, done: w.progress!.done }),
+      say.player.notTicked({ open, fullDay: short ? { needs: short.needed_for_full, done: short.done } : null }),
       [
         { text: say.player.keepGoing, style: "cancel" },
         { text: say.player.finish, onPress: go },

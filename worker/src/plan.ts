@@ -6,6 +6,7 @@ import type { PlannedExercise, PlannedSession, Training } from "./config";
 import { KINDS } from "./library";
 import { addDays } from "./streak";
 import { SET_TYPES } from "./workouts";
+import { say } from "./text";
 
 export const REST = "rest";
 
@@ -116,19 +117,19 @@ export const MAX_ROUTINES = 80;
 const MAX_ORDER = 60;
 
 export function trainingProblem(t: Training): string | null {
-  if (!Array.isArray(t?.days) || (!t.days.length && t.order?.length) || t.days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) return "Pick at least one training day.";
-  if (!Array.isArray(t.sessions) || !t.sessions.length || t.sessions.length > MAX_ROUTINES) return `The plan needs 1 to ${MAX_ROUTINES} routines.`;
+  if (!Array.isArray(t?.days) || (!t.days.length && t.order?.length) || t.days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) return say.plan.pickAtLeastOneTraining;
+  if (!Array.isArray(t.sessions) || !t.sessions.length || t.sessions.length > MAX_ROUTINES) return say.plan.thePlanNeeds1To(MAX_ROUTINES);
   const keys = new Set(t.sessions.map((s) => s?.key));
-  if (keys.size !== t.sessions.length) return "Every session needs its own key.";
-  if (!keys.has(REST)) return "The plan needs a rest-day session.";
-  if (!Array.isArray(t.order) || t.order.length > MAX_ORDER || t.order.some((k) => !keys.has(k) || k === REST)) return "The order must list sessions from the plan, and not the rest day.";
-  if (!Array.isArray(t.optional) || t.optional.some((k) => !keys.has(k) || k === REST)) return "Optional sessions must come from the plan.";
+  if (keys.size !== t.sessions.length) return say.plan.everySessionNeedsItsOwn;
+  if (!keys.has(REST)) return say.plan.thePlanNeedsARest;
+  if (!Array.isArray(t.order) || t.order.length > MAX_ORDER || t.order.some((k) => !keys.has(k) || k === REST)) return say.plan.theOrderMustListSessions;
+  if (!Array.isArray(t.optional) || t.optional.some((k) => !keys.has(k) || k === REST)) return say.plan.optionalSessionsMustComeFrom;
   for (const s of t.sessions) {
-    if (typeof s.title !== "string" || !s.title.trim() || s.title.length > 60) return "Every session needs a name up to 60 characters.";
-    if (!["gym", "home", "park", "anywhere"].includes(s.place)) return `${s.title}: the place must be gym, home, park or anywhere.`;
-    if (s.week != null && (typeof s.week !== "string" || s.week.length > 10)) return `${s.title}: the week must be a short label.`;
-    if (!Number.isInteger(s.minutes) || s.minutes < 5 || s.minutes > 180) return `${s.title}: minutes must be 5 to 180.`;
-    if (!Array.isArray(s.exercises) || !s.exercises.length || s.exercises.length > 20) return `${s.title}: needs 1 to 20 exercises.`;
+    if (typeof s.title !== "string" || !s.title.trim() || s.title.length > 60) return say.plan.everySessionNeedsAName;
+    if (!["gym", "home", "park", "anywhere"].includes(s.place)) return say.plan.thePlaceMustBeGym(s.title);
+    if (s.week != null && (typeof s.week !== "string" || s.week.length > 10)) return say.plan.theWeekMustBeA(s.title);
+    if (!Number.isInteger(s.minutes) || s.minutes < 5 || s.minutes > 180) return say.plan.minutesMustBe5To(s.title);
+    if (!Array.isArray(s.exercises) || !s.exercises.length || s.exercises.length > 20) return say.plan.needs1To20Exercises(s.title);
     for (const e of s.exercises) {
       const ok =
         typeof e?.name === "string" && e.name.trim() && e.name.length <= 60 &&
@@ -144,7 +145,7 @@ export function trainingProblem(t: Training): string | null {
           (typeof e.ramp === "object" &&
             (e.ramp.sets == null || (Array.isArray(e.ramp.sets) && e.ramp.sets.length <= 12 && e.ramp.sets.every((n) => Number.isInteger(n) && n >= 1 && n <= 15))) &&
             (e.ramp.target == null || (Array.isArray(e.ramp.target) && e.ramp.target.length <= 12 && e.ramp.target.every((t) => typeof t === "string" && t.length <= 60)))));
-      if (!ok) return `${s.title}: every exercise needs a name, 1 to 15 sets, a target and a rest of up to 10 minutes.`;
+      if (!ok) return say.plan.everyExerciseNeedsAName(s.title);
     }
   }
   return null;

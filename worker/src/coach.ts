@@ -5,6 +5,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import type { Credentials } from "./server";
+import { say } from "./text";
 
 export type { Credentials };
 
@@ -17,7 +18,7 @@ class ProviderError extends Error {
     readonly reason: "access" | "credit" | "busy" | "photo" | "failed",
     readonly status: number,
   ) {
-    super(`The AI provider answered ${status || "nothing"}`);
+    super(say.coach.theAiProviderAnswered(status));
   }
 }
 
@@ -66,7 +67,7 @@ async function askClaude<T extends z.ZodType>(creds: Credentials, { system, text
     output_config: { effort, format: zodOutputFormat(schema) },
   });
   if (response.stop_reason === "refusal") throw new RefusedError(refused);
-  if (!response.parsed_output) throw new UnreadableError(`No parsed output (stop_reason: ${response.stop_reason})`);
+  if (!response.parsed_output) throw new UnreadableError(say.coach.noParsedOutputStopReason(response.stop_reason));
   return response.parsed_output;
 }
 
@@ -129,7 +130,7 @@ function readJson(text: string): unknown {
   try {
     return JSON.parse(bare.slice(bare.indexOf("{"), bare.lastIndexOf("}") + 1), (_, v) => (typeof v === "number" ? Math.round(v) : v));
   } catch {
-    throw new UnreadableError("The answer was not JSON");
+    throw new UnreadableError(say.coach.theAnswerWasNotJson);
   }
 }
 
@@ -164,13 +165,13 @@ async function askOther<T extends z.ZodType>(creds: Credentials, url: string, { 
   try {
     completion = JSON.parse(answer.text) as Completion;
   } catch {
-    throw new UnreadableError("The provider did not answer with JSON");
+    throw new UnreadableError(say.coach.theProviderDidNotAnswer);
   }
   const choice = completion?.choices?.[0];
   if (choice?.message?.refusal || choice?.finish_reason === "content_filter") throw new RefusedError(refused);
   const content = choice?.message?.content;
   const read = schema.safeParse(readJson(Array.isArray(content) ? content.map((p) => p.text ?? "").join("") : (content ?? "")));
-  if (!read.success) throw new UnreadableError(`The answer did not fit (finish_reason: ${choice?.finish_reason})`);
+  if (!read.success) throw new UnreadableError(say.coach.theAnswerDidNotFit(choice?.finish_reason));
   return read.data;
 }
 
@@ -181,15 +182,15 @@ export function coachFailure(error: unknown): { error: string; status: 422 | 429
   if (error instanceof RefusedError) return { error: error.message, status: 422 };
   const reason = error instanceof ProviderError ? error.reason : error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError || error instanceof Anthropic.NotFoundError ? "access" : error instanceof Anthropic.RateLimitError ? "busy" : error instanceof Anthropic.APIError ? "failed" : null;
   if (reason) console.error("coach error", reason, (error as { status?: number }).status);
-  if (reason === "access") return { error: "Your AI provider refused the key or the model. Run npm run ai-key on your computer.", status: 503 };
-  if (reason === "credit") return { error: "Your AI provider says there is not enough credit.", status: 503 };
-  if (reason === "busy") return { error: "coach is busy, try again in a minute", status: 429 };
-  if (reason === "photo") return { error: "Your AI model could not use the photo. Type what you ate instead.", status: 422 };
-  if (reason === "failed") return { error: "coach request failed", status: 502 };
+  if (reason === "access") return { error: say.coach.yourAiProviderRefusedThe, status: 503 };
+  if (reason === "credit") return { error: say.coach.yourAiProviderSaysThere, status: 503 };
+  if (reason === "busy") return { error: say.coach.coachIsBusyTryAgain, status: 429 };
+  if (reason === "photo") return { error: say.coach.yourAiModelCouldNot, status: 422 };
+  if (reason === "failed") return { error: say.coach.coachRequestFailed, status: 502 };
   // An answer cut short or not in the shape asked for. Asking again usually works.
   if (error instanceof UnreadableError || error instanceof Anthropic.AnthropicError) {
     console.error("coach answer unreadable", error.message);
-    return { error: "The coach's answer made no sense. Try again.", status: 502 };
+    return { error: say.coach.theCoachsAnswerMadeNo, status: 502 };
   }
   return null;
 }

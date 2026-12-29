@@ -2,6 +2,7 @@
 // row; at most one runs at a time. Fasting is separate from the day: it never changes closing,
 // the streak or the stake.
 import { Hono } from "hono";
+import { say } from "./text";
 
 type Env = { DB: D1Database };
 type Deps = { now: () => number };
@@ -26,13 +27,13 @@ const iso = (v: unknown): number | null =>
 
 /** Checks a fast's times. Returns a sentence saying what is wrong, or null. */
 export function timesProblem(start: number, end: number | null, now: number, editing: boolean): string | null {
-  if (start > now + 60_000) return "A fast cannot start in the future.";
-  if (!editing && start < now - BACK_LIMIT_MS) return "A fast can be started up to two days back.";
-  if (end == null && start < now - LONGEST_MS) return "A running fast can go back a week at most.";
+  if (start > now + 60_000) return say.fasting.aFastCannotStartIn;
+  if (!editing && start < now - BACK_LIMIT_MS) return say.fasting.aFastCanBeStarted;
+  if (end == null && start < now - LONGEST_MS) return say.fasting.aRunningFastCanGo;
   if (end != null) {
-    if (end > now + 60_000) return "A fast cannot end in the future.";
-    if (end <= start) return "The end has to come after the start.";
-    if (end - start > LONGEST_MS) return "A fast can be up to a week long.";
+    if (end > now + 60_000) return say.fasting.aFastCannotEndIn;
+    if (end <= start) return say.fasting.theEndHasToCome;
+    if (end - start > LONGEST_MS) return say.fasting.aFastCanBeUp;
   }
   return null;
 }
@@ -78,16 +79,16 @@ export function fastingRoutes(deps: Deps) {
     const body = await c.req.json<{ started_at?: unknown; goal_hours?: unknown }>().catch(() => null);
     const now = deps.now();
     const start = body?.started_at === undefined ? now : iso(body.started_at);
-    if (start == null) return c.json({ error: "Give the start as a time." }, 400);
-    if (!goalOk(body?.goal_hours)) return c.json({ error: `The goal must be ${GOAL_MIN} to ${GOAL_MAX} hours.` }, 400);
+    if (start == null) return c.json({ error: say.fasting.giveTheStartAsA }, 400);
+    if (!goalOk(body?.goal_hours)) return c.json({ error: say.fasting.theGoalMustBeTo({ goalMin: GOAL_MIN, goalMax: GOAL_MAX }) }, 400);
     const problem = timesProblem(start, null, now, false);
     if (problem) return c.json({ error: problem }, 400);
     const last = await c.env.DB.prepare("SELECT MAX(ended_at) AS ended FROM fast WHERE ended_at IS NOT NULL").first<{ ended: string | null }>();
-    if (last?.ended && start < Date.parse(last.ended)) return c.json({ error: "A fast cannot start before the last one ended." }, 400);
+    if (last?.ended && start < Date.parse(last.ended)) return c.json({ error: say.fasting.aFastCannotStartBefore }, 400);
     const result = await c.env.DB.prepare("INSERT OR IGNORE INTO fast (started_at, goal_hours) VALUES (?, ?)")
       .bind(new Date(start).toISOString(), Math.round(body!.goal_hours as number))
       .run();
-    if (!result.meta.changes) return c.json({ error: "A fast is already running. End it first.", ...(await reply(c.env.DB)) }, 409);
+    if (!result.meta.changes) return c.json({ error: say.fasting.aFastIsAlreadyRunning, ...(await reply(c.env.DB)) }, 409);
     return c.json(await reply(c.env.DB));
   });
 
@@ -96,12 +97,12 @@ export function fastingRoutes(deps: Deps) {
     const id = Number(c.req.param("id"));
     const body = await c.req.json<{ ended_at?: unknown }>().catch(() => ({}) as { ended_at?: unknown });
     const row = await c.env.DB.prepare("SELECT id, started_at, ended_at, goal_hours FROM fast WHERE id = ?").bind(id).first<Fast>();
-    if (!row) return c.json({ error: "No such fast." }, 404);
+    if (!row) return c.json({ error: say.fasting.noSuchFast }, 404);
     if (row.ended_at) return c.json(await reply(c.env.DB));
     const now = deps.now();
     // Ending now a fast left running for over a week ends it at the week, so it can always be ended.
     const end = body?.ended_at === undefined ? Math.min(now, Date.parse(row.started_at) + LONGEST_MS) : iso(body.ended_at);
-    if (end == null) return c.json({ error: "Give the end as a time." }, 400);
+    if (end == null) return c.json({ error: say.fasting.giveTheEndAsA }, 400);
     const problem = timesProblem(Date.parse(row.started_at), end, now, true);
     if (problem) return c.json({ error: problem }, 400);
     await c.env.DB.prepare("UPDATE fast SET ended_at = ? WHERE id = ? AND ended_at IS NULL").bind(new Date(end).toISOString(), id).run();
@@ -113,13 +114,13 @@ export function fastingRoutes(deps: Deps) {
     const id = Number(c.req.param("id"));
     const body = await c.req.json<{ started_at?: unknown; ended_at?: unknown; goal_hours?: unknown }>().catch(() => null);
     const row = await c.env.DB.prepare("SELECT id, started_at, ended_at, goal_hours FROM fast WHERE id = ?").bind(id).first<Fast>();
-    if (!row) return c.json({ error: "No such fast." }, 404);
-    if (!body) return c.json({ error: "Say what to change." }, 400);
+    if (!row) return c.json({ error: say.fasting.noSuchFast }, 404);
+    if (!body) return c.json({ error: say.fasting.sayWhatToChange }, 400);
     const start = body.started_at === undefined ? Date.parse(row.started_at) : iso(body.started_at);
     const end = body.ended_at === undefined ? (row.ended_at ? Date.parse(row.ended_at) : null) : iso(body.ended_at);
-    if (start == null || (body.ended_at !== undefined && end == null)) return c.json({ error: "Give times as times." }, 400);
-    if (body.ended_at !== undefined && !row.ended_at) return c.json({ error: "End the fast to set its end." }, 400);
-    if (body.goal_hours !== undefined && !goalOk(body.goal_hours)) return c.json({ error: `The goal must be ${GOAL_MIN} to ${GOAL_MAX} hours.` }, 400);
+    if (start == null || (body.ended_at !== undefined && end == null)) return c.json({ error: say.fasting.giveTimesAsTimes }, 400);
+    if (body.ended_at !== undefined && !row.ended_at) return c.json({ error: say.fasting.endTheFastToSet }, 400);
+    if (body.goal_hours !== undefined && !goalOk(body.goal_hours)) return c.json({ error: say.fasting.theGoalMustBeTo({ goalMin: GOAL_MIN, goalMax: GOAL_MAX }) }, 400);
     const problem = timesProblem(start, end, deps.now(), true);
     if (problem) return c.json({ error: problem }, 400);
     // The end is written only when it is being corrected, so a fast ended meanwhile stays ended.

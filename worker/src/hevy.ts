@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import type { PlannedExercise, PlannedSession } from "./config";
 import { resolveId } from "./library";
 import type { SetType } from "./workouts";
+import { say } from "./text";
 
 type Env = { DB: D1Database; HEVY_API_KEY?: string };
 
@@ -17,7 +18,7 @@ type HevyWorkout = { id: string; title?: string; start_time?: string; exercises?
 export async function hevy<T>(key: string, path: string): Promise<T> {
   const response = await fetch(`${BASE}${path}`, { headers: { "api-key": key, accept: "application/json" } });
   if (!response.ok) {
-    throw new Error(`Hevy answered ${response.status}: ${(await response.text()).slice(0, 200)}`);
+    throw new Error(say.hevy.hevyAnswered({ status: response.status, value: (await response.text()).slice(0, 200) }));
   }
   return response.json() as Promise<T>;
 }
@@ -31,7 +32,7 @@ export type LiftSummary = {
 };
 
 const describeSet = (s: { weight_kg: number | null; reps: number | null; seconds: number | null }) =>
-  s.weight_kg && s.reps ? `${Math.round(s.weight_kg * 2) / 2}kg x ${s.reps}` : s.reps ? `${s.reps} reps` : s.seconds ? `${s.seconds}s` : "done";
+  s.weight_kg && s.reps ? say.hevy.kgX({ weightKg: Math.round(s.weight_kg * 2) / 2, reps: s.reps }) : s.reps ? say.hevy.reps(s.reps) : s.seconds ? `${s.seconds}s` : "done";
 
 /** Per-exercise history from every imported workout: how often, when last, best set and last working set. */
 async function rebuildSummary(db: D1Database) {
@@ -81,7 +82,7 @@ export const hevyRoutes = new Hono<{ Bindings: Env }>();
 
 // Confirms the key works and says how much there is to import.
 hevyRoutes.get("/hevy/status", async (c) => {
-  if (!c.env.HEVY_API_KEY) return c.json({ error: "No Hevy key is set." }, 503);
+  if (!c.env.HEVY_API_KEY) return c.json({ error: say.hevy.noHevyKeyIsSet }, 503);
   try {
     const count = await hevy<{ workout_count: number }>(c.env.HEVY_API_KEY, "/workouts/count");
     const stored = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM hevy_workout").first<{ n: number }>();
@@ -93,7 +94,7 @@ hevyRoutes.get("/hevy/status", async (c) => {
 
 // Imports a batch of pages. Call again with the returned next_page until done is true.
 hevyRoutes.post("/hevy/import", async (c) => {
-  if (!c.env.HEVY_API_KEY) return c.json({ error: "No Hevy key is set." }, 503);
+  if (!c.env.HEVY_API_KEY) return c.json({ error: say.hevy.noHevyKeyIsSet }, 503);
   const start = Math.max(1, Number(c.req.query("page") ?? 1) || 1);
   let page = start;
   let pageCount = start;
@@ -118,7 +119,7 @@ hevyRoutes.post("/hevy/import", async (c) => {
               w.title ?? null,
               JSON.stringify(
                 (w.exercises ?? []).map((ex) => ({
-                  name: ex.title ?? "Unknown",
+                  name: ex.title ?? say.hevy.unknown,
                   sets: (ex.sets ?? [])
                     .filter((s) => s.type !== "warmup")
                     .map((s) => ({
@@ -160,25 +161,25 @@ export type HevyRoutine = {
 
 const HEVY_TYPE: Record<string, SetType> = { normal: "normal", warmup: "warmup", dropset: "drop", failure: "failure" };
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
-const seconds = (s: number) => (s % 60 === 0 ? `${s / 60} min` : `${s} sec`);
+const seconds = (s: number) => (s % 60 === 0 ? say.hevy.min(s / 60) : say.hevy.sec(s));
 
 /** What a Hevy exercise aims for, from its working sets: "8-12 reps", "10 reps", "45 sec", "2 km". */
 function targetOf(sets: HevyRoutineSet[]): string {
   const work = sets.filter((s) => s.type !== "warmup");
   const from = work.length ? work : sets;
   const range = from.find((s) => s.rep_range?.start != null && s.rep_range?.end != null)?.rep_range;
-  if (range) return range.start === range.end ? `${range.start} reps` : `${range.start}-${range.end} reps`;
+  if (range) return range.start === range.end ? say.hevy.reps2(range.start) : say.hevy.reps3({ start: range.start, end: range.end });
   const reps = from.map((s) => s.reps).filter((r): r is number => typeof r === "number" && r > 0);
   if (reps.length) {
     const lo = Math.min(...reps);
     const hi = Math.max(...reps);
-    return lo === hi ? `${lo} reps` : `${lo}-${hi} reps`;
+    return lo === hi ? say.hevy.reps4(lo) : say.hevy.reps5({ lo, hi });
   }
   const secs = from.map((s) => s.duration_seconds).find((d): d is number => typeof d === "number" && d > 0);
   if (secs) return seconds(secs);
   const metres = from.map((s) => s.distance_meters).find((d): d is number => typeof d === "number" && d > 0);
-  if (metres) return imperial() ? distance(metres) : metres >= 1000 ? `${Math.round(metres / 100) / 10} km` : `${metres} m`;
-  return "8-12 reps";
+  if (metres) return imperial() ? distance(metres) : metres >= 1000 ? say.hevy.km(Math.round(metres / 100) / 10) : `${metres} m`;
+  return say.hevy.n812Reps;
 }
 
 /** Where a routine is done, from words in its own name or its folder's: gym unless it says home or park. */
@@ -220,7 +221,7 @@ export function routineFromHevy(r: HevyRoutine, folder?: string | null): Planned
       };
     });
   if (!exercises.length) return null;
-  const title = (r.title ?? "").trim().slice(0, 60) || "Hevy routine";
+  const title = (r.title ?? "").trim().slice(0, 60) || say.hevy.hevyRoutine;
   const sets = exercises.reduce((n, e) => n + e.sets, 0);
   return {
     key: `h_${r.id.replace(/[^A-Za-z0-9]/g, "").slice(0, 12).toLowerCase()}`,

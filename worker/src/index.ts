@@ -47,6 +47,7 @@ import {
   weekStart,
   type DayType,
 } from "./streak";
+import { say } from "./text";
 
 type Env = CoachEnv & {
   DB: D1Database;
@@ -71,8 +72,8 @@ type Env = CoachEnv & {
 type AppEnv = { Bindings: Env; Variables: Asked };
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-const NO_COACH = "No AI key is set up on your server, so the coach is off. Everything else works, and food can be typed in by hand.";
-const LOCKED_MESSAGE = "That day is locked. Nothing on it can be changed after the end of the following day.";
+const NO_COACH = say.index.noAiKeyIsSet;
+const LOCKED_MESSAGE = say.index.thatDayIsLockedNothing;
 
 /**
  * A closed day has to keep deserving its type. After evidence on it changes (food logged or
@@ -96,10 +97,10 @@ async function reopenIfUnearned(db: D1Database, date: string) {
   if (best && (await closeAs(db, date, best, by))) return loadDay(db, date);
   // The reason is kept on the day and shown until it is closed again, so a reopened day is
   // never a surprise miss.
-  const label = { full: "full day", light: "light day", floor: "emergency floor" }[day.day_type];
+  const label = { full: say.index.fullDay, light: say.index.lightDay, floor: say.index.emergencyFloor }[day.day_type];
   await db
     .prepare("UPDATE day SET day_type = NULL, closed_by = NULL, reopened_note = ?, updated_at = datetime('now') WHERE date = ?")
-    .bind(`This day was closed as a ${label} and has been reopened, because it no longer qualifies. ${reason ?? ""}`.trim(), date)
+    .bind(say.index.thisDayWasClosedAs({ label, reason: reason ?? "" }).trim(), date)
     .run();
   return loadDay(db, date);
 }
@@ -113,7 +114,7 @@ async function reopenIfUnearned(db: D1Database, date: string) {
 async function closeAs(db: D1Database, date: string, type: DayType, by: "hand" | "auto", onlyIfOpen = false): Promise<boolean> {
   // `onlyIfOpen`: the cron's close, which must not overwrite a close or reopen that landed
   // between its read and its write.
-  const open = onlyIfOpen ? " AND day_type IS NULL" : "";
+  const open = onlyIfOpen ? say.index.andDayTypeIsNull : "";
   if (type === "off") {
     const cfg = await Config.load(db);
     const month = monthBounds(date);
@@ -190,7 +191,7 @@ const PAGE_HEADERS = { "Cache-Control": "no-store", "Referrer-Policy": "no-refer
 /** Wrong PINs at the door inside the window. */
 const wrongPins = async (db: D1Database, door: string) =>
   (await db.prepare(`SELECT COUNT(*) AS n FROM pin_attempt WHERE door = ? AND at > datetime('now', '-${PIN_WINDOW_MINUTES} minutes')`).bind(door).first<{ n: number }>())?.n ?? 0;
-const LOCKED_PIN = `Too many wrong PINs. Try again in ${PIN_WINDOW_MINUTES} minutes.`;
+const LOCKED_PIN = say.index.tooManyWrongPinsTry(PIN_WINDOW_MINUTES);
 
 /**
  * The partner page: it opens with a secret code in its link and then either a Cloudflare
@@ -225,12 +226,12 @@ async function standingAt(c: Context<AppEnv>, door: Door): Promise<DoorState> {
 async function accessGate(c: Context<AppEnv>, door: Door & { access: AccessApp }): Promise<Response | null> {
   const url = new URL(c.req.url);
   if (url.host !== c.env.PAGES_HOST) {
-    return c.req.method === "GET" ? c.redirect(`https://${c.env.PAGES_HOST}${url.pathname}`, 302) : c.text("Not found", 404);
+    return c.req.method === "GET" ? c.redirect(`https://${c.env.PAGES_HOST}${url.pathname}`, 302) : c.text(say.page.notFound, 404);
   }
   if ((await signedIn(c.req.header("Cf-Access-Jwt-Assertion"), door.access)) === null) {
-    return c.text("This page opens only through its Cloudflare Access sign-in.", 403, PAGE_HEADERS);
+    return c.text(say.page.onlyThroughAccess, 403, PAGE_HEADERS);
   }
-  return door.token && sameText(c.req.param("token") ?? "", door.token) ? null : c.text("Not found", 404);
+  return door.token && sameText(c.req.param("token") ?? "", door.token) ? null : c.text(say.page.notFound, 404);
 }
 
 /** Returns the response to send when the visitor may not pass, or null when they may. */
@@ -238,7 +239,7 @@ async function gate(c: Context<AppEnv>, door: Door): Promise<Response | null> {
   if (door.access) return accessGate(c, { ...door, access: door.access });
   const state = await standingAt(c, door);
   if (state === "open") return null;
-  if (state === "not_found") return c.text("Not found", 404);
+  if (state === "not_found") return c.text(say.page.notFound, 404);
   const locked = state === "locked";
   return c.html(renderPinPage(locked ? LOCKED_PIN : null, locked, homeOf(door)), locked ? 429 : 401, PAGE_HEADERS);
 }
@@ -248,7 +249,7 @@ async function enterPin(c: Context<AppEnv>, door: Door): Promise<Response> {
   // Behind Access there is no PIN box: whoever may pass is sent to the page, nobody else learns anything.
   if (door.access) return (await accessGate(c, { ...door, access: door.access })) ?? c.redirect(homeOf(door), 303);
   const state = await standingAt(c, door);
-  if (state === "not_found") return c.text("Not found", 404);
+  if (state === "not_found") return c.text(say.page.notFound, 404);
   const home = homeOf(door);
   // Already in (remembered, or a page with no PIN): nothing to check.
   if (state === "open") return c.redirect(home, 303);
@@ -266,7 +267,7 @@ async function enterPin(c: Context<AppEnv>, door: Door): Promise<Response> {
     const left = guessesLeft(made);
     return left === 0
       ? c.html(renderPinPage(LOCKED_PIN, true), 429, PAGE_HEADERS)
-      : c.html(renderPinPage(`That PIN is not right. ${left} ${left === 1 ? "try" : "tries"} left.`, false, home), 401, PAGE_HEADERS);
+      : c.html(renderPinPage(say.index.thatPinIsNotRight(left), false, home), 401, PAGE_HEADERS);
   }
   // A right PIN is not a wrong guess: take its count back.
   if (attempt) await db.prepare("DELETE FROM pin_attempt WHERE rowid = ?").bind(attempt.id).run();
@@ -381,7 +382,7 @@ app.use("/v1/*", async (c, next) => {
 app.use("/v1/day/:date/*", async (c, next) => {
   const date = c.req.param("date");
   // Nothing in the app looks further ahead, and working out a plan for the year 9999 takes seconds.
-  if (!validDate(date) || date > addDays(todayKey(), 400)) return c.json({ error: "bad date" }, 400);
+  if (!validDate(date) || date > addDays(todayKey(), 400)) return c.json({ error: say.common.badDate }, 400);
   await next();
 });
 
@@ -703,7 +704,7 @@ async function loadDay(db: D1Database, date: string, known?: Config) {
     /** What it would close itself as if left now, and why light is held back when it is. */
     auto_close: autoClose(options, moved, rules),
     /** What the person has to train with on this day, while that is not their usual kit; null otherwise. */
-    kit_now: kitToday ? { ...kitToday, text: kitToday.has.length ? kitToday.has.map((x) => EQUIPMENT_NAME[x]).join(", ") : "no equipment" } : null,
+    kit_now: kitToday ? { ...kitToday, text: kitToday.has.length ? kitToday.has.map((x) => EQUIPMENT_NAME[x]).join(", ") : say.index.noEquipment } : null,
     /** When the person trains, if not straight after waking: evening training, or a session reminder the person set. */
     train_at: sessionReminder.enabled ? { hour: sessionReminder.hour, minute: sessionReminder.minute } : null,
     weight_kg: dayRow?.weight_kg ?? null,
@@ -753,7 +754,7 @@ async function loadDay(db: D1Database, date: string, known?: Config) {
       order_length: training.order.length,
       /** "Block 1, week A" for a session from the order; null for rest or an optional session. */
       label: planKey != null && planKey === atPosition(training, placeInOrder)
-        ? `Block ${roundOf(training, placeInOrder)}${sessionByKey(training, planKey)?.week ? `, week ${sessionByKey(training, planKey)!.week}` : ""}`
+        ? say.index.block({ round: roundOf(training, placeInOrder), week: sessionByKey(training, planKey)?.week })
         : null,
       /** What this day's plan can be changed to, with names. */
       choices: choices(training, placeInOrder, planKey).map((key) => ({ key, title: sessionByKey(training, key)!.title, optional: training.optional.includes(key) })),
@@ -794,7 +795,7 @@ async function loadDay(db: D1Database, date: string, known?: Config) {
 
 app.get("/v1/day/:date", async (c) => {
   const date = c.req.param("date");
-  if (!validDate(date)) return c.json({ error: "bad date" }, 400);
+  if (!validDate(date)) return c.json({ error: say.common.badDate }, 400);
   const cfg = c.get("cfg");
   const day = await loadDay(c.env.DB, date, cfg);
   // Once a day: today has no plan until it is first opened.
@@ -805,7 +806,7 @@ app.get("/v1/day/:date", async (c) => {
 
 app.put("/v1/day/:date", async (c) => {
   const date = c.req.param("date");
-  if (!validDate(date)) return c.json({ error: "bad date" }, 400);
+  if (!validDate(date)) return c.json({ error: say.common.badDate }, 400);
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
   const body = await c.req.json<{
     weight_kg?: number | null;
@@ -815,23 +816,23 @@ app.put("/v1/day/:date", async (c) => {
     sleep_hours?: number | null;
     lights_out?: string | null;
   }>().catch(() => null);
-  if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ error: "Send the fields to change as an object." }, 400);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ error: say.index.sendTheFieldsToChange }, 400);
   if (body.weight_kg != null && !(body.weight_kg > 30 && body.weight_kg < 250)) {
-    return c.json({ error: `Enter a weight from ${weightRange(30, 250)}.` }, 400);
+    return c.json({ error: say.index.enterAWeightFrom(weightRange(30, 250)) }, 400);
   }
   if (
     (body.steps != null && !(body.steps >= 0 && body.steps < 200000)) ||
     (body.sleep_hours != null && !(body.sleep_hours >= 0 && body.sleep_hours <= 24)) ||
     (body.lights_out != null && !/^\d{2}:\d{2}$/.test(body.lights_out))
   ) {
-    return c.json({ error: "steps, sleep_hours or lights_out out of range" }, 400);
+    return c.json({ error: say.index.stepsSleepHoursOrLights }, 400);
   }
   if (body.day_type != null && !DAY_TYPES.includes(body.day_type)) {
-    return c.json({ error: "day_type must be full, light, floor or off" }, 400);
+    return c.json({ error: say.index.dayTypeMustBeFull }, 400);
   }
   // Changing the type of a locked day is refused before anything is written.
   if ("day_type" in body && isLocked(date, todayKey())) {
-    return c.json({ error: "That day is locked. A day can be closed or changed until the end of the next day." }, 409);
+    return c.json({ error: say.index.thatDayIsLockedA }, 409);
   }
   await c.env.DB.prepare(
     `INSERT INTO day (date, weight_kg, notes, day_type, steps, sleep_hours, lights_out)
@@ -878,8 +879,8 @@ app.put("/v1/day/:date", async (c) => {
         {
           error:
             body.day_type === "off"
-              ? `You have used all ${rules.max_days_off_per_month} days off this month.`
-              : `You have used all ${rules.max_floors_per_week} emergency floors this week. Today needs a light day or more to count.`,
+              ? say.index.youHaveUsedAllDays(rules.max_days_off_per_month)
+              : say.index.youHaveUsedAllEmergency(rules.max_floors_per_week),
         },
         409,
       );
@@ -893,12 +894,12 @@ app.put("/v1/day/:date", async (c) => {
 app.post("/v1/day/:date/log", async (c) => {
   const date = c.req.param("date");
   const body = await c.req.json<{ text?: string; image?: FoodImage }>().catch(() => null);
-  if (!body || typeof body !== "object") return c.json({ error: "text or image required" }, 400);
+  if (!body || typeof body !== "object") return c.json({ error: say.index.textOrImageRequired }, 400);
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
-  if (!body.text?.trim() && !body.image) return c.json({ error: "text or image required" }, 400);
-  if ((body.text?.length ?? 0) > 2000) return c.json({ error: "That is too long. Describe the food in up to 2,000 characters." }, 400);
+  if (!body.text?.trim() && !body.image) return c.json({ error: say.index.textOrImageRequired }, 400);
+  if ((body.text?.length ?? 0) > 2000) return c.json({ error: say.index.thatIsTooLongDescribe }, 400);
   if (body.image && !IMAGE_TYPES.includes(body.image.media_type)) {
-    return c.json({ error: "unsupported image type" }, 400);
+    return c.json({ error: say.index.unsupportedImageType }, 400);
   }
   if (!hasCoach(c.env)) {
     return c.json({ error: NO_COACH }, 503);
@@ -913,8 +914,8 @@ app.post("/v1/day/:date/log", async (c) => {
       body,
       profileText(cfg.get("profile", date), cfg.get("goal", date), before.maintenance, eveningTimes(cfg, date), kitNow(cfg, date), cfg.get("person", date)),
       {
-        ticked: before.checklist.filter((i) => i.done).map((i) => `${i.label} (${i.quantity}, ${i.protein_g}g protein)`),
-        logged: before.entries.filter((e) => e.source !== "checklist").map((e) => `${e.description}${e.quantity ? ` (${e.quantity})` : ""}`),
+        ticked: before.checklist.filter((i) => i.done).map((i) => say.index.gProtein({ label: i.label, quantity: i.quantity, proteinG: i.protein_g })),
+        logged: before.entries.filter((e) => e.source !== "checklist").map((e) => say.index.descriptionAndQuantity({ description: e.description, quantity: e.quantity })),
       },
     );
   } catch (error) {
@@ -954,7 +955,7 @@ app.get("/v1/coach/told", async (c) => {
   });
 });
 
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const WEEKDAYS = [say.index.sunday, say.index.monday, say.index.tuesday, say.index.wednesday, say.index.thursday, say.index.friday, say.index.saturday];
 const weekday = (date: string) => WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()];
 
 // Writes the coach's note for the day (opening, focus, protein) once. Pass { refresh: true } to
@@ -962,11 +963,11 @@ const weekday = (date: string) => WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCD
 app.post("/v1/day/:date/brief", async (c) => {
   const date = c.req.param("date");
   const body = await c.req.json<{ refresh?: boolean }>().catch(() => ({}) as { refresh?: boolean });
-  if (!validDate(date)) return c.json({ error: "bad date" }, 400);
+  if (!validDate(date)) return c.json({ error: say.common.badDate }, 400);
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
   await ensurePlan(c.env.DB, date, c.get("cfg"));
   const today = await loadDay(c.env.DB, date, c.get("cfg"));
-  if (!today.brief) return c.json({ error: "There is no plan for this day." }, 409);
+  if (!today.brief) return c.json({ error: say.index.thereIsNoPlanFor }, 409);
   if (today.brief.opening && !body.refresh) return c.json(today);
   if (!hasCoach(c.env)) {
     return c.json({ error: NO_COACH }, 503);
@@ -1032,7 +1033,7 @@ app.post("/v1/day/:date/brief", async (c) => {
   const describeWatched = (on: string) =>
     watched.results
       .filter((a) => a.date === on)
-      .map((a) => `${a.title}: ${Math.round(a.minutes)} min${a.distance_m ? `, ${distance(a.distance_m)}` : ""}`);
+      .map((a) => say.index.fromWatch({ title: a.title, minutes: Math.round(a.minutes), distance: a.distance_m ? distance(a.distance_m) : null }));
 
   // Only days the app knows something about; an untouched day before the person started is not a miss.
   const history = [];
@@ -1086,7 +1087,7 @@ app.post("/v1/day/:date/brief", async (c) => {
         streak: today.standing.streak,
         session_today: {
           title: session.title,
-          exercises: session.exercises.map((e, i) => `${e.name}: ${e.sets} x ${e.target}${aims[i] ? ` (${aims[i]!.text})` : ""}`),
+          exercises: session.exercises.map((e, i) => say.index.exerciseAndAim({ name: e.name, sets: e.sets, target: e.target, aim: aims[i]?.text })),
         },
         coming_up: today.plan.ahead.slice(0, 4).map((d) => `${weekday(d.date)}: ${d.title}`),
         history,
@@ -1111,19 +1112,19 @@ app.post("/v1/day/:date/brief", async (c) => {
 // Sets already ticked belong to the old session, so they are cleared.
 app.post("/v1/day/:date/plan", async (c) => {
   const date = c.req.param("date");
-  if (!validDate(date)) return c.json({ error: "bad date" }, 400);
+  if (!validDate(date)) return c.json({ error: say.common.badDate }, 400);
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
-  if (date > todayKey()) return c.json({ error: "That day has not come yet." }, 409);
+  if (date > todayKey()) return c.json({ error: say.index.thatDayHasNotCome }, 409);
   const body = await c.req.json<{ key?: unknown }>().catch(() => null);
   await ensurePlan(c.env.DB, date, c.get("cfg"));
   const day = await loadDay(c.env.DB, date, c.get("cfg"));
-  if (day.day_type) return c.json({ error: "This day is already closed. Reopen it before changing the plan." }, 409);
-  if (typeof body?.key !== "string") return c.json({ error: "Say which session." }, 400);
+  if (day.day_type) return c.json({ error: say.index.thisDayIsAlreadyClosed }, 409);
+  if (typeof body?.key !== "string") return c.json({ error: say.index.sayWhichSession }, 400);
   if (body.key === day.plan.key) return c.json(day);
   const cfg = c.get("cfg");
   // Today's choices, or any routine in the library done instead (it does not move the order).
   const isRoutine = body.key !== REST && sessionByKey(cfg.get("training", date), body.key) != null;
-  if (!day.plan.choices.some((choice) => choice.key === body.key) && !isRoutine) return c.json({ error: "That session is not one of today's choices." }, 409);
+  if (!day.plan.choices.some((choice) => choice.key === body.key) && !isRoutine) return c.json({ error: say.index.thatSessionIsNotOne }, 409);
   const session = sessionByKey(cfg.get("training", date), body.key)!;
   const block = day.plan.round;
   const note = day.brief ? { opening: day.brief.opening, focus: day.brief.focus, protein_plan: day.brief.protein_plan } : { opening: "", focus: "", protein_plan: "" };
@@ -1147,9 +1148,9 @@ app.post("/v1/day/:date/plan", async (c) => {
 app.post("/v1/day/:date/session/:action{start|finish}", async (c) => {
   const date = c.req.param("date");
   const action = c.req.param("action");
-  if (isLocked(date, todayKey())) return c.json({ error: "That day is locked." }, 409);
+  if (isLocked(date, todayKey())) return c.json({ error: say.index.thatDayIsLocked }, 409);
   const day = await loadDay(c.env.DB, date, c.get("cfg"));
-  if (!day.brief) return c.json({ error: "There is no plan to start." }, 409);
+  if (!day.brief) return c.json({ error: say.index.thereIsNoPlanTo }, 409);
   const now = new Date().toISOString();
   if (action === "start") {
     // Resuming carries the clock on from where it stopped: the start time moves forward by
@@ -1166,7 +1167,7 @@ app.post("/v1/day/:date/session/:action{start|finish}", async (c) => {
       .bind(date, start)
       .run();
   } else {
-    if (!day.workout.started_at) return c.json({ error: "The workout has not been started." }, 409);
+    if (!day.workout.started_at) return c.json({ error: say.index.theWorkoutHasNotBeen }, 409);
     await c.env.DB.prepare("UPDATE day SET session_finished_at = ?, updated_at = datetime('now') WHERE date = ?").bind(now, date).run();
   }
   return c.json(await loadDay(c.env.DB, date, c.get("cfg")));
@@ -1187,10 +1188,10 @@ app.post("/v1/day/:date/session/set", async (c) => {
   const exercise = Number.isInteger(body?.exercise) ? day.brief?.session.exercises[body.exercise] : undefined;
   const okNumber = (v: unknown, max: number) => v == null || (typeof v === "number" && v >= 0 && v <= max);
   if (!okNumber(body.reps, 1000) || !okNumber(body.weight_kg, 1000)) {
-    return c.json({ error: "reps or weight out of range" }, 400);
+    return c.json({ error: say.index.repsOrWeightOutOf }, 400);
   }
   if (!exercise || !Number.isInteger(body.set) || !(body.set >= 0 && body.set < exercise.sets)) {
-    return c.json({ error: "no such set in today's plan" }, 404);
+    return c.json({ error: say.index.noSuchSetInTodays }, 404);
   }
   if (body.done) {
     await c.env.DB.prepare(
@@ -1217,8 +1218,8 @@ app.post("/v1/day/:date/habit/:key", async (c) => {
   const date = c.req.param("date");
   const key = c.req.param("key");
   const cfg = c.get("cfg");
-  if (!cfg.get("habits", date).some((h) => h.key === key)) return c.json({ error: "unknown habit" }, 404);
-  if (isLocked(date, todayKey())) return c.json({ error: "That day is locked." }, 409);
+  if (!cfg.get("habits", date).some((h) => h.key === key)) return c.json({ error: say.index.unknownHabit }, 404);
+  if (isLocked(date, todayKey())) return c.json({ error: say.index.thatDayIsLocked }, 409);
   const done = await wantedDone(c.req);
   const removed = done === true ? null : await c.env.DB.prepare("DELETE FROM habit_tick WHERE date = ? AND key = ?").bind(date, key).run();
   if (done ?? !removed?.meta.changes) {
@@ -1237,7 +1238,7 @@ app.post("/v1/day/:date/supplement", async (c) => {
   const body = await c.req.json<{ moment?: unknown; supplement?: unknown; taken?: unknown; status?: unknown }>().catch(() => null);
   const status = body?.status === "taken" || body?.status === "skipped" || body?.status === "none" ? body.status : typeof body?.taken === "boolean" ? (body.taken ? "taken" : "none") : null;
   if (!body || typeof body.moment !== "string" || !status || (body.supplement !== undefined && typeof body.supplement !== "string")) {
-    return c.json({ error: "Send the moment, a status of taken, skipped or none, and optionally one supplement." }, 400);
+    return c.json({ error: say.index.sendTheMomentAStatus }, 400);
   }
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
   const db = c.env.DB;
@@ -1245,7 +1246,7 @@ app.post("/v1/day/:date/supplement", async (c) => {
   const due = daySupplements((await Config.load(db)).get("supplements", date), date, current.results).moments.find((m) => m.key === body.moment);
   // Skipping a whole moment leaves alone what has already been taken.
   const wanted = due?.items.filter((i) => (body.supplement === undefined ? !(status === "skipped" && i.taken) : i.key === body.supplement)) ?? [];
-  if (!due?.items.length || (body.supplement !== undefined && !wanted.length)) return c.json({ error: "Nothing is due then." }, 404);
+  if (!due?.items.length || (body.supplement !== undefined && !wanted.length)) return c.json({ error: say.index.nothingIsDueThen }, 404);
   if (wanted.length) {
     await db.batch(
       wanted.map((i) =>
@@ -1264,7 +1265,7 @@ app.post("/v1/day/:date/supplement", async (c) => {
 });
 
 /** The reminder jobs that can be skipped for a day, and what the coach is told they are. The weigh-in and closing the day cannot be skipped: not doing either is a missed day. */
-const SKIP_LABEL: Record<string, string> = { whey: "Whey", meal: "Logging the first meal", check: "The protein target", sunday: "The Sunday review" };
+const SKIP_LABEL: Record<string, string> = { whey: say.index.whey, meal: say.index.loggingTheFirstMeal, check: say.index.theProteinTarget, sunday: say.index.theSundayReview };
 
 // Records that the person is not doing something today, or takes that back. `thing` is one of the
 // reminder jobs above or "habit:<key>". It answers that thing's reminders; it is never evidence
@@ -1272,10 +1273,10 @@ const SKIP_LABEL: Record<string, string> = { whey: "Whey", meal: "Logging the fi
 app.post("/v1/day/:date/skip", async (c) => {
   const date = c.req.param("date");
   const body = await c.req.json<{ thing?: unknown; skipped?: unknown }>().catch(() => null);
-  if (!body || typeof body.thing !== "string" || typeof body.skipped !== "boolean") return c.json({ error: "Send the thing and whether it is skipped." }, 400);
+  if (!body || typeof body.thing !== "string" || typeof body.skipped !== "boolean") return c.json({ error: say.index.sendTheThingAndWhether }, 400);
   const cfg = c.get("cfg");
   const known = body.thing in SKIP_LABEL || (body.thing.startsWith("habit:") && cfg.get("habits", date).some((h) => `habit:${h.key}` === body.thing));
-  if (!known) return c.json({ error: "That cannot be skipped." }, 404);
+  if (!known) return c.json({ error: say.index.thatCannotBeSkipped }, 404);
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
   await (body.skipped
     ? c.env.DB.prepare("INSERT OR IGNORE INTO skip (date, thing) VALUES (?, ?)").bind(date, body.thing)
@@ -1289,15 +1290,15 @@ app.post("/v1/day/:date/skip", async (c) => {
 app.post("/v1/day/:date/food", async (c) => {
   const date = c.req.param("date");
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
-  if (date > todayKey()) return c.json({ error: "That day has not come yet." }, 409);
+  if (date > todayKey()) return c.json({ error: say.index.thatDayHasNotCome }, 409);
   const body = await c.req.json<{ id?: unknown; description?: unknown; quantity?: unknown; kcal?: unknown; protein_g?: unknown }>().catch(() => null);
   const description = typeof body?.description === "string" ? body.description.trim() : "";
-  if (!description || description.length > 120) return c.json({ error: "The name needs 1 to 120 characters." }, 400);
+  if (!description || description.length > 120) return c.json({ error: say.index.theNameNeeds1To }, 400);
   const quantity = typeof body?.quantity === "string" ? body.quantity.trim() : "";
-  if (quantity.length > 60) return c.json({ error: "The quantity can be up to 60 characters." }, 400);
+  if (quantity.length > 60) return c.json({ error: say.index.theQuantityCanBeUp }, 400);
   const { kcal, protein_g } = body!;
   if (typeof kcal !== "number" || !(kcal >= 0 && kcal <= 5000) || typeof protein_g !== "number" || !(protein_g >= 0 && protein_g <= 300)) {
-    return c.json({ error: "Calories must be 0 to 5,000 and protein 0 to 300g." }, 400);
+    return c.json({ error: say.index.caloriesMustBe0To }, 400);
   }
   // The phone sends it again when it lost the answer; it may already have been saved.
   const id = opId(body!.id);
@@ -1317,7 +1318,7 @@ app.post("/v1/day/:date/food", async (c) => {
 app.post("/v1/day/:date/checklist/:key", async (c) => {
   const date = c.req.param("date");
   const item = c.get("cfg").get("checklist", date).find((i) => i.key === c.req.param("key"));
-  if (!item) return c.json({ error: "unknown checklist item" }, 404);
+  if (!item) return c.json({ error: say.index.unknownChecklistItem }, 404);
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
   const done = await wantedDone(c.req);
   const removed = done === true ? null : await c.env.DB.prepare("DELETE FROM food_entry WHERE date = ? AND checklist_key = ?").bind(date, item.key).run();
@@ -1339,22 +1340,22 @@ app.patch("/v1/food/:id", async (c) => {
     .catch(() => null);
   const inRange = (v: unknown, max: number) => v === undefined || (typeof v === "number" && v >= 0 && v <= max);
   if (!body || typeof body !== "object" || !inRange(body.kcal, 5000) || !inRange(body.protein_g, 300)) {
-    return c.json({ error: "Calories must be 0 to 5,000 and protein 0 to 300g." }, 400);
+    return c.json({ error: say.index.caloriesMustBe0To }, 400);
   }
   const description = body.description === undefined ? undefined : typeof body.description === "string" ? body.description.trim() : null;
   if (description !== undefined && (!description || description.length > 120)) {
-    return c.json({ error: "The name needs 1 to 120 characters." }, 400);
+    return c.json({ error: say.index.theNameNeeds1To }, 400);
   }
   const quantity =
     body.quantity === undefined ? undefined : body.quantity === null ? null : typeof body.quantity === "string" ? body.quantity.trim() : false;
   if (quantity === false || (typeof quantity === "string" && quantity.length > 60)) {
-    return c.json({ error: "The quantity can be up to 60 characters." }, 400);
+    return c.json({ error: say.index.theQuantityCanBeUp }, 400);
   }
   const row = await c.env.DB.prepare("SELECT * FROM food_entry WHERE id = ?").bind(id).first<FoodRow>();
-  if (!row) return c.json({ error: "not found" }, 404);
+  if (!row) return c.json({ error: say.index.notFound }, 404);
   if (isLocked(row.date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
   // A checklist tick carries the checklist's own numbers; it is changed by editing the checklist.
-  if (row.source === "checklist") return c.json({ error: "A checklist tick cannot be edited. Untick it, or log the food instead." }, 409);
+  if (row.source === "checklist") return c.json({ error: say.index.aChecklistTickCannotBe }, 409);
   await c.env.DB.prepare("UPDATE food_entry SET description = ?, quantity = ?, kcal = ?, protein_g = ? WHERE id = ?")
     .bind(
       description ?? row.description,
@@ -1370,7 +1371,7 @@ app.patch("/v1/food/:id", async (c) => {
 app.delete("/v1/food/:id", async (c) => {
   const id = Number(c.req.param("id"));
   const row = await c.env.DB.prepare("SELECT date FROM food_entry WHERE id = ?").bind(id).first<{ date: string }>();
-  if (!row) return c.json({ error: "not found" }, 404);
+  if (!row) return c.json({ error: say.index.notFound }, 404);
   if (isLocked(row.date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
   await c.env.DB.prepare("DELETE FROM food_entry WHERE id = ?").bind(id).run();
   return c.json(await reopenIfUnearned(c.env.DB, row.date));
@@ -1399,7 +1400,7 @@ app.get("/v1/export", async (c) =>
 app.post("/v1/import", async (c) => {
   const body = await c.req.json<{ confirm?: string; data?: Record<string, unknown> }>().catch(() => null);
   if (body?.confirm !== "replace-everything" || !body.data || body.data.version !== 1) {
-    return c.json({ error: 'Send { confirm: "replace-everything", data: <a version 1 export> }.' }, 400);
+    return c.json({ error: say.index.sendConfirmReplaceEverythingData }, 400);
   }
   const counts: Record<string, number> = {};
   const db = c.env.DB;
@@ -1410,18 +1411,18 @@ app.post("/v1/import", async (c) => {
     const rows = body.data[table];
     // An older export may lack a table added since; leave that table as it is.
     if (rows === undefined) continue;
-    if (!Array.isArray(rows)) return c.json({ error: `"${table}" in the file is not a list.` }, 400);
-    if ((rows as unknown[]).some((row) => !row || typeof row !== "object")) return c.json({ error: `"${table}" has a row that is not an object.` }, 400);
+    if (!Array.isArray(rows)) return c.json({ error: say.index.inTheFileIsNot(table) }, 400);
+    if ((rows as unknown[]).some((row) => !row || typeof row !== "object")) return c.json({ error: say.index.hasARowThatIs(table) }, 400);
     // These columns hold JSON. One that cannot be read would stop the app, and the next restore with it.
     for (const [column, shape] of Object.entries(BACKUP_JSON[table] ?? {})) {
       const bad = (rows as Record<string, unknown>[]).findIndex((row) => !shape(row[column], row));
-      if (bad >= 0) return c.json({ error: `"${table}" has a damaged ${column}, in row ${bad + 1}. Nothing was changed.` }, 400);
+      if (bad >= 0) return c.json({ error: say.index.hasADamagedInRow({ table, column, bad: bad + 1 }) }, 400);
     }
     const info = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
     const all = info.results.map((r) => r.name);
     const columns = [...new Set((rows as object[]).flatMap((row) => Object.keys(row)))];
     const unknown = columns.filter((col) => !all.includes(col));
-    if (unknown.length) return c.json({ error: `"${table}" has columns this version does not know: ${unknown.join(", ")}.` }, 400);
+    if (unknown.length) return c.json({ error: say.index.hasColumnsThisVersionDoes({ table, unknown: unknown.join(", ") }) }, 400);
     plan.push({ table, columns, rows: rows as Record<string, unknown>[] });
   }
 
@@ -1454,7 +1455,7 @@ app.post("/v1/import", async (c) => {
     );
   } catch (error) {
     await db.batch(plan.map(({ table }) => db.prepare(`DROP TABLE IF EXISTS ${stage(table)}`))).catch(() => {});
-    return c.json({ error: `Nothing was changed. The restore failed: ${(error as Error).message}` }, 400);
+    return c.json({ error: say.index.nothingWasChangedTheRestore((error as Error).message) }, 400);
   }
   await db.batch(plan.map(({ table }) => db.prepare(`DROP TABLE IF EXISTS ${stage(table)}`)));
   return c.json({ restored: counts });
@@ -1495,7 +1496,7 @@ async function nightly(env: Env) {
   const bucket = env.BACKUPS;
   if (weekdayNumber === 1 && bucket) {
     // The 23:30 run on Monday finds the copy made at 00:05 and leaves it.
-    await job("backup", async () => ((await bucket.head(`weekly/fit-${today}.json`)) ? "already saved" : saveBackup(env.DB, bucket, today)));
+    await job("backup", async () => ((await bucket.head(`weekly/fit-${today}.json`)) ? say.index.alreadySaved : saveBackup(env.DB, bucket, today)));
   }
 }
 

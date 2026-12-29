@@ -10,6 +10,7 @@ import { recordEvents } from "./records";
 import { isLocked, validDate } from "./status";
 import { addDays } from "./streak";
 import type { SessionExercise, SetType } from "./workouts";
+import { say } from "./text";
 
 export { keyOf };
 
@@ -48,7 +49,7 @@ type SetDbRow = {
   distance_m: number | null;
   took_seconds: number | null;
 };
-const SET_COLUMNS = "exercise_idx, set_idx, exercise_name, exercise_id, set_type, reps, weight_kg, seconds, distance_m, took_seconds";
+const SET_COLUMNS = say.history.exerciseIdxSetIdxExercise;
 type PackedSet = [number, number, string, string | null, SetType | null, number | null, number | null, number | null, number | null, number | null];
 /** Every set of a workout as one row, so years of sets are quick to read: a row each took most of the request. */
 const packedSets = (table: string, owner: string, where: string) => `SELECT ${owner} AS owner, json_group_array(json_array(${SET_COLUMNS})) AS sets FROM ${table} WHERE ${where} GROUP BY ${owner} ORDER BY ${owner}`;
@@ -105,7 +106,7 @@ export async function loadWorkouts(db: D1Database, since = ""): Promise<HistoryW
     out.push({
       id: `hevy:${row.id}`,
       date: row.date,
-      title: row.title ?? "Workout",
+      title: row.title ?? say.history.workout,
       source: "hevy",
       exercises: (JSON.parse(row.exercises) as HistoryExercise[]).filter((e) => e.sets.length),
     });
@@ -123,7 +124,7 @@ export async function loadWorkouts(db: D1Database, since = ""): Promise<HistoryW
   for (const { owner: date, sets: packed } of sets.results as { owner: string; sets: string }[]) {
     const rows = unpack(packed);
     if (watchDates.has(date) && rows.every(blank)) continue;
-    out.push({ id: `app:${date}`, date, title: titleBy.get(date) ?? "Session", source: "app", exercises: groupSets(rows), minutes: timedBy.get(date) ?? null });
+    out.push({ id: `app:${date}`, date, title: titleBy.get(date) ?? say.history.session, source: "app", exercises: groupSets(rows), minutes: timedBy.get(date) ?? null });
   }
   const extraRows = new Map((extraSets.results as { owner: string; sets: string }[]).map((r) => [r.owner, unpack(r.sets)]));
   for (const w of extras.results as { id: string; date: string; title: string; started_at: string | null; finished_at: string | null }[]) {
@@ -197,7 +198,7 @@ export function aimsFrom(
 function setWords(s: StoredSet): string {
   const load = [s.weight_kg != null ? loadWords(s.weight_kg) : null, s.reps != null ? `${s.reps}` : null].filter(Boolean).join(" x ");
   if (load) return load;
-  const time = s.seconds != null ? (s.seconds >= 120 ? `${Math.round(s.seconds / 60)} min` : `${s.seconds} sec`) : null;
+  const time = s.seconds != null ? (s.seconds >= 120 ? say.history.min(Math.round(s.seconds / 60)) : say.history.sec(s.seconds)) : null;
   return [time, s.distance_m ? distance(s.distance_m) : null].filter(Boolean).join(", ") || "done";
 }
 
@@ -222,7 +223,7 @@ export function trainingByDay(workouts: HistoryWorkout[], from: string, to: stri
     if (w.source === "app") day.logged.push(...lines.map((l) => l.text));
     else {
       const n = lines.reduce((sum, l) => sum + l.n, 0);
-      day.extra.push(`${w.title}, ${n} ${n === 1 ? "set" : "sets"}. ${lines.map((l) => l.text).join("; ")}`);
+      day.extra.push(say.history.titleAndNAndLines({ title: w.title, n, lines: lines.map((l) => l.text).join("; ") }));
     }
     out.set(w.date, day);
   }
@@ -286,15 +287,15 @@ export function exerciseSeries(workouts: HistoryWorkout[], name: string, id?: st
 }
 
 const ACTIVITY_TITLE: Record<string, string> = {
-  running: "Run",
-  running_treadmill: "Treadmill run",
-  walking: "Walk",
-  hiking: "Hike",
-  biking: "Ride",
-  badminton: "Badminton",
-  yoga: "Yoga",
-  strength_training: "Strength session",
-  swimming_pool: "Swim",
+  running: say.history.run,
+  running_treadmill: say.history.treadmillRun,
+  walking: say.history.walk,
+  hiking: say.history.hike,
+  biking: say.history.ride,
+  badminton: say.history.badminton,
+  yoga: say.history.yoga,
+  strength_training: say.history.strengthSession,
+  swimming_pool: say.history.swim,
 };
 type IncomingActivity = { id?: unknown; type?: unknown; title?: unknown; started_at?: unknown; ended_at?: unknown; distance_m?: unknown; source?: unknown };
 export type CleanActivity = { id: string; date: string; type: string; title: string; started_at: string; minutes: number; distance_m: number | null; source: string | null };
@@ -389,7 +390,7 @@ export function historyRoutes(deps: { dateOf: (at: Date) => string; today: () =>
   // The phone sends what the watch recorded. Sending the same session again updates it.
   app.put("/activities", async (c) => {
     const body = await c.req.json<{ activities?: unknown }>().catch(() => null);
-    if (!Array.isArray(body?.activities) || body.activities.length > 100) return c.json({ error: "Send up to 100 activities." }, 400);
+    if (!Array.isArray(body?.activities) || body.activities.length > 100) return c.json({ error: say.history.sendUpTo100Activities }, 400);
     const clean = (body.activities as IncomingActivity[])
       .map((a) => (a && typeof a === "object" ? cleanActivity(a, Date.now(), deps.dateOf) : null))
       .filter((a): a is CleanActivity => a !== null);
@@ -422,7 +423,7 @@ export function historyRoutes(deps: { dateOf: (at: Date) => string; today: () =>
   app.get("/workouts", async (c) => {
     const limit = Math.max(1, Math.min(Math.floor(Number(c.req.query("limit") ?? 2000)) || 2000, 2000));
     const before = c.req.query("before");
-    if (before !== undefined && !validDate(before)) return c.json({ error: "bad date" }, 400);
+    if (before !== undefined && !validDate(before)) return c.json({ error: say.common.badDate }, 400);
     const all = (await loadWorkouts(c.env.DB)).reverse();
     const from = before ? all.filter((w) => w.date < before) : all;
     // A page never ends part-way through a date, so paging by date cannot skip a workout.
@@ -440,7 +441,7 @@ export function historyRoutes(deps: { dateOf: (at: Date) => string; today: () =>
   app.get("/workouts/:id", async (c) => {
     const all = await loadWorkouts(c.env.DB);
     const workout = all.find((w) => w.id === c.req.param("id"));
-    if (!workout) return c.json({ error: "No such workout." }, 404);
+    if (!workout) return c.json({ error: say.history.noSuchWorkout }, 404);
     const { sets, volume_kg } = summarise(workout);
     return c.json({ ...workout, sets, volume_kg, records: recordEvents(all, await loadCustoms(c.env.DB)).filter((r) => r.workout_id === workout.id) });
   });
@@ -473,7 +474,7 @@ export function historyRoutes(deps: { dateOf: (at: Date) => string; today: () =>
   app.get("/exercise", async (c) => {
     const name = c.req.query("name")?.trim() ?? "";
     const id = c.req.query("id")?.trim() || null;
-    if (!name && !id) return c.json({ error: "name or id is required" }, 400);
+    if (!name && !id) return c.json({ error: say.history.nameOrIdIsRequired }, 400);
     const customs = await loadCustoms(c.env.DB);
     const series = exerciseSeries(await loadWorkouts(c.env.DB), name || exerciseById(id, customs)?.name || "", id, customs);
     return c.json(series);

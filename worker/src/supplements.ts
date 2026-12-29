@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 import type { Asked, Supplements } from "./config";
 import { addDays } from "./streak";
+import { say } from "./text";
 
 type Env = { DB: D1Database };
 type DoseRow = { date: string; moment: string; supplement: string; status?: string };
@@ -46,7 +47,7 @@ export function daySupplements(config: Supplements, date: string, doses: { momen
 /** "4 of 5" or "3 of 5, 1 skipped" for the coach, or null when nothing was due. */
 export function dosesLine(day: { due: number; taken: number; skipped: number }): string | null {
   if (!day.due) return null;
-  return `${day.taken} of ${day.due}${day.skipped ? `, ${day.skipped} skipped` : ""}`;
+  return say.supplements.ofText({ taken: day.taken, due: day.due, skipped: day.skipped });
 }
 export type DaySupplements = ReturnType<typeof daySupplements>;
 
@@ -56,25 +57,25 @@ const slug = (prefix: string, n: number) => `${prefix}_${Date.now().toString(36)
 
 /** Checks a list sent from Settings. Returns it cleaned, or a sentence saying what is wrong. */
 export function cleanSupplements(v: any): Supplements | string {
-  if (!v || !Array.isArray(v.moments) || !Array.isArray(v.items)) return "Send the moments and the supplements.";
-  if (v.moments.length < 1 || v.moments.length > 8) return "Between 1 and 8 moments.";
-  if (v.items.length > 30) return "Up to 30 supplements.";
+  if (!v || !Array.isArray(v.moments) || !Array.isArray(v.items)) return say.supplements.sendTheMomentsAndThe;
+  if (v.moments.length < 1 || v.moments.length > 8) return say.supplements.between1And8Moments;
+  if (v.items.length > 30) return say.supplements.upTo30Supplements;
   const moments = [];
   for (const [n, m] of v.moments.entries()) {
-    if (!text(m?.label, 40) || !m.label.trim() || !whole(m.hour, 0, 23) || !whole(m.minute, 0, 59)) return "Each moment needs a name and a valid time.";
+    if (!text(m?.label, 40) || !m.label.trim() || !whole(m.hour, 0, 23) || !whole(m.minute, 0, 59)) return say.supplements.eachMomentNeedsAName;
     // Keys stay stable so doses already recorded still match after a rename.
     moments.push({ key: text(m.key, 40) && m.key ? m.key : slug("moment", n), label: m.label.trim(), hour: m.hour, minute: m.minute });
   }
-  if (new Set(moments.map((m) => m.key)).size !== moments.length) return "Two moments have the same key.";
+  if (new Set(moments.map((m) => m.key)).size !== moments.length) return say.supplements.twoMomentsHaveTheSame;
   const known = new Set(moments.map((m) => m.key));
   const items = [];
   for (const [n, i] of v.items.entries()) {
-    if (!text(i?.name, 40) || !i.name.trim() || !text(i.dose ?? "", 40)) return "Each supplement needs a name of up to 40 characters.";
+    if (!text(i?.name, 40) || !i.name.trim() || !text(i.dose ?? "", 40)) return say.supplements.eachSupplementNeedsAName;
     if (!Array.isArray(i.moments) || i.moments.length < 1 || !i.moments.every((k: unknown) => typeof k === "string" && known.has(k))) {
-      return `Pick at least one moment for ${i.name.trim()}.`;
+      return say.supplements.pickAtLeastOneMoment(i.name.trim());
     }
     const days = Array.isArray(i.days) ? [...new Set(i.days as unknown[])] : [];
-    if (!days.every((d) => whole(d, 0, 6))) return "Days are numbers from 0 (Sunday) to 6.";
+    if (!days.every((d) => whole(d, 0, 6))) return say.supplements.daysAreNumbersFrom0;
     items.push({
       key: text(i.key, 40) && i.key ? i.key : slug("supp", n),
       name: i.name.trim(),
@@ -84,7 +85,7 @@ export function cleanSupplements(v: any): Supplements | string {
       days: days.length === 7 ? [] : (days as number[]).sort(),
     });
   }
-  if (new Set(items.map((i) => i.key)).size !== items.length) return "Two supplements have the same key.";
+  if (new Set(items.map((i) => i.key)).size !== items.length) return say.supplements.twoSupplementsHaveTheSame;
   return { moments, items };
 }
 

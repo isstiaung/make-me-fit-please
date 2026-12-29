@@ -3,6 +3,7 @@
 // Each proposed number comes with the sum behind it, so the app can show where it came from.
 import { imperial, weight } from "./units";
 import type { Person } from "./config";
+import { say } from "./text";
 
 /** For a server with no targets saved yet. Setup saves the person's own. */
 export const FALLBACK_TARGETS = { kcal: 2000, protein_g: 120, steps: 8000 };
@@ -40,12 +41,12 @@ export function targetsProblem(t: Partial<Record<keyof Targets, unknown>> | null
     (within(t?.kcal, floor, KCAL_MOST) || inForce.some((x) => x.kcal === t?.kcal)) &&
     (within(t?.protein_g, low, high) || inForce.some((x) => x.protein_g === t?.protein_g)) &&
     within(t?.steps, STEPS.low, STEPS.high);
-  return ok ? null : `Calories must be ${floor.toLocaleString("en")} to 5,000, protein ${low} to ${high}g for your weight, and steps 1,000 to 40,000.`;
+  return ok ? null : say.targets.caloriesMustBeTo5({ floor: floor.toLocaleString("en"), low, high });
 }
 
 /** Whether a goal weight is under a healthy one for the height, by body-mass index. Without a height it cannot be said. */
 export const goalTooLow = (goalKg: number, heightCm: number | null): boolean => !!heightCm && goalKg / (heightCm / 100) ** 2 < 18.5;
-export const GOAL_TOO_LOW = "That goal is below a healthy weight for your height. Pick a higher one.";
+export const GOAL_TOO_LOW = say.targets.thatGoalIsBelowA;
 
 export const PACES = { gentle: 0.003, steady: 0.006, fast: 0.009 } as const;
 export type Pace = keyof typeof PACES;
@@ -64,11 +65,11 @@ export const weeklyLoss = (weightKg: number, pace: Pace): number => Math.min(MAX
  * when height and age are known; otherwise 30 a kilogram.
  */
 export function maintenanceEstimate(weightKg: number, person: Pick<Person, "height_cm" | "birth_year" | "sex">, year: number): { kcal: number; how: string } {
-  if (!person.height_cm || !person.birth_year) return { kcal: to10(weightKg * 30), how: `${imperial() ? `${weight(weightKg)} × 13.6` : `${weightKg} kg × 30`} calories, a common estimate for someone who trains. Add your height and birth year for a closer one.` };
+  if (!person.height_cm || !person.birth_year) return { kcal: to10(weightKg * 30), how: say.targets.caloriesACommonEstimateFor({ imperial: imperial(), weight: weight(weightKg), weightKg }) };
   const age = year - person.birth_year;
   const offset = person.sex === "male" ? 5 : person.sex === "female" ? -161 : -78;
   const rest = 10 * weightKg + 6.25 * person.height_cm - 5 * age + offset;
-  return { kcal: to10(rest * 1.5), how: `About ${to10(rest).toLocaleString("en")} calories a day at rest (Mifflin-St Jeor formula, from your weight, height and age), × 1.5 because you train and walk.` };
+  return { kcal: to10(rest * 1.5), how: say.targets.aboutCaloriesADayAt(to10(rest).toLocaleString("en")) };
 }
 
 export type Proposal = {
@@ -92,11 +93,11 @@ export function propose(weightKg: number, person: Pick<Person, "height_cm" | "bi
     weekly_loss_kg: loss,
     how: {
       kcal:
-        `${hold.how} That is ${hold.kcal.toLocaleString("en")} to hold your weight.` +
-        (cut ? ` Losing ${weight(loss)} a week means ${cut} fewer a day.` : "") +
-        (hold.kcal - cut < floor ? ` It stops at ${floor.toLocaleString("en")}: the app never goes lower.` : hold.kcal - cut > KCAL_MOST ? ` It stops at ${KCAL_MOST.toLocaleString("en")}: the app never goes higher.` : ""),
-      protein_g: `${imperial() ? `${weight(weightKg)} × 0.82` : `${weightKg} kg × 1.8`} grams, a common amount for keeping muscle while training.${protein > high ? ` It stops at ${high}, which is plenty at any weight.` : ""}`,
-      steps: "A common daily goal. The weekly review can change it.",
+        say.targets.thatIsToHoldYour({ how: hold.how, kcal: hold.kcal.toLocaleString("en") }) +
+        (cut ? say.targets.losingAWeekMeansFewer({ loss: weight(loss), cut }) : "") +
+        (hold.kcal - cut < floor ? say.targets.itStopsAtTheApp(floor.toLocaleString("en")) : hold.kcal - cut > KCAL_MOST ? say.targets.itStopsAtTheAppNever(KCAL_MOST.toLocaleString("en")) : ""),
+      protein_g: say.targets.gramsACommonAmountFor({ imperial: imperial(), weight: weight(weightKg), weightKg, protein, high }),
+      steps: say.targets.aCommonDailyGoalThe,
     },
   };
 }

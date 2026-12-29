@@ -13,6 +13,7 @@ import { stakeLedger } from "./stake";
 import { dayStatus, programPhase, validDate } from "./status";
 import { addDays, standing, weekStart, type DayType } from "./streak";
 import { FALLBACK_TARGETS } from "./targets";
+import { say } from "./text";
 
 /** How a day is described to the coach: its type if kept, otherwise its status. */
 export function describeDay(date: string, type: DayType | null, today: string, programStart: string): string {
@@ -230,7 +231,7 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
       sets_done: setsBy.get(d) ?? 0,
       sets_planned: brief ? plannedSets(brief) : 0,
       extra_workouts: trained.get(d)?.extra ?? [],
-      from_watch: watched.results.filter((a) => a.date === d).map((a) => `${a.title}: ${Math.round(a.minutes)} min${a.distance_m ? `, ${distance(a.distance_m)}` : ""}`),
+      from_watch: watched.results.filter((a) => a.date === d).map((a) => say.progress.fromWatch({ title: a.title, minutes: Math.round(a.minutes), distance: a.distance_m ? distance(a.distance_m) : null })),
     });
   }
   // What next week's targets are judged against: the latest targets before the Monday this
@@ -336,12 +337,12 @@ export async function reviewIfMissing(env: Env, deps: Deps): Promise<string> {
     db.prepare("SELECT 1 FROM skip WHERE date = ? AND thing = 'sunday'").bind(sunday),
     db.prepare("SELECT 1 FROM day WHERE weight_kg IS NOT NULL AND date >= ? AND date <= ? LIMIT 1").bind(monday, sunday),
   ]);
-  if (done.results.length) return "already reviewed";
-  if (skipped.results.length) return "skipped by them";
-  if (!weighed.results.length) return "nothing to review";
+  if (done.results.length) return say.progress.alreadyReviewed;
+  if (skipped.results.length) return say.progress.skippedByThem;
+  if (!weighed.results.length) return say.progress.nothingToReview;
   const failure = await writeWeekReview(env, deps, true);
   if (failure) throw new Error(failure.error);
-  return `written for the week of ${monday}`;
+  return say.progress.writtenForTheWeekOf(monday);
 }
 
 export function progressRoutes(deps: Deps) {
@@ -356,7 +357,7 @@ export function progressRoutes(deps: Deps) {
     const neck = num(body.neck_cm, 25, 60);
     const hip = num(body.hip_cm, 60, 180);
     if (!DATE_RE.test(date) || waist === undefined || neck === undefined || hip === undefined) {
-      return c.json({ error: imperial() ? "Enter the measurements in inches." : "Enter the measurements in centimetres." }, 400);
+      return c.json({ error: imperial() ? say.progress.enterTheMeasurementsInInches : say.progress.enterTheMeasurementsInCentimetres }, 400);
     }
     await c.env.DB.prepare(
       "INSERT INTO measurement (date, waist_cm, neck_cm, hip_cm) VALUES (?, ?, ?, ?) ON CONFLICT (date) DO UPDATE SET waist_cm = excluded.waist_cm, neck_cm = excluded.neck_cm, hip_cm = COALESCE(excluded.hip_cm, hip_cm)",
@@ -377,7 +378,7 @@ export function progressRoutes(deps: Deps) {
       run_min: num(b.run_min, 1, 600),
     };
     if (!DATE_RE.test(date) || Object.values(v).some((x) => x === undefined)) {
-      return c.json({ error: "One of the benchmark numbers is out of range." }, 400);
+      return c.json({ error: say.progress.oneOfTheBenchmarkNumbers }, 400);
     }
     await c.env.DB.prepare(
       `INSERT INTO benchmark (date, pushups, pullups, plank_sec, run_km, run_min) VALUES (?, ?, ?, ?, ?, ?)
@@ -396,7 +397,7 @@ export function progressRoutes(deps: Deps) {
     const body = await c.req.json<{ paid?: boolean }>().catch(() => ({}) as { paid?: boolean });
     const ledger = await loadLedger(c.env.DB, deps.todayKey(), c.get("cfg"));
     const row = ledger.weeks.find((w) => w.week_start === week);
-    if (!row) return c.json({ error: "Nothing is owed for that week." }, 404);
+    if (!row) return c.json({ error: say.progress.nothingIsOwedForThat }, 404);
     if (body.paid === false) {
       await c.env.DB.prepare("DELETE FROM stake_settlement WHERE week_start = ?").bind(week).run();
     } else {
@@ -420,7 +421,7 @@ export function progressRoutes(deps: Deps) {
     const today = deps.todayKey();
     const asked = c.req.query("week");
     if (asked !== undefined && (!validDate(asked) || weekStart(asked) !== asked || asked > today)) {
-      return c.json({ error: "week must be a Monday, not in the future" }, 400);
+      return c.json({ error: say.progress.weekMustBeAMonday }, 400);
     }
     const monday = asked ?? weekStart(today);
     const sunday = addDays(monday, 6);

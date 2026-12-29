@@ -3,6 +3,7 @@
 
 import { esc } from "./esc";
 import { pageTop } from "./web";
+import { say } from "./text";
 
 /** Wrong PINs allowed inside the window before the box locks for everyone. */
 export const PIN_MAX_WRONG = 5;
@@ -83,16 +84,16 @@ button{width:100%;margin-top:14px;padding:14px;border:0;border-radius:12px;backg
  * `action` is the address the box posts to.
  */
 export function renderPinPage(message: string | null, locked: boolean, action = ""): string {
-  return `${pageTop("Private page", CSS)}<main>
-<h1>Enter the PIN</h1>
-<p>This page is private. This phone is then remembered for ${PIN_REMEMBER_DAYS} days.</p>
+  return `${pageTop(say.page.privatePage, CSS)}<main>
+<h1>${esc(say.page.enterThePin)}</h1>
+<p>${esc(say.page.remembered(PIN_REMEMBER_DAYS))}</p>
 ${message ? `<p class="bad" role="alert">${esc(message)}</p>` : ""}
 ${
   locked
     ? ""
-    : `<form method="post"${action ? ` action="${esc(action)}"` : ""}><label for="pin">PIN</label>
+    : `<form method="post"${action ? ` action="${esc(action)}"` : ""}><label for="pin">${esc(say.page.pin)}</label>
 <input id="pin" name="pin" inputmode="numeric" autocomplete="one-time-code" enterkeyhint="go" maxlength="12" required autofocus>
-<button type="submit">Open</button></form>`
+<button type="submit">${esc(say.page.open)}</button></form>`
 }
 </main></body></html>`;
 }
