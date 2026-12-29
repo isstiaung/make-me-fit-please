@@ -9,7 +9,7 @@ flowchart LR
     HC[Health Connect] --> APP
     WK <--> DB[(D1 database)]
     WK -->|weekly copy, if on| R2[(R2 storage)]
-    WK -->|if a key is set| CL[Claude API]
+    WK -->|if a key is set| CL[The AI provider]
     PARTNER[Partner's browser] -->|link and PIN| WK
     CRON[Every half hour] --> WK
 ```
@@ -34,7 +34,8 @@ flowchart LR
 | `history.ts`, `records.ts`, `analytics.ts` | Past workouts, personal records, sets per muscle |
 | `library.ts`, `library.json`, `exercise-names.json` | The exercise library, and matching names to it. A test writes the [list of exercises without a picture](exercises-without-a-picture.md) from it |
 | `budget.ts`, `supplements.ts`, `fasting.ts`, `maintenance.ts` | What their names say |
-| `claude.ts`, `brief.ts`, `review.ts` | The AI coach's three jobs and their instructions |
+| `coach.ts` | The one place that asks an AI: Claude through its own library, any other provider in OpenAI's chat format. Checks every answer |
+| `food.ts`, `brief.ts`, `review.ts` | The AI coach's three jobs and their instructions |
 | `summary.ts` | The weekly review without an AI key |
 | `page.ts`, `pin.ts`, `access.ts` | The partner page and what protects it |
 | `web.ts`, `esc.ts` | The top and base styles every web page shares, and making text safe to put in one |

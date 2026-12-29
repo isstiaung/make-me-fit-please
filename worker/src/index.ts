@@ -1,14 +1,14 @@
-import Anthropic from "@anthropic-ai/sdk";
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { plannedSets, workingSetCount, writeNote, type Brief } from "./brief";
 import { ahead, choices, firstPlan, position, roundOf, atPosition, REST, sessionAt, sessionByKey, type PlanRecord } from "./plan";
-import { estimateFood, RefusedError, UnreadableError, type FoodImage } from "./claude";
+import { coachFailure, type FoodImage } from "./coach";
+import { estimateFood } from "./food";
 import { carriedKcal, suggestedToday } from "./budget";
 import { Config, eveningTimes, kitNow, profileText, type Person, type PlannedSession, type Rules } from "./config";
 import { signedIn, type AccessApp } from "./access";
 import { dateKey, nightTime, setZone, todayKey } from "./clock";
-import { credentials, hasCoach, server } from "./server";
+import { credentials, hasCoach, server, type CoachEnv } from "./server";
 import { FALLBACK_TARGETS, kcalFloor } from "./targets";
 import { BACKUP_JSON, BACKUP_TABLES, backupRoutes, exportAll, saveBackup } from "./backup";
 import { renderPage, type PageDay } from "./page";
@@ -46,13 +46,9 @@ import {
   type DayType,
 } from "./streak";
 
-type Env = {
+type Env = CoachEnv & {
   DB: D1Database;
   APP_TOKEN: string;
-  ANTHROPIC_API_KEY?: string;
-  ANTHROPIC_AUTH_TOKEN?: string;
-  /** The Claude model the coach uses. Left out, the one in server.ts. */
-  COACH_MODEL?: string;
   /** Long random string in the link given to the accountability partner. */
   VIEW_TOKEN?: string;
   /** When set, the partner page asks for this PIN after the link. */
@@ -406,26 +402,6 @@ function sessionProgress(brief: Brief | null, rows: SetRow[], rules: Rules) {
     ? rows.filter((r) => r.set_type !== "warmup" && r.set_idx < (brief.session.exercises[r.exercise_idx]?.sets ?? 0)).length
     : 0;
   return { done, planned, needed_for_full: setsNeededForFull(planned, rules) };
-}
-
-function coachFailure(error: unknown): { error: string; status: 422 | 429 | 502 | 503 } | null {
-  if (error instanceof RefusedError) return { error: error.message, status: 422 };
-  if (error instanceof Anthropic.AuthenticationError) {
-    return { error: "coach credentials rejected", status: 503 };
-  }
-  if (error instanceof Anthropic.RateLimitError) {
-    return { error: "coach is busy, try again in a minute", status: 429 };
-  }
-  if (error instanceof Anthropic.APIError) {
-    console.error("anthropic error", error.status, error.message);
-    return { error: "coach request failed", status: 502 };
-  }
-  // An answer cut short or not in the shape asked for. Asking again usually works.
-  if (error instanceof UnreadableError || error instanceof Anthropic.AnthropicError) {
-    console.error("coach answer unreadable", error.message);
-    return { error: "The coach's answer made no sense. Try again.", status: 502 };
-  }
-  return null;
 }
 
 /**

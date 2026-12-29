@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { plannedSets, type Brief } from "./brief";
 import { Config, eveningTimes, kitNow, money, profileText, type Person } from "./config";
-import { credentials, hasCoach, server } from "./server";
+import { credentials, hasCoach, server, type CoachEnv } from "./server";
 import { plainReview } from "./summary";
 import { loadWorkouts, summarise, trainingByDay, type HistoryWorkout } from "./history";
 import { goalReached, maintenanceState } from "./maintenance";
@@ -37,7 +37,7 @@ export function bodyFatPct(m: { waist_cm: number | null; neck_cm: number | null;
   return Math.round(pct * 10) / 10;
 }
 
-type Env = { DB: D1Database; ANTHROPIC_API_KEY?: string; ANTHROPIC_AUTH_TOKEN?: string; COACH_MODEL?: string };
+type Env = CoachEnv & { DB: D1Database };
 type Deps = {
   todayKey: () => string;
   coachFailure: (e: unknown) => { error: string; status: 422 | 429 | 502 | 503 } | null;

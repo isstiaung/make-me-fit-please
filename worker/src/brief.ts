@@ -1,6 +1,5 @@
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
-import { RefusedError, UnreadableError, type Credentials, makeClient } from "./claude";
+import { ask, type Credentials } from "./coach";
 import type { SessionExercise } from "./workouts";
 
 /** What the coach writes each morning. The session itself comes from the plan (plan.ts), never from the coach. */
@@ -116,43 +115,35 @@ export type BriefContext = {
 };
 
 export async function writeNote(creds: Credentials, ctx: BriefContext): Promise<Note> {
-  const client = makeClient(creds);
-  const response = await client.messages.parse({
-    model: creds.model,
-    max_tokens: 16000,
+  return ask(creds, {
+    name: "morning_note",
     system: `${SYSTEM}\n\n${ctx.profile}`,
-    messages: [
+    text: `Write today's note.\n\n<today>\n${JSON.stringify(
       {
-        role: "user",
-        content: `Write today's note.\n\n<today>\n${JSON.stringify(
-          {
-            date: ctx.date,
-            weekday: ctx.weekday,
-            weight_kg: ctx.weight_kg,
-            weight_avg_7d: ctx.weight_avg_7d,
-            last_night_sleep_hours: ctx.last_night.sleep_hours,
-            last_night_lights_out: ctx.last_night.lights_out,
-            targets: ctx.targets,
-            ...(ctx.watch_today.length ? { already_done_today_from_watch: ctx.watch_today } : {}),
-            ...(ctx.maintenance ? { maintenance: ctx.maintenance } : {}),
-            calories_this_week: ctx.week_budget,
-            todays_session: ctx.session_today,
-            coming_up: ctx.coming_up,
-            streak_days: ctx.streak,
-            consecutive_misses_before_today: ctx.misses_before_today,
-            emergency_floors_used_this_week: ctx.floors_this_week,
-          },
-          null,
-          1,
-        )}\n</today>\n\n<last_7_days>\n${
-          ctx.history.length ? JSON.stringify(ctx.history, null, 1) : "No history yet. This is their first day."
-        }\n</last_7_days>`,
+        date: ctx.date,
+        weekday: ctx.weekday,
+        weight_kg: ctx.weight_kg,
+        weight_avg_7d: ctx.weight_avg_7d,
+        last_night_sleep_hours: ctx.last_night.sleep_hours,
+        last_night_lights_out: ctx.last_night.lights_out,
+        targets: ctx.targets,
+        ...(ctx.watch_today.length ? { already_done_today_from_watch: ctx.watch_today } : {}),
+        ...(ctx.maintenance ? { maintenance: ctx.maintenance } : {}),
+        calories_this_week: ctx.week_budget,
+        todays_session: ctx.session_today,
+        coming_up: ctx.coming_up,
+        streak_days: ctx.streak,
+        consecutive_misses_before_today: ctx.misses_before_today,
+        emergency_floors_used_this_week: ctx.floors_this_week,
       },
-    ],
-    output_config: { effort: "medium", format: zodOutputFormat(NoteSchema) },
+      null,
+      1,
+    )}\n</today>\n\n<last_7_days>\n${
+      ctx.history.length ? JSON.stringify(ctx.history, null, 1) : "No history yet. This is their first day."
+    }\n</last_7_days>`,
+    schema: NoteSchema,
+    effort: "medium",
+    refused: "The coach declined to write the note.",
   });
-  if (response.stop_reason === "refusal") throw new RefusedError("The coach declined to write the note.");
-  if (!response.parsed_output) throw new UnreadableError(`No note (stop_reason: ${response.stop_reason})`);
-  return response.parsed_output;
 }
 

@@ -1,6 +1,5 @@
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
-import { makeClient, RefusedError, UnreadableError, type Credentials } from "./claude";
+import { ask, type Credentials } from "./coach";
 
 import type { Person } from "./config";
 import { kcalFloor, proteinRange } from "./targets";
@@ -66,18 +65,14 @@ Days off: a day closed as "off" is one they marked as travelling or away (a few 
 How to write: blunt and forward-looking, addressed to them as "you". Plain sentences, numbers where they matter, no exclamation marks, no praise for ordinary things. ${person.partner ? `The message for ${person.partner} is the exception: write it in the person's own voice, in the first person, as something they would send in a chat.` : "They have no partner set, so return an empty string for message_for_partner."}`;
 
 export async function writeReview(creds: Credentials, data: unknown, profile: string, person: Pick<Person, "partner" | "sex"> = { partner: "", sex: null }, weightKg: number | null = null): Promise<Review> {
-  const response = await makeClient(creds).messages.parse({
-    model: creds.model,
-    max_tokens: 16000,
+  return ask(creds, {
+    name: "weekly_review",
     system: `${reviewSystem(person, { floor: kcalFloor(person.sex), ...proteinRange(weightKg) })}\n\n${profile}`,
-    messages: [
-      { role: "user", content: `Write this week's review.\n\n<data>\n${JSON.stringify(data, null, 1)}\n</data>` },
-    ],
-    output_config: { effort: "high", format: zodOutputFormat(ReviewSchema) },
+    text: `Write this week's review.\n\n<data>\n${JSON.stringify(data, null, 1)}\n</data>`,
+    schema: ReviewSchema,
+    effort: "high",
+    refused: "The coach declined to write the review.",
   });
-  if (response.stop_reason === "refusal") throw new RefusedError("The coach declined to write the review.");
-  if (!response.parsed_output) throw new UnreadableError(`No review (stop_reason: ${response.stop_reason})`);
-  return response.parsed_output;
 }
 
 /** Keeps the coach's proposed targets inside the guardrails, whatever it returned. */

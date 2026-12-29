@@ -16,5 +16,5 @@ Useful to include: what you found, how to reproduce it, and which part it affect
 - The partner page needs a random link and a PIN (five wrong tries lock it for 15 minutes), or a
   Cloudflare Access sign-in that the server verifies itself. With neither set it does not exist.
 - The app contacts your server and, once a day, GitHub's public list of releases. There is no
-  tracking and there are no crash reports. The server contacts Anthropic and Hevy only if you add
-  keys for them.
+  tracking and there are no crash reports. The server contacts an AI provider and Hevy only if you add
+  keys for them. Your AI key is kept as one secret together with its provider's address, and is sent nowhere else.

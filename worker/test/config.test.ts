@@ -1,8 +1,10 @@
 // The public configuration has nothing personal in it, and a person's own values go over it.
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain JavaScript, shared with the setup command
-import { addressOf, deployConfig, droppedConnection, problemWith, readJsonc } from "../scripts/config.mjs";
+import { addressOf, deployConfig, droppedConnection, problemWith, providerAddress, PROVIDERS, readJsonc } from "../scripts/config.mjs";
 
 const text = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
 const shared = readJsonc(text);
@@ -44,5 +46,27 @@ describe("trying an upload again", () => {
     expect(failed("The request to Cloudflare's API timed out.")).toBe(true);
     expect(failed("Authentication error [code: 10000]")).toBe(false);
     expect(droppedConnection({ type: "deploy", message: "timeout" })).toBe(false);
+  });
+});
+
+describe("whose AI key it is", () => {
+  it("is Claude's with nothing typed, or its name, or its address", () => {
+    for (const typed of ["", "  ", "Claude", "anthropic", "https://api.anthropic.com/v1/"]) expect(providerAddress(typed), typed).toBe("");
+  });
+  it("can be a name from the list or any https address, tidied", () => {
+    expect(providerAddress(" OpenAI ")).toBe(PROVIDERS.openai);
+    expect(providerAddress("https://ai.example.com/v1/")).toBe("https://ai.example.com/v1");
+    expect(providerAddress("https://ai.example.com/v1/chat/completions")).toBe("https://ai.example.com/v1");
+    for (const url of Object.values(PROVIDERS)) expect(providerAddress(url as string)).toBe(url);
+  });
+  it("is refused when the key would travel in the open, or it is not an address", () => {
+    for (const typed of ["http://ai.example.com/v1", "my provider", "constructor", "https://me:secret@ai.example.com", "https://ai.example.com/v1?key=1"]) expect(providerAddress(typed), typed).toBeNull();
+  });
+});
+
+describe("the owner's commands", () => {
+  it("start, and say what there is to choose from", () => {
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/server.mjs", import.meta.url))], { encoding: "utf8" });
+    expect(r.stderr.trim()).toMatch(/^Use one of: setup, deploy, update,.* ai-key,/);
   });
 });

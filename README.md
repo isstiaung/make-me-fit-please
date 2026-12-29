@@ -46,8 +46,8 @@ download, but you can [build one yourself](docs/runbooks/build-for-iphone.md), w
 
 All off until you switch them on.
 
-- **An AI coach,** with your own Claude API key: a blunt note each morning, food estimated from a
-  sentence or a photo, and a written weekly review that adjusts your targets inside safe limits.
+- **An AI coach,** with your own key from Claude, OpenAI, Gemini, Grok, OpenRouter, Amazon Bedrock or
+  another provider: a blunt note each morning, food estimated from a sentence or a photo, and a written weekly review that adjusts your targets inside safe limits.
 - **A page for a partner** who holds you to it: your streak, weight and last two weeks,
   behind a private link and a PIN.
 - **Fines** for the second miss in a row, if money motivates you. The app only counts; it never moves
@@ -82,7 +82,7 @@ certificate's SHA-256 is
 |---|---|
 | Cloudflare Workers Paid | $5 a month. It has not been tested on the free plan |
 | The app | Free |
-| AI coach, if you want it | What Anthropic charges for your use. Set a limit in their Console |
+| AI coach, if you want it | What your AI provider charges for your use. Set a limit with them |
 
 ## Units
 

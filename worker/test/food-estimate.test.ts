@@ -9,7 +9,8 @@ vi.mock("@anthropic-ai/sdk", async (original) => {
   }
   return { ...real, default: Object.assign(Stand, real.default) };
 });
-import { estimateFood, UnreadableError } from "../src/claude";
+import { UnreadableError } from "../src/coach";
+import { estimateFood } from "../src/food";
 
 const entry = { description: "Lentil soup", quantity: "1 bowl", kcal: 300, protein_g: 18 };
 const estimate = (...entries: object[]) => {

@@ -18,7 +18,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { addressOf, deployConfig, droppedConnection, problemWith, readJsonc } from "./config.mjs";
+import { addressOf, deployConfig, droppedConnection, problemWith, providerAddress, PROVIDERS, readJsonc } from "./config.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OWN = join(ROOT, "server.json");
@@ -40,9 +40,12 @@ const output = new Writable({ write: (chunk, encoding, done) => (hidden || proce
 let questions = null;
 async function ask(question, fallback = "", { secret = false } = {}) {
   questions ??= createInterface({ input: process.stdin, output, terminal: process.stdin.isTTY });
-  process.stdout.write(fallback ? `${question} [${fallback}] ` : `${question} `);
+  const words = fallback ? `${question} [${fallback}] ` : `${question} `;
+  // The line is cleared before a question is put, so a question written here first would vanish. A
+  // hidden one has to be: nothing after it is shown, the clearing included.
+  if (secret) process.stdout.write(words);
   hidden = secret;
-  const answer = (await questions.question("")).trim();
+  const answer = (await questions.question(secret ? "" : words)).trim();
   hidden = false;
   if (secret) say();
   return answer || fallback;
@@ -104,7 +107,9 @@ function signedIn() {
 /** For a server already known here: signed in, and to the account it is in. */
 function reachAccount() {
   const accounts = signedIn().accounts ?? [];
-  if (accounts.length && !accounts.some((a) => a.id === readOwn().account_id)) {
+  const { account_id } = readOwn();
+  // A server.json from an early version does not say which account. Wrangler then asks, or uses the only one.
+  if (account_id && accounts.length && !accounts.some((a) => a.id === account_id)) {
     stop("This computer is signed in to a different Cloudflare account from the one your server is in. Run `npx wrangler logout`, then this again, and sign in to the right one.");
   }
 }
@@ -236,14 +241,60 @@ function showConnection(address, key) {
   say("computer. If you lose it, or your phone, `npm run new-key` makes another and shuts the old one out.");
 }
 
-async function askForAiKey() {
-  say("An AI coach is optional. With a Claude API key you get a morning note, food estimates from a sentence");
-  say("or a photo, and a written weekly review. Anthropic charges you for what you use. Without one,");
-  say("everything else works and you type food in by hand. You can add it later with `npm run ai-key`.");
-  const key = await ask("Claude API key (it will not show; press Enter for none):", "", { secret: true });
-  if (key && !key.startsWith("sk-ant-")) stop("That does not look like a Claude API key: they start with sk-ant-. Nothing was changed.");
-  return key;
+/** Asks another provider for one word, so a wrong key, model or address shows now and not at breakfast. Returns what is wrong, or null. */
+async function tryProvider({ key, model, url }) {
+  let status;
+  try {
+    const r = await fetch(`${url}/chat/completions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model, messages: [{ role: "user", content: "Answer with the word yes." }] }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(60_000),
+    });
+    status = r.status;
+    // Its own words are not shown: some providers repeat part of the key in them.
+    if (r.ok) return (await r.json())?.choices ? null : "That address answered, but not the way an AI provider does. Check the address.";
+  } catch {
+    return status ? "That address answered, but not the way an AI provider does. Check the address." : "That address could not be reached. Check it, and your connection.";
+  }
+  if (status === 429 || status === 402) return `The provider answered ${status}: the key may have no credit, or be over its limit.`;
+  return `The provider answered ${status}. Check the key, the model's exact name and the address.`;
 }
+
+/** The key, the model and the address, as the server keeps them, or "" for no AI. Asks again until they work. */
+async function askForAi() {
+  say("An AI coach is optional. With a key from an AI provider you get a morning note, food estimates from a");
+  say("sentence or a photo, and a written weekly review. The provider charges you for what you use. Without");
+  say("one, everything else works and you type food in by hand. You can add it later with `npm run ai-key`.");
+  for (;;) {
+    const key = await ask("AI key (it will not show; press Enter for none):", "", { secret: true });
+    if (!key) return "";
+    const url = providerAddress(await ask(`Whose key is it? Press Enter for Claude, or type ${Object.keys(PROVIDERS).join(", ")}, or another provider's address:`));
+    if (url === null) say("\nThat is not a name from the list or an address starting with https://. Try again.\n");
+    else if (!url) {
+      if (!key.startsWith("sk-ant-")) {
+        say("\nThat does not look like a Claude key: they start with sk-ant-. Try again, or press Enter for none.\n");
+        continue;
+      }
+      const model = await ask("Which Claude model? Press Enter for the usual one:");
+      return JSON.stringify({ key, ...(model ? { model } : {}) });
+    } else {
+      const model = await ask("Which model? Its exact name, from the provider's own list:");
+      say("Trying it...");
+      const wrong = model ? await tryProvider({ key, model, url }) : "A model is needed.";
+      if (!wrong) {
+        say("It works.");
+        return JSON.stringify({ key, model, url });
+      }
+      say(`\n${wrong} Try again, or press Enter for none.\n`);
+    }
+  }
+}
+
+/** The secrets an AI key may be in: the one written now, and the one from when it could only be Claude's. */
+const AI_SECRETS = ["COACH", "ANTHROPIC_API_KEY"];
+const secretNames = (name) => json(wrangler(["secret", "list", "--name", name], { quiet: true }).out).map((s) => s.name);
 
 // --- Commands --------------------------------------------------------------------------------
 
@@ -305,14 +356,14 @@ async function setup() {
   say("Preparing the database...");
   migrate();
 
-  const secretNames = exists ? json(wrangler(["secret", "list", "--name", name], { quiet: true }).out).map((s) => s.name) : [];
-  const hasKey = secretNames.includes("APP_TOKEN");
+  const secretsThere = exists ? secretNames(name) : [];
+  const hasKey = secretsThere.includes("APP_TOKEN");
   const key = hasKey ? null : newKey();
-  const ai = secretNames.includes("ANTHROPIC_API_KEY") ? "" : await askForAiKey();
+  const ai = AI_SECRETS.some((s) => secretsThere.includes(s)) ? "" : await askForAi();
   say();
   say("Sending the server to Cloudflare. The first time also sends the exercise pictures, so it can take");
   say("a few minutes. If Cloudflare asks you to pick a workers.dev address, any free name will do.");
-  const secrets = { ...(key ? { APP_TOKEN: key } : {}), ...(ai ? { ANTHROPIC_API_KEY: ai } : {}) };
+  const secrets = { ...(key ? { APP_TOKEN: key } : {}), ...(ai ? { COACH: ai } : {}) };
   const addresses = send(Object.keys(secrets).length ? secrets : null);
   const address = addressOf(own(), addresses);
   if (!address) {
@@ -409,15 +460,16 @@ async function newKeyCommand() {
 }
 
 async function aiKey() {
-  own();
-  const key = await askForAiKey();
+  const { name } = own();
+  const ai = await askForAi();
   build();
-  if (key) {
-    setSecret("ANTHROPIC_API_KEY", key);
+  if (ai) {
+    setSecret("COACH", ai);
     return say("Done. The coach is on; open the app to see it.");
   }
   if (await yes("Remove the AI key from your server?", "n")) {
-    wrangler(["secret", "delete", "ANTHROPIC_API_KEY", "-c", BUILT], { env: { CI: "1" } });
+    const there = secretNames(name);
+    for (const secret of AI_SECRETS.filter((s) => there.includes(s))) wrangler(["secret", "delete", secret, "-c", BUILT], { env: { CI: "1" } });
     say("Done. The coach is off.");
   }
 }

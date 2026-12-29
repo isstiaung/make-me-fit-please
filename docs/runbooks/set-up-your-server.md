@@ -38,7 +38,7 @@ An AI key is optional. See [Add the AI coach](./add-the-ai-coach.md).
    npm run setup
    ```
 
-3. Answer what it asks. It signs you in to Cloudflare in your browser, asks for a name for your server, and asks for a Claude API key. Press Enter to go without one.
+3. Answer what it asks. It signs you in to Cloudflare in your browser, asks for a name for your server, and asks for an [AI key](./add-the-ai-coach.md). Press Enter to go without one.
 
 4. If Cloudflare asks you to pick a `workers.dev` address, any free name will do. This happens once per account.
 
