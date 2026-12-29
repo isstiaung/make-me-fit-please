@@ -1,6 +1,6 @@
 import { Directory, File, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { Alert, Image, Platform, StyleSheet, Text, View } from "react-native";
 import { fromKey } from "./dates";
 import { c, f } from "./theme";
@@ -85,20 +85,24 @@ async function bringPhotosIn(): Promise<{ added: number; skipped: number } | nul
   return { added, skipped };
 }
 
+/** The photos on this phone, or none if they cannot be read. */
+function saved(): Photo[] {
+  try {
+    return listPhotos();
+  } catch {
+    return [];
+  }
+}
+
 export function Photos({ today }: { today: string }) {
   const { busy: copying, run: runAction } = useAction((message) => Alert.alert("That did not work", message));
-  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [photos, setPhotos] = useState<Photo[]>(saved);
   // Bumped on every save so a photo retaken on the same day is redrawn, not served from cache.
   const [version, setVersion] = useState(0);
   const refresh = useCallback(() => {
-    try {
-      setPhotos(listPhotos());
-      setVersion((v) => v + 1);
-    } catch {
-      setPhotos([]);
-    }
+    setPhotos(saved());
+    setVersion((v) => v + 1);
   }, []);
-  useEffect(refresh, [refresh]);
 
   if (Platform.OS === "web") return null;
 

@@ -49,14 +49,16 @@ export function ExercisePhotos({ id, images, height = 220, rounded = 18 }: { id:
 
 /** A small still of the start position, for list rows. */
 export function ExerciseThumb({ id, images, size = 52 }: { id: string | null; images: number; size?: number }) {
-  if (!id || images < 1) {
+  // Which photo did not load, not just that one did not: a list row is used again for another exercise.
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!id || images < 1 || failed === id) {
     return (
       <View style={[b.thumb, b.thumbEmpty, { width: size, height: size }]}>
         <Icon name="dumbbell" size={size * 0.45} color={c.dim} />
       </View>
     );
   }
-  return <Image source={exerciseImage(id, 0)} style={[b.thumb, { width: size, height: size }]} contentFit="cover" cachePolicy="disk" recyclingKey={id} />;
+  return <Image source={exerciseImage(id, 0)} style={[b.thumb, { width: size, height: size }]} contentFit="cover" cachePolicy="disk" recyclingKey={id} onError={() => setFailed(id)} />;
 }
 
 const SLUGS: Record<Muscle, Slug[]> = {

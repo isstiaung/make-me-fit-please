@@ -8,11 +8,13 @@ import { api, type Fast, type Fasting } from "./api";
 import { useDay } from "./DayContext";
 import { armFastAlarm, goalAt } from "./fastAlarm";
 import { fastProgress, hms } from "./fastMath";
-import { useSince } from "./liveWorkout";
+import { useSecondsSince } from "./clock";
 import { c, f } from "./theme";
 import { Icon, LoadNotice, Tap } from "./ui";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
+
+type RunningFast = Pick<Fast, "id" | "started_at" | "goal_hours">;
 
 export const GOALS = [12, 14, 16, 18, 20, 24];
 
@@ -55,8 +57,8 @@ function Ring({ share, size, children }: { share: number; size: number; children
 }
 
 /** The running fast's countdown. `compact` is the Home version: the ring, the time left and End. */
-function Running({ fast, compact, onEnd, onEdit, busy }: { fast: Fast; compact?: boolean; onEnd: () => void; onEdit: (body: { started_at?: string; goal_hours?: number }) => void; busy: boolean }) {
-  const elapsedNow = useSince(Date.parse(fast.started_at));
+function Running({ fast, compact, onEnd, onEdit, busy }: { fast: RunningFast; compact?: boolean; onEnd: () => void; onEdit: (body: { started_at?: string; goal_hours?: number }) => void; busy: boolean }) {
+  const elapsedNow = useSecondsSince(Date.parse(fast.started_at));
   const p = fastProgress(fast, Date.parse(fast.started_at) + elapsedNow * 1000);
   const moveStart = (minutes: number) => {
     const next = Date.parse(fast.started_at) + minutes * 60_000;
@@ -159,7 +161,8 @@ export function FastingCard({ compact }: { compact?: boolean }) {
     });
 
   if (compact && !running) return null;
-  const current = data?.current ?? null;
+  // The day already says what is running, so the countdown never waits for the list of past fasts.
+  const current: RunningFast | null = data ? data.current : running;
 
   if (compact) {
     if (!current) return null;
@@ -182,7 +185,7 @@ export function FastingCard({ compact }: { compact?: boolean }) {
           </Text>
         ) : null}
       </View>
-      <LoadNotice state={load.state} onRetry={load.reload} compact />
+      {!(current && load.state.status === "loading") && <LoadNotice state={load.state} onRetry={load.reload} compact />}
       {current ? (
         <>
           <Running fast={current} busy={action.busy} onEnd={() => act(() => api.endFast(current.id))} onEdit={(body) => act(() => api.editFast(current.id, body))} />

@@ -1,7 +1,10 @@
 import { AppState } from "react-native";
-import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Day } from "./api";
 import { toKey } from "./dates";
+import { certainUpTo, dayReducer, knownDay, startDay, toRecheck } from "./day";
+import { dataOf, errorOf } from "./load";
+import { useMachine } from "./useMachine";
 import { applySupplementSettings, setupSupplementReminders, syncReminders, whenSupplementsChange } from "./supplementReminders";
 import type { Focus } from "./links";
 import { watchLink, type WatchLink } from "./watchLink";
@@ -12,7 +15,6 @@ import {
   useSavedReminderSettings,
   type ReminderState,
 } from "./notifications";
-import { syncReducer, type Sync } from "./sync";
 import { flush, onWorkoutDay } from "./workoutSync";
 import { refreshWidget } from "./widget/task-handler";
 
@@ -23,7 +25,7 @@ type Value = {
   /** The loaded day, or null while it loads. */
   day: Day | null;
   setDay: (day: Day) => void;
-  /** Why the day could not be loaded. */
+  /** Why the day could not be read. With `day` set, what is on screen is the last version read. */
   error: string | null;
   /** Why the last change was not saved. Stays until dismissed, even though the day is reloaded. */
   saveError: string | null;
@@ -36,8 +38,6 @@ type Value = {
    * once and the backend's answer replaces it when it arrives; on failure the day is reloaded.
    */
   run: (action: () => Promise<Day>, guess?: (day: Day) => Day) => Promise<void>;
-  /** Whether what is on screen has been saved. */
-  sync: Sync;
   /** Whether reminders can fire at all. */
   reminders: ReminderState;
   /** The card a screen should scroll to, and a count so asking for the same card twice still scrolls. */
@@ -64,10 +64,10 @@ export function useDay(): Value {
 
 /** Holds the selected day for every tab, and keeps reminders, the widget and watch data in step with it. */
 export function DayProvider({ children }: { children: ReactNode }) {
-  const [date, setDate] = useState(() => toKey(new Date()));
-  const [day, setDay] = useState<Day | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  // What is on screen, what is stored and what is still being saved: see day.ts.
+  const { state, send, now } = useMachine(dayReducer, () => startDay(toKey(new Date())));
+  const { date } = state;
+  const day = dataOf(state.view);
   const [focus, setFocus] = useState<{ target: Focus; n: number } | null>(null);
   const focusCount = useRef(0);
   const focusOn = useCallback((target: Focus) => setFocus({ target, n: ++focusCount.current }), []);
@@ -82,23 +82,10 @@ export function DayProvider({ children }: { children: ReactNode }) {
   const [watchWorkouts, setWatchWorkouts] = useState<HealthState>("unsupported");
   const [remindersReady, setRemindersReady] = useState(0);
   const [reminders, setReminders] = useState<ReminderState>("unsupported");
-  const [syncState, dispatchSync] = useReducer(syncReducer, { sync: "saved", pending: 0 });
   const isToday = date === toKey(new Date());
 
-  // The last day the backend actually sent. A guess is shown on top of it and, if the change
-  // fails, the screen returns to this at once, with or without a connection.
-  const confirmed = useRef<Day | null>(null);
-  // The day being viewed, readable from replies that arrive later. A reply about another day
-  // (a slow load, or a food log finished after the person moved on) is never put on screen.
-  const viewing = useRef(date);
-  viewing.current = date;
-  const show = useCallback((fromBackend: Day) => {
-    if (fromBackend.date !== viewing.current) return;
-    confirmed.current = fromBackend;
-    setDay(fromBackend);
-    // Whatever brought it, the day has now loaded, so an earlier "no connection" is out of date.
-    setError(null);
-  }, []);
+  /** A day the backend sent, from wherever it came: a card's own request, the watch, a workout. */
+  const show = useCallback((fromBackend: Day) => void send({ type: "loaded", day: fromBackend, upTo: certainUpTo(now()) }), [send, now]);
 
   // Workout changes left from last time are sent on launch, and each reply updates the day.
   useEffect(() => {
@@ -107,20 +94,30 @@ export function DayProvider({ children }: { children: ReactNode }) {
     return stop;
   }, [show]);
 
-  const load = useCallback(async (d: string, quiet = false) => {
-    try {
-      show(await api.day(d));
-    } catch (e) {
-      // A quiet reload is the recovery after a failed save, which has already said what went wrong.
-      if (!quiet) setError((e as Error).message);
-    }
-  }, [show]);
+  /** Reads a day. `quiet`: nothing is said if it fails, because something else already has. */
+  const load = useCallback(
+    async (d: string, quiet = false) => {
+      const upTo = certainUpTo(send({ type: "asked", date: d }));
+      try {
+        send({ type: "loaded", day: await api.day(d), upTo });
+      } catch (e) {
+        if (!quiet) send({ type: "loadFailed", date: d, error: (e as Error).message });
+      }
+    },
+    [send],
+  );
 
   useEffect(() => {
-    confirmed.current = null;
-    setDay(null);
     load(date);
   }, [date, load]);
+
+  // A tap that failed, or two that crossed on the way, leave some doubt about what is stored.
+  useEffect(() => {
+    for (const d of toRecheck(state)) {
+      send({ type: "rechecking", date: d });
+      load(d, true);
+    }
+  }, [state, send, load]);
 
   const refreshReminders = useCallback(async () => {
     let known = false;
@@ -148,9 +145,16 @@ export function DayProvider({ children }: { children: ReactNode }) {
 
   // "Taken" pressed on a reminder while the app is open: show it.
   useEffect(() => {
-    whenSupplementsChange(() => load(viewing.current, true));
+    whenSupplementsChange(() => load(now().date, true));
     return () => whenSupplementsChange(null);
-  }, [load]);
+  }, [load, now]);
+
+  // Asked at once, not after the day has loaded: whether to offer a connection is then known
+  // before the first screen is drawn, and nothing on it changes places a moment later.
+  useEffect(() => {
+    healthState().then(setHealth).catch(() => {});
+    activityState().then(setWatchWorkouts).catch(() => {});
+  }, []);
 
   const pullHealth = useCallback(async (current: Day) => {
     const state = await healthState();
@@ -164,11 +168,8 @@ export function DayProvider({ children }: { children: ReactNode }) {
     setWatchWorkouts(watch);
     if (watch !== "connected") return;
     const changed = await syncActivities().catch(() => false);
-    if (changed && viewing.current === current.date) {
-      const fresh = await api.day(current.date).catch(() => null);
-      if (fresh && viewing.current === fresh.date) show(fresh);
-    }
-  }, [show]);
+    if (changed) await load(current.date, true);
+  }, [show, load]);
 
   // Pull sleep and steps from the watch once per loaded day; a sync that changes the day
   // must not start another.
@@ -185,20 +186,21 @@ export function DayProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
       if (state !== "active") return;
-      const now = toKey(new Date());
-      if (now !== today.current) {
-        const wasOnToday = viewing.current === today.current;
-        today.current = now;
-        if (wasOnToday) setDate(now);
+      const calendarDay = toKey(new Date());
+      if (calendarDay !== today.current) {
+        const wasOnToday = now().date === today.current;
+        today.current = calendarDay;
+        if (wasOnToday) send({ type: "opened", date: calendarDay });
         return;
       }
       // Whatever a workout still has waiting goes first, so the day read back includes it.
-      flush().then(() => load(viewing.current, true)).then(() => {
-        if (viewing.current === now && confirmed.current) pullHealth(confirmed.current);
+      flush().then(() => load(now().date, true)).then(() => {
+        const stored = knownDay(now(), calendarDay);
+        if (now().date === calendarDay && stored) pullHealth(stored);
       });
     });
     return () => subscription.remove();
-  }, [load, pullHealth]);
+  }, [load, pullHealth, now, send]);
 
   // Keep the reminders and the home-screen widget in step with today, whichever day is on screen.
   useEffect(() => {
@@ -207,90 +209,74 @@ export function DayProvider({ children }: { children: ReactNode }) {
     refreshWidget(day);
   }, [day, remindersReady]);
   useEffect(() => {
-    const now = toKey(new Date());
-    if (remindersReady === 0 || !loadedDate || loadedDate === now) return;
-    // Looking at another day: reminders are still scheduled from today's data.
-    api
-      .day(now)
-      .then((todayData) => syncReminders(todayData))
-      .catch(() => {});
-  }, [loadedDate, remindersReady]);
+    const calendarDay = toKey(new Date());
+    if (remindersReady === 0 || !loadedDate || loadedDate === calendarDay) return;
+    // Looking at another day: reminders are still scheduled from today's data, read only if it is not known yet.
+    const stored = knownDay(now(), calendarDay);
+    (stored ? Promise.resolve(stored) : api.day(calendarDay)).then((todayData) => syncReminders(todayData)).catch(() => {});
+  }, [loadedDate, remindersReady, now]);
 
-  // Counts changes in flight. An answer is only shown if no newer change has started since,
-  // so a slow reply to an earlier tap can never undo a later one on screen.
-  const latest = useRef(0);
   const run = useCallback(
     async (action: () => Promise<Day>, guess?: (day: Day) => Day) => {
-      const mine = ++latest.current;
-      if (guess) setDay((current) => (current ? guess(current) : current));
-      dispatchSync("started");
+      const seq = send({ type: "changed", date: now().date, guess }).latest;
       try {
-        const result = await action();
-        if (mine === latest.current) show(result);
-        // The person may have moved to another day since; that day's confirmed copy is not this one.
-        else if (result.date === viewing.current) confirmed.current = result;
-        dispatchSync("succeeded");
+        send({ type: "saved", seq, day: await action() });
       } catch (e) {
-        // The reason stays on screen while the day returns to what is actually stored: first
-        // from the last confirmed copy, then from the backend if it can be reached.
-        setSaveError((e as Error).message);
-        dispatchSync("failed");
-        if (mine === latest.current) {
-          if (guess && confirmed.current) setDay(confirmed.current);
-          load(date, true);
-        }
+        send({ type: "notSaved", seq, error: (e as Error).message });
       }
     },
-    [date, load, show],
+    [send, now],
   );
 
-  return (
-    <Ctx.Provider
-      value={{
-        date,
-        // A day ahead can show in the week strip (a day off marked ahead) but has nothing to open.
-        setDate: (next: string) => {
-          if (next <= toKey(new Date())) setDate(next);
-        },
-        isToday,
-        day,
-        setDay: show,
-        error,
-        saveError,
-        setError: (message) => {
-          setSaveError(message);
-          if (message) dispatchSync("reported");
-        },
-        dismissSaveError: () => {
-          setSaveError(null);
-          dispatchSync("acknowledged");
-        },
-        // Pull to refresh also re-reads the watch.
-        reload: async () => {
-          await load(date);
-          if (date === toKey(new Date()) && confirmed.current) pullHealth(confirmed.current);
-        },
-        run,
-        sync: syncState.sync,
-        reminders,
-        focus,
-        focusOn,
-        focusDone,
-        health,
-        connectHealth: async () => {
-          if (day && (await connectHealth())) await pullHealth(day);
-          else setHealth(await healthState());
-        },
-        watch: watchLink(health, watchWorkouts),
-        connectWatchWorkouts: async () => {
-          const ok = await connectActivities();
-          setWatchWorkouts(ok ? "connected" : await activityState());
-          if (ok && confirmed.current) await pullHealth(confirmed.current);
-        },
-        refreshReminders,
-      }}
-    >
-      {children}
-    </Ctx.Provider>
+  // A day ahead can show in the week strip (a day off marked ahead) but has nothing to open.
+  const setDate = useCallback((next: string) => void (next <= toKey(new Date()) && send({ type: "opened", date: next })), [send]);
+  const setError = useCallback((message: string | null) => void send(message ? { type: "reported", error: message } : { type: "dismissed" }), [send]);
+  const dismissSaveError = useCallback(() => void send({ type: "dismissed" }), [send]);
+  // Pull to refresh also re-reads the watch.
+  const reload = useCallback(async () => {
+    const d = now().date;
+    await load(d);
+    const stored = knownDay(now(), d);
+    if (d === toKey(new Date()) && stored) pullHealth(stored);
+  }, [load, now, pullHealth]);
+  const connectWatch = useCallback(async () => {
+    const stored = knownDay(now(), now().date);
+    if (stored && (await connectHealth())) await pullHealth(stored);
+    else setHealth(await healthState());
+  }, [now, pullHealth]);
+  const connectWatchWorkouts = useCallback(async () => {
+    const ok = await connectActivities();
+    setWatchWorkouts(ok ? "connected" : await activityState());
+    const stored = knownDay(now(), now().date);
+    if (ok && stored) await pullHealth(stored);
+  }, [now, pullHealth]);
+
+  const error = errorOf(state.view);
+  const saveError = state.problem;
+  const value = useMemo<Value>(
+    () => ({
+      date,
+      setDate,
+      isToday,
+      day,
+      setDay: show,
+      error,
+      saveError,
+      setError,
+      dismissSaveError,
+      reload,
+      run,
+      reminders,
+      focus,
+      focusOn,
+      focusDone,
+      health,
+      connectHealth: connectWatch,
+      watch: watchLink(health, watchWorkouts),
+      connectWatchWorkouts,
+      refreshReminders,
+    }),
+    [date, setDate, isToday, day, show, error, saveError, setError, dismissSaveError, reload, run, reminders, focus, focusOn, focusDone, health, connectWatch, watchWorkouts, connectWatchWorkouts, refreshReminders],
   );
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
-import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useState } from "react";
+import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { api, type ProfileData } from "./api";
-import { useDay } from "./DayContext";
 import { describeSet } from "./chart";
 import { fromKey } from "./dates";
 import { c, f } from "./theme";
@@ -97,15 +96,25 @@ function Stat({ value, label }: { value: string; label: string }) {
   );
 }
 
+const daysOf = (month: string) => {
+  const [y, m] = month.split("-").map(Number);
+  return Array.from({ length: new Date(y, m, 0).getDate() }, (_, n) => `${month}-${String(n + 1).padStart(2, "0")}`);
+};
+
 function Calendar({ today, first, openDay, openWorkout }: { today: string; first: string | null } & Pick<Links, "openDay" | "openWorkout">) {
   const [month, setMonth] = useState(today.slice(0, 7));
   const [selected, setSelected] = useState<string | null>(null);
+  const show = (next: string) => {
+    setMonth(next);
+    setSelected(null);
+  };
   // Keyed by month: changing month resets to loading, and a failed month says so and can be retried.
-  const { state, data, reload } = useLoad(() => api.calendar(month), month);
-  useEffect(() => setSelected(null), [month]);
+  const { state, data, reload } = useLoad(() => api.calendar(month), `calendar:${month}`, { keep: true });
 
   // Blank cells before the 1st so the grid starts on a Monday.
-  const lead = data ? (fromKey(data.days[0].date).getDay() + 6) % 7 : 0;
+  const lead = (fromKey(`${month}-01`).getDay() + 6) % 7;
+  // The month's days are known before the backend says what happened on them, so the grid keeps its height.
+  const days = data?.days ?? daysOf(month).map((date) => ({ date, status: "future" as const, workout: null }));
   const picked = data?.days.find((d) => d.date === selected) ?? null;
   const earliest = first ? first.slice(0, 7) : month;
 
@@ -113,8 +122,8 @@ function Calendar({ today, first, openDay, openWorkout }: { today: string; first
     <View style={s.card}>
       <View style={s.calHead}>
         <Text style={s.calTitle}>{monthName(month)}</Text>
-        <IconButton name="chevron-left" label="Previous month" disabled={month <= earliest} onPress={() => setMonth(shiftMonth(month, -1))} />
-        <IconButton name="chevron-right" label="Next month" disabled={month >= today.slice(0, 7)} onPress={() => setMonth(shiftMonth(month, 1))} />
+        <IconButton name="chevron-left" label="Previous month" disabled={month <= earliest} onPress={() => show(shiftMonth(month, -1))} />
+        <IconButton name="chevron-right" label="Next month" disabled={month >= today.slice(0, 7)} onPress={() => show(shiftMonth(month, 1))} />
       </View>
       <View style={s.grid}>
         {WEEKDAYS.map((w) => (
@@ -125,7 +134,7 @@ function Calendar({ today, first, openDay, openWorkout }: { today: string; first
         {Array.from({ length: lead }, (_, n) => (
           <View key={`lead-${n}`} style={s.cell} />
         ))}
-        {(data?.days ?? []).map((d) => {
+        {days.map((d) => {
           const on = d.date === selected;
           return (
             <Tap

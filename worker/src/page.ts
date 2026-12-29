@@ -1,6 +1,8 @@
 import { money, type Rules } from "./config";
 import type { StakeWeek } from "./stake";
+import { esc } from "./esc";
 import type { DayStatus } from "./status";
+import { pageTop } from "./web";
 
 export type PageDay = {
   date: string;
@@ -34,9 +36,6 @@ export type PageData = {
   currency: string;
 };
 
-const esc = (v: unknown) =>
-  String(v).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
-
 const TYPE = { full: "Full day", light: "Light day", floor: "Emergency floor" } as Record<string, string>;
 const STATUS_LABEL: Record<DayStatus, string> = {
   future: "",
@@ -53,6 +52,22 @@ const pct = (share: number) => `${Math.round(share * 100)}%`;
 /** What a day needs in protein, as the rules put it: grams when fixed, else a share of the target. */
 const protein = (r: { protein_share: number; protein_floor_g?: number | null }) =>
   r.protein_floor_g != null ? `${r.protein_floor_g}g of protein` : `${pct(r.protein_share)} of protein`;
+
+const CSS = `body{line-height:1.45}main{--top:20px;max-width:560px}
+h1{font-size:15px;font-weight:600;color:var(--dim);margin:0 0 4px}
+.big{font-size:32px;font-weight:700;line-height:1.15;margin:0 0 16px}.big.bad{color:var(--bad)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:20px}
+.stat{background:var(--card);border-radius:14px;padding:14px}.stat b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+.stat span{color:var(--dim);font-size:13px}
+h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:24px 0 8px}
+ul{list-style:none;margin:0;padding:0}
+.days li{background:var(--card);border-radius:14px;padding:12px 14px;margin-bottom:8px;border-left:4px solid var(--line)}
+.days li.kept{border-left-color:var(--good)}.days li.miss{border-left-color:var(--bad)}
+.days div{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.tag{font-size:13px;font-weight:600;text-align:right}.days strong{flex-shrink:0}.miss .tag{color:var(--bad)}.kept .tag{color:var(--good)}.open .tag{color:var(--dim)}
+.days p{margin:4px 0 0;color:var(--dim);font-size:14px}
+.owed li{padding:6px 0;border-bottom:1px solid var(--line);font-size:15px}
+footer{margin-top:28px;color:var(--dim);font-size:13px}`;
 
 export function renderPage(d: PageData): string {
   const inr = (n: number) => money(n, d.currency);
@@ -92,29 +107,7 @@ export function renderPage(d: PageData): string {
     .map((w) => `<li>Week of ${esc(fmt(w.week_start))}: ${w.misses} missed, ${esc(inr(w.owed_inr))}</li>`)
     .join("");
 
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex"><title>${esc(whose)}</title>
-<style>
-:root{--bg:#f6f7f5;--card:#fff;--text:#131614;--dim:#5f6963;--line:#e2e6e3;--good:#3f6b12;--bad:#b3421a}
-@media (prefers-color-scheme:dark){:root{--bg:#0b0d0c;--card:#151917;--text:#f2f5f3;--dim:#8c9690;--line:#252b28;--good:#c6f24e;--bad:#ff8a5b}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
-main{max-width:560px;margin:0 auto;padding:20px 16px 48px}
-h1{font-size:15px;font-weight:600;color:var(--dim);margin:0 0 4px}
-.big{font-size:32px;font-weight:700;line-height:1.15;margin:0 0 16px}.big.bad{color:var(--bad)}
-.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:20px}
-.stat{background:var(--card);border-radius:14px;padding:14px}.stat b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
-.stat span{color:var(--dim);font-size:13px}
-h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:24px 0 8px}
-ul{list-style:none;margin:0;padding:0}
-.days li{background:var(--card);border-radius:14px;padding:12px 14px;margin-bottom:8px;border-left:4px solid var(--line)}
-.days li.kept{border-left-color:var(--good)}.days li.miss{border-left-color:var(--bad)}
-.days div{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
-.tag{font-size:13px;font-weight:600}.miss .tag{color:var(--bad)}.kept .tag{color:var(--good)}.open .tag{color:var(--dim)}
-.days p{margin:4px 0 0;color:var(--dim);font-size:14px}
-.owed li{padding:6px 0;border-bottom:1px solid var(--line);font-size:15px}
-footer{margin-top:28px;color:var(--dim);font-size:13px}
-</style></head><body><main>
+  return `${pageTop(whose, CSS)}<main>
 <h1>${esc(whose)}</h1>
 <p class="big${d.misses_in_a_row > 0 ? " bad" : ""}">${esc(headline)}</p>
 <div class="stats">

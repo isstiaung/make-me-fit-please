@@ -37,6 +37,7 @@ flowchart LR
 | `claude.ts`, `brief.ts`, `review.ts` | The AI coach's three jobs and their instructions |
 | `summary.ts` | The weekly review without an AI key |
 | `page.ts`, `pin.ts`, `access.ts` | The partner page and what protects it |
+| `web.ts`, `esc.ts` | The top and base styles every web page shares, and making text safe to put in one |
 | `hevy.ts`, `backup.ts` | Importing from Hevy; export and weekly copies |
 
 `worker/scripts/server.mjs` is every command an owner runs. `wrangler.jsonc` is public and holds
@@ -48,9 +49,11 @@ two together (`scripts/config.mjs`).
 | File in `app/src` | What it does |
 |---|---|
 | `Welcome.tsx`, `connection.ts` | The first screens, and which server this phone uses |
-| `DayContext.tsx` | The day on screen, shared by every tab |
+| `day.ts`, `DayContext.tsx` | The day on screen, shared by every tab: what is stored, what is still being saved, what went wrong |
+| `useLoad.ts`, `load.ts` | Loading everything else, with one way to wait, fail and try again |
 | `screens.tsx`, `cards.tsx` | Home, Train and Eat, and the cards on them |
 | `Player.tsx`, `workoutSync.ts`, `outbox.ts` | The workout screen, and keeping changes until they are sent |
+| `timer.ts`, `rest.ts`, `clock.ts` | The set clock and the rest between sets, and clocks that redraw only themselves |
 | `Progress.tsx`, `Profile.tsx`, `History.tsx`, `Analytics.tsx` | Progress and past training |
 | `Settings.tsx` | Settings, and the Away page |
 | `notifications.ts`, `supplementReminders.ts`, `cadence.ts` | What rings, and when |
@@ -77,8 +80,25 @@ two together (`scripts/config.mjs`).
   test adds up the schedule.
 - **Names ending in `_inr`** are amounts in the owner's own currency. The name is older than the
   setting.
+- **State with rules is a machine.** `day.ts`, `load.ts`, `timer.ts`, `outbox.ts`, `connection.ts` and
+  `nav.ts` are plain functions from a state and an event to the next state, tested in `app/test`
+  without a phone. When two `useState`s can disagree, make them one value with a `status`, there or in
+  the component.
+- **Nothing on screen moves by itself.** What arrives late has its space kept, or goes at the bottom
+  (`Notice`, `RestBar`), so a button is never pushed from under a finger.
+- **`useLoad` with `keep`** shows a page's last version at once and refreshes behind it. Only for pages
+  that are read, never for a form: it would save old values over new ones.
+- **Tabs sleep under a page** (`Activity` in `App.tsx`): their state is kept and their effects stop, then
+  run again. An effect in a tab must be safe to run twice.
 - In the app: `Tap` for anything pressable, `useAction` for a button that waits, `useLoad` for a screen
   that loads, and a font family from `theme.ts`, never `fontWeight`.
+
+## Seeing how screens cope
+
+With the local server running, `cd worker && npm run sample -- worst` replaces what is in it with the
+longest names every field accepts, counts of 1 and of thousands, and three years of history.
+`npm run sample -- empty` is a server nobody has set up. Both only ever touch this computer. Look at a
+changed screen with each, and with Android's font size at its largest.
 
 ## Releasing
 

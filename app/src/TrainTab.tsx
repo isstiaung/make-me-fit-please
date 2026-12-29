@@ -3,6 +3,7 @@
 // workouts, and the way into the exercise library and analytics.
 import { useEffect, useSyncExternalStore } from "react";
 import { Alert, StyleSheet, Text, View } from "react-native";
+import { duration } from "./clock";
 import { api, type Day, type PlannedSession, type WorkoutReply } from "./api";
 import { useDay } from "./DayContext";
 import { fromKey } from "./dates";
@@ -39,10 +40,6 @@ const useRoutinesVersion = () =>
     () => routinesVersion,
   );
 
-const clock = (total: number) => {
-  const m = Math.round(total / 60);
-  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
-};
 
 /** Keeps the minimised bar right when the app opens on a workout already running. */
 export function useRunningFromDay(day: Day, isToday: boolean) {
@@ -96,7 +93,7 @@ export function TodayWorkout({ day, links, onError }: { day: Day; links: TrainLi
             <View key={`${i}-${e.name}`} style={t.exRow}>
               <ExerciseThumb id={entry?.id ?? null} images={entry?.images ?? 0} size={44} />
               <View style={t.flex}>
-                <Text style={t.exName} numberOfLines={1}>
+                <Text style={t.exName} numberOfLines={2}>
                   {e.name}
                 </Text>
                 <Text style={t.dim} numberOfLines={1}>
@@ -115,7 +112,7 @@ export function TodayWorkout({ day, links, onError }: { day: Day; links: TrainLi
       </View>
       {status === "finished" && (
         <Text style={t.doneText}>
-          Done: {clock(day.workout.elapsed_seconds)}, {p.done} of {p.planned} sets
+          Done: {duration(day.workout.elapsed_seconds / 60)}, {p.done} of {p.planned} sets
           {p.done >= p.needed_for_full ? ", enough for a full day" : ""}
         </Text>
       )}
@@ -195,7 +192,7 @@ export function Routines({ day, links, onError }: { day: Day; links: TrainLinks;
   return (
     <View style={t.card}>
       <View style={t.headRow}>
-        <Text style={[t.cardTitle, t.flex]}>Routines</Text>
+        <Text style={[t.cardTitle, t.grow]}>Routines</Text>
         <Tap style={[t.small, t.smallGap]} onPress={importHevy} disabled={hevy.busy} accessibilityRole="button" accessibilityLabel="Import routines from Hevy">
           <Icon name={hevy.busy ? "progress-download" : "download"} size={18} color={c.text} />
           <Text style={t.smallText}>{hevy.busy ? "Importing" : "From Hevy"}</Text>
@@ -219,7 +216,7 @@ export function Routines({ day, links, onError }: { day: Day; links: TrainLinks;
         return (
           <View key={r.key} style={t.routine}>
             <Tap style={t.routineHead} onPress={() => links.openRoutine(r.key)} accessibilityRole="button" accessibilityLabel={`Edit ${r.title}`}>
-              <Text style={t.routineTitle} numberOfLines={1}>
+              <Text style={t.routineTitle} numberOfLines={2}>
                 {r.title}
               </Text>
               <Text style={t.dim} numberOfLines={1}>
@@ -321,7 +318,8 @@ const t = StyleSheet.create({
   primaryText: { color: c.accentInk, fontSize: 18, fontFamily: f.bold },
   card: { backgroundColor: c.card, borderRadius: 22, padding: 18, gap: 12 },
   cardTitle: { color: c.text, fontSize: 24, fontFamily: f.display, letterSpacing: 0.3 },
-  headRow: { flexDirection: "row", alignItems: "center" },
+  headRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", rowGap: 8 },
+  grow: { flexGrow: 1 },
   small: { flexDirection: "row", alignItems: "center", gap: 4, borderColor: c.line, borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, minHeight: 36 },
   smallText: { color: c.text, fontSize: 14, fontFamily: f.semi },
   smallGap: { marginRight: 8 },

@@ -1,7 +1,7 @@
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ActivityIndicator, Alert, Linking, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { useCallback, useState, type ReactNode } from "react";
+import { Alert, Linking, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { api, type ChecklistDef, type Equipment, type ReminderId, type Rules, type Settings } from "./api";
 import { openAppSettings, setPhoneAlarm } from "./alarm";
 import { useDay } from "./DayContext";
@@ -16,7 +16,7 @@ import { RELEASES, useUpdates, VERSION } from "./updates";
 import { useLoad } from "./useLoad";
 import { closeDay, outbox } from "./workoutSync";
 import type { SettingsSection } from "./nav";
-import { Icon, IconButton, LoadNotice, Tap, type IconName } from "./ui";
+import { Icon, IconButton, LoadNotice, Notice, Tap, type IconName } from "./ui";
 
 const day = (key: string) =>
   fromKey(key).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
@@ -118,9 +118,10 @@ export function SettingsScreen(props: {
   const { section, openSection, onBack, onClose } = props;
   const { reload, refreshReminders } = useDay();
   const { state, data, error, reload: loadSettings, run } = useLoad(api.settings);
-  const [saved, setSaved] = useState<string | null>(null);
-  // A "saved" note belongs to the page it was made on.
-  useEffect(() => setSaved(null), [section]);
+  // A "saved" note belongs to the page it was made on, and goes when that page does.
+  const [note, setNote] = useState<{ section: SettingsSection | null; text: string } | null>(null);
+  const saved = note?.section === section ? note.text : null;
+  const setSaved = useCallback((text: string | null) => setNote(text ? { section, text } : null), [section]);
 
   /** Saves one section, then refreshes whatever else depends on it. */
   const save = useCallback(
@@ -133,12 +134,13 @@ export function SettingsScreen(props: {
       if (key === "targets" || key === "checklist" || key === "habits" || key === "supplements" || key === "training" || key === "person") await reload();
       if (key === "reminders" || key === "supplements") await refreshReminders();
     },
-    [reload, refreshReminders, run],
+    [reload, refreshReminders, run, setSaved],
   );
   const current = SECTIONS.find((x) => x.id === section);
 
   return (
-    // Keyed by page, so each one opens at its top.
+    <View style={s.flex}>
+    {/* Keyed by page, so each one opens at its top. */}
     <ScrollView key={section ?? "list"} contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
       <View style={s.header}>
         {current && <IconButton name="arrow-left" label="Back to Settings" onPress={onBack} />}
@@ -147,8 +149,7 @@ export function SettingsScreen(props: {
         </Text>
         {!current && <IconButton name="close" label="Close settings" onPress={onClose} />}
       </View>
-      <LoadNotice state={state} onRetry={loadSettings} />
-      {saved && !error && <Text style={s.saved}>{saved}</Text>}
+      {!data && <LoadNotice state={state} onRetry={loadSettings} />}
       {data && !current && <SectionList data={data} open={openSection} />}
       {/* Each form is keyed by what it shows, so it starts again from the stored values after a save or a cancelled change. */}
       {data && section === "targets" && <Targets key={`targets-${data.targets_pending?.effective_from ?? data.targets.effective_from}`} data={data} save={save} />}
@@ -231,6 +232,14 @@ export function SettingsScreen(props: {
       {data?.person && section === "person" && <PersonCard key={`person-${JSON.stringify(data.person)}`} data={data} save={save} />}
       {section === "server" && <ServerCard coach={data?.coach} />}
     </ScrollView>
+    {/* Down here it is seen from any part of a long form, and nothing in the form moves. */}
+    {data && error && <Notice text={error} hint="What you see is the last saved version. Tap to reload." onPress={loadSettings} />}
+    {saved && !error && (
+      <Tap style={s.savedBar} onPress={() => setNote(null)} accessibilityLiveRegion="polite" accessibilityHint="Dismisses this message">
+        <Text style={s.saved}>{saved}</Text>
+      </Tap>
+    )}
+    </View>
   );
 }
 
@@ -265,14 +274,16 @@ function SectionList({ data, open }: { data: Settings; open: (section: SettingsS
 type Save = (key: Parameters<typeof api.saveSetting>[0], body: unknown, note: string) => Promise<void>;
 type CardProps = { data: Settings; save: Save };
 
-function Card(props: { title: string; hint?: string; children: ReactNode; onSave?: () => void; saveLabel?: string }) {
+function Card(props: { title: string; hint?: string; children: ReactNode; onSave?: () => unknown; saveLabel?: string }) {
+  const saving = useAction();
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>{props.title}</Text>
       {props.hint && <Text style={s.dim}>{props.hint}</Text>}
       {props.children}
       {props.onSave && (
-        <Tap style={s.button} onPress={props.onSave}>
+        // The label stays while it saves, so the button keeps its size.
+        <Tap style={[s.button, saving.busy && s.buttonOff]} disabled={saving.busy} accessibilityState={{ busy: saving.busy }} onPress={() => saving.run(async () => void (await props.onSave!()))}>
           <Text style={s.buttonText}>{props.saveLabel ?? "Save"}</Text>
         </Tap>
       )}
@@ -316,7 +327,7 @@ function Targets({ data, save }: CardProps) {
       </View>
       {data.targets_pending ? (
         <Text style={s.dim}>
-          Today: {data.targets.kcal} kcal, {data.targets.protein_g}g protein, {data.targets.steps.toLocaleString()} steps. The
+          Today: {data.targets.kcal.toLocaleString()} kcal, {data.targets.protein_g}g protein, {data.targets.steps.toLocaleString()} steps. The
           numbers above start on {day(data.targets_pending.effective_from)}.
         </Text>
       ) : (
@@ -913,7 +924,7 @@ function ProgramCard({ data, save, onRestart }: CardProps & { onRestart: (start:
       );
     return (
       <Card title="Program">
-        <Text style={s.body}>Started on {day(data.program.start)}. Every day since then counts, so the start date can no longer be moved.</Text>
+        <Text style={s.body}>Started on {day(data.program.start)}{data.program.start.slice(0, 4) === data.today.slice(0, 4) ? "" : `, ${data.program.start.slice(0, 4)}`}. Every day since then counts, so the start date can no longer be moved.</Text>
         {!data.maintenance && (
           <Tap style={s.ghost} onPress={restart}>
             <Text style={s.ghostText}>Restart counting from tomorrow</Text>
@@ -1086,6 +1097,7 @@ const s = StyleSheet.create({
   buttonText: { color: c.accentInk, fontSize: 16, fontFamily: f.bold },
   ghost: { borderColor: c.line, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, minHeight: 44, alignItems: "center", justifyContent: "center", alignSelf: "flex-start" },
   ghostText: { color: c.text, fontSize: 15, fontFamily: f.semi },
+  savedBar: { backgroundColor: c.card, paddingHorizontal: 16, paddingVertical: 14 },
   saved: { color: c.accent, fontSize: 14, textAlign: "center", fontFamily: f.semi },
   h1Page: { fontSize: 34, lineHeight: 36 },
   group: { gap: 6, marginTop: 4 },

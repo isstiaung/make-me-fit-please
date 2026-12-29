@@ -1,7 +1,6 @@
 // The workout being done: what the backend last said about it, with changes shown at once and
 // sent one at a time in the order they were made (workoutSync.ts).
-// Also the two small stores that outlive the workout screen: which workout is running (for the
-// bar shown on the tabs) and the timer of the set in progress.
+// Also which workout is running, kept outside the workout screen for the bar shown on the tabs.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LibraryExercise, LiveWorkout, WorkoutOp } from "./api";
 import { entriesFor, overlay, workoutKey } from "./outbox";
@@ -22,15 +21,22 @@ export function noteRunning(w: LiveWorkout | null, at = Date.now()) {
   }
 }
 
-/** The set being timed: which one, and when it began. Kept here so minimising the workout keeps it running. */
-export type SetClock = { key: string; startedAt: number };
-export const setClock = makeStore<SetClock | null>(null);
+/** Names one set, for the timer in rest.ts. */
 export const setKey = (w: { date: string; id: string }, exercise: number, set: number) => `${w.date}|${w.id}|${exercise}|${set}`;
+
+/**
+ * loading  nothing to show yet
+ * open     the workout is on screen
+ * failed   nothing to show, and it could not be read
+ * gone     the backend no longer has it: an empty extra is deleted when it is finished
+ */
+export type LiveStatus = "loading" | "open" | "failed" | "gone";
 
 export function useLiveWorkout(date: string, wid: string) {
   const state = outbox.use();
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Only an answer since this was opened can say the workout is gone; an older one may be out of date.
+  const [openedAt] = useState(Date.now);
   const seen = state.seen[workoutKey({ date, wid })];
   const waiting = useMemo(() => entriesFor(state.entries, date, wid), [state.entries, date, wid]);
   // What the backend last said, with the changes still on their way shown on top.
@@ -38,14 +44,11 @@ export function useLiveWorkout(date: string, wid: string) {
   useEffect(() => noteRunning(workout), [workout]);
 
   const reload = useCallback(async () => {
-    setLoading(true);
+    setError(null);
     try {
       await loadWorkout(date, wid);
-      setError(null);
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setLoading(false);
     }
   }, [date, wid]);
   useEffect(() => {
@@ -66,16 +69,6 @@ export function useLiveWorkout(date: string, wid: string) {
     }
   }, [date, wid]);
 
-  return { workout, error, loading, reload, change, act, discard, clearError: () => setError(null), waiting: waiting.length };
-}
-
-/** Seconds since a moment on the phone's clock, ticking every quarter second while `on`. */
-export function useSince(startedAt: number | null, on = true): number {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (startedAt == null || !on) return;
-    const id = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(id);
-  }, [startedAt, on]);
-  return startedAt == null ? 0 : Math.max(0, (now - startedAt) / 1000);
+  const status: LiveStatus = workout ? "open" : error ? "failed" : seen && seen.at >= openedAt ? "gone" : "loading";
+  return { workout, status, error, reload, change, act, discard, clearError: () => setError(null), waiting: waiting.length };
 }

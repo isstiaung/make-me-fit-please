@@ -1,19 +1,17 @@
 // The cards that make up the Home, Train and Eat screens.
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
-  Platform,
-  RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
+import { duration } from "./clock";
 import { choosePlan } from "./workoutSync";
 import { api, type Day, type DayType, type KeptType } from "./api";
 import { fromKey, longDate, toKey } from "./dates";
@@ -108,11 +106,11 @@ export function FromWatch({ day, canAsk, onConnect }: { day: Day; canAsk: boolea
     <View style={s.card}>
       <Text style={s.cardTitle}>From your watch</Text>
       {day.activities.map((a) => (
-        <View key={a.id} style={s.rowBetween}>
-          <Text style={[s.body, s.flex]}>{a.title}</Text>
+        <View key={a.id}>
+          <Text style={s.body}>{a.title}</Text>
           <Text style={s.avg}>
             {a.distance_m ? `${(a.distance_m / 1000).toFixed(1)} km · ` : ""}
-            {Math.round(a.minutes)} min
+            {duration(a.minutes)}
           </Text>
         </View>
       ))}
@@ -467,23 +465,18 @@ export function CloseDay({ day, isToday, onPick, onAway }: { day: Day; isToday: 
   );
 }
 
-export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => Promise<void> }) {
+export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => void }) {
   const [editing, setEditing] = useState(false);
+  // Kept after saving, so a weigh-in that fails to save is still in the box to try again.
   const [value, setValue] = useState("");
 
-  // A new day starts with an empty box: yesterday's number must never be one tap from being saved again.
-  useEffect(() => {
-    setEditing(false);
-    setValue("");
-  }, [day.date]);
-
-  const save = async () => {
+  const save = () => {
     const kg = Number(value.replace(",", "."));
     if (!(kg > 30 && kg < 250)) {
       Alert.alert("Check the weight", "Enter your weight in kg, for example 70.5.");
       return;
     }
-    await onSave(Math.round(kg * 10) / 10);
+    onSave(Math.round(kg * 10) / 10);
     setEditing(false);
   };
 
@@ -578,6 +571,8 @@ export function Progress({ day, kcalTarget }: { day: Day; kcalTarget: number }) 
 }
 
 export function Checklist({ day, onToggle }: { day: Day; onToggle: (key: string) => void }) {
+  // Two columns leave too little room for a word once the phone's text is much larger.
+  const large = useWindowDimensions().fontScale > 1.3;
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>Protein checklist</Text>
@@ -585,14 +580,14 @@ export function Checklist({ day, onToggle }: { day: Day; onToggle: (key: string)
         {day.checklist.map((item) => (
           <Tap
             key={item.key}
-            style={[s.gridItem, item.done && s.chipOn]}
+            style={[s.gridItem, large && s.gridWide, item.done && s.chipOn]}
             disabled={day.locked}
             onPress={() => onToggle(item.key)}
             accessibilityRole="checkbox"
             accessibilityState={{ checked: item.done }}
           >
             <View style={s.flex}>
-              <Text style={[s.chipText, item.done && s.chipTextOn]} numberOfLines={1}>
+              <Text style={[s.chipText, item.done && s.chipTextOn]} numberOfLines={2}>
                 {item.label}
               </Text>
               <Text style={[s.chipSub, item.done && s.chipTextOn]}>{item.protein_g}g protein</Text>
@@ -641,7 +636,7 @@ export function Habits({ day, onToggle, onSkip }: { day: Day; onToggle: (key: st
             />
             <View style={s.flex}>
               <Text style={[s.entryName, h.skipped && s.skippedName]}>{h.label}</Text>
-              <Text style={s.dim}>{h.skipped ? "Skipped today" : h.detail}</Text>
+              {(h.skipped || !!h.detail) && <Text style={s.dim}>{h.skipped ? "Skipped today" : h.detail}</Text>}
             </View>
           </Tap>
           {!h.done && !h.skipped && !day.locked && (
@@ -768,16 +763,24 @@ export function LogBox(props: {
     }
     const shot = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1 });
     if (shot.canceled) return;
-    // Shrink before upload: a full-size photo is slow on mobile data and adds nothing to the estimate.
-    const rendered = await ImageManipulator.manipulate(shot.assets[0].uri)
-      .resize({ width: 1280 })
-      .renderAsync();
-    const saved = await rendered.saveAsync({ base64: true, compress: 0.7, format: SaveFormat.JPEG });
-    if (!saved.base64) {
+    // Busy from here, not from the upload: getting a big photo ready takes a moment too.
+    setState({ status: "sending" });
+    let data: string | undefined;
+    try {
+      // Shrink before upload: a full-size photo is slow on mobile data and adds nothing to the estimate.
+      const rendered = await ImageManipulator.manipulate(shot.assets[0].uri)
+        .resize({ width: 1280 })
+        .renderAsync();
+      data = (await rendered.saveAsync({ base64: true, compress: 0.7, format: SaveFormat.JPEG })).base64;
+    } catch {
+      // Said below, the same as a photo that comes out empty.
+    }
+    if (!data) {
+      setState({ status: "idle" });
       props.onError("Could not read the photo. Try again.");
       return;
     }
-    await send({ text: text.trim() || undefined, image: { media_type: "image/jpeg", data: saved.base64 } });
+    await send({ text: text.trim() || undefined, image: { media_type: "image/jpeg", data } });
   };
 
   if (!props.coach || byHand) {
@@ -931,7 +934,7 @@ export function Entries(props: { day: Day; onDelete: (id: number) => void; onEdi
               </View>
               <View style={s.right}>
                 <Text style={s.entryName}>{Math.round(e.protein_g)}g</Text>
-                <Text style={s.dim}>{e.kcal} kcal</Text>
+                <Text style={s.dim}>{e.kcal.toLocaleString()} kcal</Text>
               </View>
             </Tap>
             <Tap
@@ -981,7 +984,7 @@ export const s = StyleSheet.create({
   sessionTitle: { color: c.text, fontSize: 26, lineHeight: 28, fontFamily: f.display, letterSpacing: 0.3 },
   swapRow: { marginTop: 8 },
   aheadRow: { flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 12, borderTopColor: c.line, borderTopWidth: StyleSheet.hairlineWidth },
-  aheadDate: { width: 40, alignItems: "center" },
+  aheadDate: { minWidth: 40, alignItems: "center" },
   aheadDay: { color: c.text, fontSize: 15, fontFamily: f.bold },
   aheadTitle: { color: c.text, fontSize: 16, fontFamily: f.semi },
   aheadRest: { color: c.dim },
@@ -1096,6 +1099,7 @@ export const s = StyleSheet.create({
   sheet: { gap: 0, paddingVertical: 6 },
   sheetRule: { height: StyleSheet.hairlineWidth, backgroundColor: c.line },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  gridWide: { width: "100%" },
   gridItem: {
     width: "48%",
     flexGrow: 1,

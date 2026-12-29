@@ -29,7 +29,7 @@ import {
 import { closeDay } from "./workoutSync";
 import { useDay } from "./DayContext";
 import { label, longDate, shift } from "./dates";
-import { guessChecklist, guessHabit, guessSkip } from "./guess";
+import { guessChecklist, guessHabit, guessSkip, guessWeight } from "./guess";
 import type { Focus } from "./links";
 import { MinimumDay } from "./MinimumDay";
 import type { Tab } from "./nav";
@@ -54,7 +54,7 @@ export function FocusPoint({ id, children }: { id: Focus; children: ReactNode })
 }
 
 function DayScreen(props: { title?: string; right?: ReactNode; children: (day: Day) => ReactNode }) {
-  const { date, setDate, isToday, day, error, reload, saveError, dismissSaveError, focus, focusDone } = useDay();
+  const { date, setDate, isToday, day, error, reload, focus, focusDone } = useDay();
   const [refreshing, setRefreshing] = useState(false);
   const scroll = useRef<ElementRef<typeof ScrollView>>(null);
   const where = useRef<Partial<Record<Focus, number>>>({});
@@ -119,16 +119,10 @@ function DayScreen(props: { title?: string; right?: ReactNode; children: (day: D
           <IconButton name="chevron-right" label="Next day" disabled={isToday} onPress={() => setDate(shift(date, 1))} />
           {props.right}
         </View>
-        {error && (
+        {error && !day && (
           <Tap style={s.error} onPress={reload}>
             <Text style={s.errorText}>{error}</Text>
             <Text style={s.errorHint}>Tap to retry</Text>
-          </Tap>
-        )}
-        {saveError && (
-          <Tap style={s.error} onPress={dismissSaveError}>
-            <Text style={s.errorText}>{saveError}</Text>
-            <Text style={s.errorHint}>That change was not saved. What you see is what is stored. Tap to dismiss.</Text>
           </Tap>
         )}
         {day ? props.children(day) : !error && <ActivityIndicator color={c.dim} style={s.loading} />}
@@ -222,7 +216,8 @@ export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => v
             )}
 
             <FocusPoint id="weigh_in">
-              <Weight day={day} onSave={(kg) => run(() => api.setWeight(date, kg))} />
+              {/* Keyed by day: yesterday's number must never be one tap from being saved again. */}
+              <Weight key={date} day={day} onSave={(kg) => run(() => api.setWeight(date, kg), (d) => guessWeight(d, kg))} />
             </FocusPoint>
 
             {isToday && (

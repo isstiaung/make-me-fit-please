@@ -11,15 +11,17 @@ import { fromKey } from "./dates";
 import { BodyMap, ExercisePhotos, levelsFrom, MuscleChips } from "./ExerciseBits";
 import { useLibrary } from "./exerciseLibrary";
 import { ExercisePicker } from "./ExercisePicker";
-import { noteRunning, running, setClock, setKey, useLiveWorkout, useSince } from "./liveWorkout";
+import { clock, useSecondsSince } from "./clock";
+import { noteRunning, running, setKey, useLiveWorkout } from "./liveWorkout";
 import { waitingText } from "./outbox";
 import { clearRefused, flush, outbox, settled } from "./workoutSync";
-import { adjustRest, relabelRest, startRest, stopRest, useRest } from "./rest";
+import { endSet, relabelRest, startRest, startSet, stopTimer, useRest, useTimer } from "./rest";
 import { c, f } from "./theme";
 import { routinesChanged } from "./TrainTab";
 import { Icon, IconButton, Tap } from "./ui";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
+import { RestBar } from "./Workout";
 import { ShareWorkoutButton } from "./WorkoutShare";
 
 type Props = { date: string; wid: string; onClose: () => void; openExercise: (name: string, id: string | null) => void };
@@ -28,12 +30,6 @@ type Draft = { kg?: string; reps?: string; sec?: string; km?: string; min?: stri
 type Change = ReturnType<typeof useLiveWorkout>["change"];
 
 const KEEP_AWAKE = "workout";
-const clock = (total: number) => {
-  const s = Math.max(0, Math.round(total));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  return `${h ? `${h}:${String(m).padStart(2, "0")}` : m}:${String(s % 60).padStart(2, "0")}`;
-};
 const num = (v: string | undefined) => (v != null && v.trim() && !Number.isNaN(Number(v.replace(",", "."))) ? Number(v.replace(",", ".")) : null);
 const short = (n: number) => String(Math.round(n * 100) / 100);
 const shortDate = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "short" });
@@ -112,7 +108,6 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
   // The workout's clock is the backend's figure plus what has passed since it answered, so a
   // phone clock that is off cannot change the total.
   const startedAt = useMemo(() => (w?.status === "active" ? Date.now() - w.elapsed_seconds * 1000 : null), [w?.elapsed_seconds, w?.status]);
-  const elapsed = useSince(startedAt, w?.status === "active");
 
   useEffect(() => {
     if (w?.status !== "active") return;
@@ -130,9 +125,9 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
 
   // Nothing to show once loaded: an empty extra is deleted when finished. Close rather than wait.
   useEffect(() => {
-    if (!w && !live.loading && !live.error) onClose();
+    if (live.status === "gone") onClose();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [w, live.loading, live.error]);
+  }, [live.status]);
 
   // Opens on the first exercise with a set still to do.
   useEffect(() => {
@@ -157,12 +152,11 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
 
   const index = focus != null && focus < w.exercises.length ? focus : 0;
   const totalSets = w.exercises.reduce((n, e) => n + e.sets, 0);
-  const shownElapsed = w.status === "active" ? elapsed : w.elapsed_seconds;
   // Moving, removing or swapping exercises shifts what an index points at, so typed numbers and
   // a running set timer (both kept by index) are dropped rather than landing on another exercise.
   const structural = () => {
     setDrafts({});
-    setClock.set(null);
+    endSet();
   };
 
   const pick = (e: LibraryExercise) => {
@@ -180,8 +174,7 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
 
   const finish = () => {
     const go = () => {
-      stopRest();
-      setClock.set(null);
+      stopTimer();
       live.act("finish");
     };
     const open = totalSets - w.sets.length;
@@ -203,8 +196,7 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
         text: "Discard",
         style: "destructive",
         onPress: async () => {
-          stopRest();
-          setClock.set(null);
+          stopTimer();
           if (!(await live.discard())) return;
           noteRunning({ ...w, status: "finished" });
           onClose();
@@ -213,7 +205,7 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
     ]);
 
   if (w.status === "finished") {
-    return <Summary w={w} elapsed={shownElapsed} onClose={onClose} onResume={() => live.act("start")} error={live.error} waiting={live.waiting} />;
+    return <Summary w={w} elapsed={w.elapsed_seconds} onClose={onClose} onResume={() => live.act("start")} error={live.error} waiting={live.waiting} />;
   }
 
   return (
@@ -225,7 +217,7 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
             {w.title}
           </Text>
           <Text style={s.topLine} numberOfLines={1}>
-            {w.status === "active" ? clock(shownElapsed) : "Not started"}
+            {w.status === "active" ? <Elapsed since={startedAt} /> : "Not started"}
             {`  ·  ${w.sets.length} of ${totalSets} sets`}
             {w.progress ? (w.progress.done >= w.progress.needed_for_full ? "  ·  full day reached" : `  ·  ${w.progress.needed_for_full} for a full day`) : ""}
           </Text>
@@ -261,14 +253,6 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
           <Icon name="plus" size={18} color={c.text} />
         </Tap>
       </ScrollView>
-
-      <OutboxNote />
-      {/* Offline with the workout on screen, the note above says all there is to say. */}
-      {live.error && !live.waiting && (
-        <Tap style={s.error} onPress={live.clearError}>
-          <Text style={s.errorText}>{live.error}</Text>
-        </Tap>
-      )}
 
       {!w.exercises.length ? (
         <View style={s.empty}>
@@ -308,6 +292,16 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
         />
       )}
 
+      {/* Everything that comes and goes by itself is down here, so it never moves the set buttons. */}
+      <OutboxNote />
+      {/* Offline with the workout on screen, the note above says all there is to say. */}
+      {live.error && !live.waiting && (
+        <Tap style={s.error} onPress={live.clearError}>
+          <Text style={s.errorText}>{live.error}</Text>
+        </Tap>
+      )}
+      <RestBar />
+
       <ExercisePicker
         visible={picker != null}
         title={picker?.mode === "swap" ? `Swap ${w.exercises[picker.exercise]?.name ?? "exercise"}` : "Add an exercise"}
@@ -318,6 +312,11 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
       />
     </View>
   );
+}
+
+/** A running clock. On its own so that only its text is drawn again each second, not the workout around it. */
+function Elapsed({ since }: { since: number | null }) {
+  return clock(useSecondsSince(since));
 }
 
 /**
@@ -345,7 +344,7 @@ export function OutboxNote() {
 /** A running workout, minimised over the tabs: its name and clock, and a tap back into it. */
 export function WorkoutBar({ onOpen }: { onOpen: (date: string, wid: string) => void }) {
   const now = running.use();
-  const since = useSince(now?.startedAt ?? null, now != null);
+  const since = useSecondsSince(now?.startedAt ?? null);
   if (!now) return null;
   return (
     <Tap style={s.bar} onPress={() => onOpen(now.date, now.wid)} accessibilityRole="button" accessibilityLabel={`${now.title}, ${clock(since)}. Back to the workout`}>
@@ -380,14 +379,14 @@ function Focus(props: {
   const lib = useLibrary();
   const entry = e.id ? lib.byId.get(e.id) : undefined;
   const [howTo, setHowTo] = useState(false);
-  const [menu, setMenu] = useState(false);
-  const [typeFor, setTypeFor] = useState<number | null>(null);
+  // One sheet at a time: what can be changed about the exercise, or about one of its sets.
+  const [sheet, setSheet] = useState<{ name: "exercise" } | { name: "set"; set: number } | null>(null);
+  const closeSheet = () => setSheet(null);
   const [chosen, setChosen] = useState<number | null>(null);
   const logged = loggedOf(w, i);
   const open = firstOpenSet(w, i);
   // The set in hand: one the person tapped, else the first still to do.
   const current = chosen != null && chosen < e.sets ? chosen : open;
-  const rest = useRest();
   const prev = w.previous[i];
   const aim = w.aims[i];
 
@@ -399,9 +398,7 @@ function Focus(props: {
 
   return (
     <ScrollView contentContainerStyle={s.focus} keyboardShouldPersistTaps="handled">
-      {rest && <RestPanel />}
-
-      <ExercisePhotos id={e.info?.id ?? null} images={e.info?.images ?? 0} height={rest ? 120 : 170} />
+      <ExercisePhotos id={e.info?.id ?? null} images={e.info?.images ?? 0} height={170} />
 
       <View style={s.nameRow}>
         <View style={s.flex}>
@@ -411,7 +408,7 @@ function Focus(props: {
             {e.rest_seconds ? `, rest ${clock(e.rest_seconds)}` : ""}
           </Text>
         </View>
-        <IconButton name="dots-horizontal" label={`Change ${e.name}`} onPress={() => setMenu(true)} />
+        <IconButton name="dots-horizontal" label={`Change ${e.name}`} onPress={() => setSheet({ name: "exercise" })} />
       </View>
       {aim ? (
         <Text style={s.aim}>{aim.text}</Text>
@@ -458,7 +455,7 @@ function Focus(props: {
           const type = e.types?.[n] ?? "normal";
           return (
             <Tap key={n} style={[s.tr, n === current && s.trOn]} onPress={() => setChosen(n)} accessibilityLabel={`Set ${n + 1}`}>
-              <Tap style={[s.badge, type !== "normal" && s.badgeTyped, type === "failure" && s.badgeFail]} onPress={() => setTypeFor(n)} accessibilityLabel={`Set ${n + 1}: ${TYPE_NAME[type]}. Change`}>
+              <Tap style={[s.badge, type !== "normal" && s.badgeTyped, type === "failure" && s.badgeFail]} onPress={() => setSheet({ name: "set", set: n })} accessibilityLabel={`Set ${n + 1}: ${TYPE_NAME[type]}. Change`}>
                 <Text style={[s.badgeText, type !== "normal" && s.badgeTypedText]}>{setLabel(e, n)}</Text>
               </Tap>
               <Text style={[s.td, s.flex, s.dimCell]}>{was ? describeSet(was) : "–"}</Text>
@@ -493,8 +490,8 @@ function Focus(props: {
         </Tap>
       </View>
 
-      <Sheet visible={menu} onClose={() => setMenu(false)} title={e.name}>
-        <SheetItem icon="swap-horizontal" text="Swap for another exercise" onPress={() => { setMenu(false); props.onSwap(); }} />
+      <Sheet visible={sheet?.name === "exercise"} onClose={closeSheet} title={e.name}>
+        <SheetItem icon="swap-horizontal" text="Swap for another exercise" onPress={() => { closeSheet(); props.onSwap(); }} />
         <Text style={s.sheetLabel}>Rest after each set</Text>
         <View style={s.restChoices}>
           {REST_CHOICES.map((sec) => (
@@ -503,24 +500,24 @@ function Focus(props: {
             </Tap>
           ))}
         </View>
-        {i > 0 && <SheetItem icon="arrow-up" text="Move up" onPress={() => { change({ op: "move_exercise", exercise: i, to: i - 1 }); props.onStructural(); props.goTo(i - 1); setMenu(false); }} />}
-        {i < w.exercises.length - 1 && <SheetItem icon="arrow-down" text="Move down" onPress={() => { change({ op: "move_exercise", exercise: i, to: i + 1 }); props.onStructural(); props.goTo(i + 1); setMenu(false); }} />}
-        <SheetItem icon="chart-line" text="History and how to" onPress={() => { setMenu(false); props.openExercise(e.name, e.id); }} />
-        {w.exercises.length > 1 && <SheetItem icon="trash-can-outline" text="Remove from this workout" warn onPress={() => { setMenu(false); remove(); }} />}
+        {i > 0 && <SheetItem icon="arrow-up" text="Move up" onPress={() => { change({ op: "move_exercise", exercise: i, to: i - 1 }); props.onStructural(); props.goTo(i - 1); closeSheet(); }} />}
+        {i < w.exercises.length - 1 && <SheetItem icon="arrow-down" text="Move down" onPress={() => { change({ op: "move_exercise", exercise: i, to: i + 1 }); props.onStructural(); props.goTo(i + 1); closeSheet(); }} />}
+        <SheetItem icon="chart-line" text="History and how to" onPress={() => { closeSheet(); props.openExercise(e.name, e.id); }} />
+        {w.exercises.length > 1 && <SheetItem icon="trash-can-outline" text="Remove from this workout" warn onPress={() => { closeSheet(); remove(); }} />}
       </Sheet>
 
-      <Sheet visible={typeFor != null} onClose={() => setTypeFor(null)} title={typeFor != null ? `Set ${typeFor + 1}` : ""}>
-        {(["normal", "warmup", "drop", "failure"] as SetType[]).map((t) => (
+      <Sheet visible={sheet?.name === "set"} onClose={closeSheet} title={sheet?.name === "set" ? `Set ${sheet.set + 1}` : ""}>
+        {sheet?.name === "set" && (["normal", "warmup", "drop", "failure"] as SetType[]).map((t) => (
           <SheetItem
             key={t}
-            icon={(e.types?.[typeFor ?? 0] ?? "normal") === t ? "radiobox-marked" : "radiobox-blank"}
+            icon={(e.types?.[sheet.set] ?? "normal") === t ? "radiobox-marked" : "radiobox-blank"}
             text={TYPE_NAME[t]}
             detail={t === "warmup" ? "Does not count toward a full day or your records" : undefined}
-            onPress={() => { change({ op: "set_type", exercise: i, set: typeFor!, type: t }); setTypeFor(null); }}
+            onPress={() => { change({ op: "set_type", exercise: i, set: sheet.set, type: t }); closeSheet(); }}
           />
         ))}
-        {e.sets > 1 && (
-          <SheetItem icon="trash-can-outline" text="Remove this set" warn onPress={() => { change({ op: "remove_set", exercise: i, set: typeFor! }); props.onStructural(); setChosen(null); setTypeFor(null); }} />
+        {sheet?.name === "set" && e.sets > 1 && (
+          <SheetItem icon="trash-can-outline" text="Remove this set" warn onPress={() => { change({ op: "remove_set", exercise: i, set: sheet.set }); props.onStructural(); setChosen(null); closeSheet(); }} />
         )}
       </Sheet>
     </ScrollView>
@@ -554,10 +551,11 @@ function SetCard(props: {
   // "5 min" is set in minutes; "30-45 sec" in seconds. Either is stored as seconds.
   const inMinutes = /min/i.test(e.target);
 
-  const timer = setClock.use();
+  const timer = useTimer();
   const myKey = setKey(w, i, set);
-  const timing = timer?.key === myKey;
-  const running = useSince(timing ? timer!.startedAt : null, timing);
+  const startedAt = timer.kind === "set" && timer.key === myKey ? timer.startedAt : null;
+  const timing = startedAt != null;
+  const running = useSecondsSince(startedAt);
   const goal = e.kind === "duration" ? num(sec) : null;
   const left = goal != null ? goal - running : null;
   // A hold buzzes once when its time is up, and the clock carries on counting the extra.
@@ -572,21 +570,20 @@ function SetCard(props: {
 
   const begin = () => {
     props.start();
-    stopRest();
-    setClock.set({ key: myKey, startedAt: Date.now() });
+    startSet(myKey);
   };
   const log = () => {
     props.start();
-    const took = timing ? Math.round(running) : null;
+    const took = timing ? Math.round((Date.now() - startedAt) / 1000) : null;
     const values =
       e.kind === "weight_reps"
         ? { weight_kg: num(kg), reps: num(reps) }
         : e.kind === "reps"
           ? { reps: num(reps) }
           : e.kind === "duration"
-            ? { seconds: timing ? Math.round(running) : num(sec) }
-            : { seconds: timing ? Math.round(running) : num(sec), distance_m: num(km) != null ? Math.round(num(km)! * 1000) : null };
-    setClock.set(null);
+            ? { seconds: took ?? num(sec) }
+            : { seconds: took ?? num(sec), distance_m: num(km) != null ? Math.round(num(km)! * 1000) : null };
+    endSet();
     change({ op: "set", exercise: i, set, done: true, took_seconds: took, ...values });
     props.onLogged();
     // What comes next: the next set here, or the next exercise with sets to do.
@@ -656,7 +653,7 @@ function SetCard(props: {
         </View>
       )}
       {timing && (
-        <Tap onPress={() => setClock.set(null)} style={s.cancelTimer}>
+        <Tap onPress={endSet} style={s.cancelTimer}>
           <Text style={s.dim}>Cancel the timer</Text>
         </Tap>
       )}
@@ -687,44 +684,6 @@ function Stepper(props: { label: string; value: string; onText: (v: string) => v
       <Tap style={s.stepButton} onPress={() => props.onStep(1)} hitSlop={4} accessibilityLabel={`More ${props.label}`}>
         <Icon name="plus" size={26} color={c.text} />
       </Tap>
-    </View>
-  );
-}
-
-/** The rest between sets, big, with what comes next. */
-function RestPanel() {
-  const rest = useRest();
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const id = setInterval(() => tick((n) => n + 1), 250);
-    return () => clearInterval(id);
-  }, []);
-  if (!rest) return null;
-  const left = Math.max(0, (rest.endsAt - Date.now()) / 1000);
-  return (
-    <View style={s.restPanel} accessibilityLiveRegion="polite">
-      <View style={s.restTrack}>
-        <View style={[s.restFill, { width: `${Math.min(100, (left / rest.total) * 100)}%` }]} />
-      </View>
-      <View style={s.restRow}>
-        <View style={s.flex}>
-          <Text style={s.restClock}>{clock(left)}</Text>
-          <Text style={s.restNext} numberOfLines={1}>
-            Rest. Up next: {rest.label}
-          </Text>
-        </View>
-      </View>
-      <View style={s.restButtons}>
-        <Tap style={s.restButton} onPress={() => adjustRest(-15)} accessibilityLabel="15 seconds less">
-          <Text style={s.restButtonText}>−15</Text>
-        </Tap>
-        <Tap style={s.restButton} onPress={() => adjustRest(15)} accessibilityLabel="15 seconds more">
-          <Text style={s.restButtonText}>+15</Text>
-        </Tap>
-        <Tap style={[s.restButton, s.restSkip]} onPress={stopRest}>
-          <Text style={[s.restButtonText, s.restSkipText]}>Skip rest</Text>
-        </Tap>
-      </View>
     </View>
   );
 }
@@ -792,16 +751,18 @@ function Summary({ w, elapsed, onClose, onResume, error, waiting }: { w: LiveWor
     for (const m of info.secondary) muscles[m] = (muscles[m] ?? 0) + 0.5;
   }
   const save = useAction();
-  const [naming, setNaming] = useState(false);
+  /** offer: nothing chosen yet. naming: typing a new routine's name. saved: done, with what was done. */
+  const [keep, setKeep] = useState<{ status: "offer" } | { status: "naming" } | { status: "saved"; note: string }>({ status: "offer" });
   const [name, setName] = useState(w.routine_title ? `${w.routine_title} (mine)` : w.title === "Workout" ? "" : w.title);
-  const [saved, setSaved] = useState<string | null>(null);
   const saveRoutine = (body: { mode: "update" } | { mode: "new"; title: string }) =>
     save.run(async () => {
       await settled();
       await api.saveRoutine(w.date, w.id, body);
       routinesChanged();
-      setSaved(body.mode === "update" ? `${w.routine_title} now matches this workout.` : `Saved as ${body.title}. It is in your routines on the Train tab.`);
-      setNaming(false);
+      setKeep({
+        status: "saved",
+        note: body.mode === "update" ? `${w.routine_title} now matches this workout.` : `Saved as ${body.title}. It is in your routines on the Train tab.`,
+      });
     });
 
   return (
@@ -847,9 +808,9 @@ function Summary({ w, elapsed, onClose, onResume, error, waiting }: { w: LiveWor
       )}
       <View style={s.card}>
         <Text style={s.cardTitle}>Keep it for next time</Text>
-        {saved ? (
-          <Text style={s.aim}>{saved}</Text>
-        ) : naming ? (
+        {keep.status === "saved" ? (
+          <Text style={s.aim}>{keep.note}</Text>
+        ) : keep.status === "naming" ? (
           <>
             <TextInput style={s.nameInput} value={name} onChangeText={setName} placeholder="Name the routine"
               placeholderTextColor={c.dim}
@@ -871,7 +832,7 @@ function Summary({ w, elapsed, onClose, onResume, error, waiting }: { w: LiveWor
               </Tap>
             )}
             {w.routine_key && w.changed_from_routine && <Text style={s.dim}>Your changes today become the routine from now on.</Text>}
-            <Tap style={s.ghost} onPress={() => setNaming(true)}>
+            <Tap style={s.ghost} onPress={() => setKeep({ status: "naming" })}>
               <Text style={s.ghostText}>Save as a new routine</Text>
             </Tap>
           </>
@@ -1008,17 +969,6 @@ const s = StyleSheet.create({
   navRow: { flexDirection: "row", gap: 10 },
   navButton: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, minHeight: 52, borderRadius: 14, borderColor: c.line, borderWidth: 1 },
   navText: { color: c.text, fontSize: 16, fontFamily: f.semi },
-  restPanel: { backgroundColor: c.accent, borderRadius: 22, overflow: "hidden", paddingHorizontal: 16, paddingBottom: 14 },
-  restTrack: { height: 6, backgroundColor: c.accentMid, marginHorizontal: -16 },
-  restFill: { height: 6, backgroundColor: c.accentInk },
-  restRow: { flexDirection: "row", alignItems: "center", paddingTop: 10 },
-  restClock: { color: c.accentInk, fontSize: 72, lineHeight: 76, fontFamily: f.display, fontVariant: ["tabular-nums"] },
-  restNext: { color: c.accentInk, fontSize: 15, fontFamily: f.semi },
-  restButtons: { flexDirection: "row", gap: 8, marginTop: 12 },
-  restButton: { flex: 1, height: 52, borderRadius: 14, borderColor: c.accentInk, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
-  restButtonText: { color: c.accentInk, fontSize: 16, fontFamily: f.bold },
-  restSkip: { flex: 1.4, backgroundColor: c.accentInk },
-  restSkipText: { color: c.accent },
   listCard: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, borderRadius: 18, paddingVertical: 8, paddingLeft: 14, paddingRight: 4, gap: 0 },
   listHead: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 },
   listNum: { color: c.dim, fontSize: 18, fontFamily: f.display, width: 22, textAlign: "center" },

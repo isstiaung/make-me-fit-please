@@ -6,9 +6,10 @@ import {
   HankenGrotesk_700Bold,
   useFonts,
 } from "@expo-google-fonts/hanken-grotesk";
+import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { StatusBar } from "expo-status-bar";
 import * as Notifications from "expo-notifications";
-import { useEffect, useRef, useState } from "react";
+import { Activity, useEffect, useRef, useState } from "react";
 import { BackHandler, Keyboard, KeyboardAvoidingView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useConnection } from "./src/connection";
@@ -34,6 +35,7 @@ import {
   openTab,
   openWorkout,
   openWorkouts,
+  pageKey,
   START,
   tabOf,
   type Screen,
@@ -46,7 +48,7 @@ import { RestBar } from "./src/Workout";
 import { AnalyticsScreen } from "./src/Analytics";
 import { OutboxNote, PlayerScreen, WorkoutBar } from "./src/Player";
 import { RoutineScreen } from "./src/Routines";
-import { Icon, type IconName, Tap } from "./src/ui";
+import { Icon, type IconName, Notice, Tap } from "./src/ui";
 
 export default function App() {
   const connected = useConnection();
@@ -57,8 +59,11 @@ export default function App() {
     HankenGrotesk_500Medium,
     HankenGrotesk_600SemiBold,
     HankenGrotesk_700Bold,
+    // The icons are a font too: left out, they would arrive after the first screen and push things along.
+    ...MaterialCommunityIcons.font,
   });
-  // A plain indigo screen for the moment the fonts take to load, so text never flashes in a fallback face.
+  // A plain indigo screen for the moment the fonts take to load, so text never flashes in a fallback
+  // face. Android's launch screen is the same indigo (plugins/launch-colour.js).
   if (!fontsReady) return <View style={s.safe} />;
   return (
     <SafeAreaProvider>
@@ -94,7 +99,7 @@ const TABS: { id: Tab; label: string; icon: IconName; iconOn: IconName }[] = [
 
 function Tabs() {
   const [screen, setScreen] = useState<Screen>(START);
-  const { setDate, focusOn } = useDay();
+  const { setDate, focusOn, day, error, reload, saveError, dismissSaveError } = useDay();
   // A tapped notification opens the place its job is done. The same response is seen on a cold
   // start and on every later render, so each is followed once.
   const response = Notifications.useLastNotificationResponse();
@@ -139,13 +144,18 @@ function Tabs() {
     return () => subscription.remove();
   }, [screen]);
 
-  if (screen.name !== "tabs") {
-    return (
+  // Progress and You are made the first time they are opened, and kept from then on.
+  const [opened, setOpened] = useState<Partial<Record<Tab, true>>>({});
+  if ((tab === "progress" || tab === "you") && !opened[tab]) setOpened({ ...opened, [tab]: true });
+  const page = screen.name === "tabs" ? null : pageKey(screen);
+  // A page covers what was being typed into, so its keyboard goes too.
+  useEffect(() => {
+    if (page) Keyboard.dismiss();
+  }, [page]);
+
+  const pageView = page && (
       // Keyed by what is shown, so opening another workout or exercise starts from the top.
-      <View
-        key={JSON.stringify(screen.name === "workout" ? screen.id : screen.name === "exercise" ? [screen.exercise, screen.id] : screen.name === "player" ? [screen.date, screen.wid] : screen.name === "routine" ? ["routine", screen.key] : screen.name)}
-        style={[s.flex, { paddingBottom: typing ? 0 : insets.bottom }]}
-      >
+      <View key={page} style={[s.flex, { paddingBottom: typing ? 0 : insets.bottom }]}>
         {screen.name === "settings" && (
           <SettingsScreen
             section={screen.section ?? null}
@@ -162,10 +172,13 @@ function Tabs() {
         {screen.name === "routine" && <RoutineScreen routineKey={screen.key} onBack={goBack} />}
         {screen.name === "analytics" && <AnalyticsScreen onBack={goBack} openExercise={history.openExercise} />}
       </View>
-    );
-  }
+  );
 
   return (
+    <>
+    {/* Under a page the tabs sleep: what was typed and how far they were scrolled is kept, but
+        nothing in them runs. On top, they are just as they were left. */}
+    <Activity mode={page ? "hidden" : "visible"}>
     <View style={s.flex}>
       {/* The day tabs stay mounted so a half-typed log or weight survives a look elsewhere. */}
       <View style={[s.flex, tab !== "home" && s.hidden]}>
@@ -177,8 +190,13 @@ function Tabs() {
       <View style={[s.flex, tab !== "eat" && s.hidden]}>
         <EatScreen />
       </View>
-      {tab === "progress" && <ProgressScreen />}
-      {tab === "you" && (
+      {opened.progress && (
+        <Activity mode={tab === "progress" ? "visible" : "hidden"}>
+          <ProgressScreen />
+        </Activity>
+      )}
+      {opened.you && (
+        <Activity mode={tab === "you" ? "visible" : "hidden"}>
         <ProfileScreen
           openDay={(date) => {
             setDate(date);
@@ -189,7 +207,11 @@ function Tabs() {
           openWorkout={history.openWorkout}
           openExercise={history.openExercise}
         />
+        </Activity>
       )}
+      {/* Notices sit under the screen, never on top of it, so nothing moves as a finger comes down. */}
+      {saveError && <Notice text={saveError} hint="That change was not saved. What you see is what is stored. Tap to dismiss." onPress={dismissSaveError} />}
+      {error && day && !saveError && <Notice text={error} hint="What you see is the last version read. Tap to try again." onPress={reload} />}
       {/* Workout changes still on the phone, or refused, wherever the person is. */}
       <OutboxNote />
       {/* A running workout, minimised: tap to go back to it. */}
@@ -218,6 +240,9 @@ function Tabs() {
         })}
       </View>
     </View>
+    </Activity>
+    {pageView}
+    </>
   );
 }
 

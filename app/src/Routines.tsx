@@ -1,7 +1,7 @@
 // One routine to edit, or a new one: its name and place, and its exercises with sets, target and
 // rest, picked from the library. A routine in the plan keeps its place in the order; a new one
 // is their own, to start any day. Saved through Settings (the config key `training`).
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, type LibraryExercise, type Place, type PlannedExercise, type PlannedSession, type Settings } from "./api";
 import { ExerciseThumb } from "./ExerciseBits";
@@ -40,11 +40,6 @@ function Editor({ settings, routineKey, onDone }: { settings: Settings; routineK
   const lib = useLibrary();
   const save = useAction();
   const inOrder = !!existing && (training.order.includes(existing.key) || training.optional.includes(existing.key));
-  useEffect(() => {
-    if (existing) setRoutine(existing);
-    // Loaded once per routine; edits after that are their.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routineKey]);
 
   const edit = (i: number, change: Partial<PlannedExercise>) =>
     setRoutine((x) => ({ ...x, exercises: x.exercises.map((e, j) => (j === i ? { ...e, ...change } : e)) }));

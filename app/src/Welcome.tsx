@@ -1,7 +1,7 @@
 // The first screens: connecting to a server, then setting it up. Shown only until both are done;
 // a phone that connects to a server already set up goes straight in.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ActivityIndicator, Linking, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { ActivityIndicator, BackHandler, Linking, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, tryConnection, type Equipment, type Pace, type Person, type Proposal } from "./api";
 import { cleanAddress, readPaste } from "./address";
 import { connect, disconnect, markReady, serverReady } from "./connection";
@@ -82,40 +82,46 @@ export function ConnectScreen() {
         <Text style={w.dim}>The setup command prints both of these at the end.</Text>
         <Field label="Server address" value={address} onChange={take(setAddress)} hint="make-me-fit.yourname.workers.dev" secret />
         <Field label="App key" value={key} onChange={take(setKey)} hint="A long line of letters and numbers" secret />
-        {error && <Text style={w.warn}>{error}</Text>}
         <Button label="Connect" onPress={go} busy={busy} disabled={!url || key.trim().length < 8} />
+        {/* Under the button, so it never moves the button that is being pressed. */}
+        {error && <Text style={w.warn}>{error}</Text>}
       </View>
       <Text style={w.dim}>This is a personal tool, not medical advice. Talk to a doctor before changing how you eat or train if you are pregnant, have a medical condition, or have had an eating disorder.</Text>
     </ScrollView>
   );
 }
 
+/**
+ * checking  asking the server whether it has been set up
+ * failed    it could not be asked, with the reason
+ * setup     it is new: the questions are on screen
+ * ready     in use
+ */
+type Gate = { status: "checking" } | { status: "failed"; error: string } | { status: "setup" } | { status: "ready" };
+
 /** Shows `children` once the server is known to be set up, and setup until then. */
 export function SetupGate({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<"checking" | "ready" | "setup">(serverReady() ? "ready" : "checking");
-  const [error, setError] = useState<string | null>(null);
-  const [tries, setTries] = useState(0);
+  const [gate, setGate] = useState<Gate>({ status: serverReady() ? "ready" : "checking" });
   const ready = () => {
     markReady();
-    setState("ready");
+    setGate({ status: "ready" });
   };
   useEffect(() => {
-    if (state !== "checking") return;
-    setError(null);
+    if (gate.status !== "checking") return;
     api
       .settings()
       // A server from before setup existed has no person, and is in use already.
-      .then((s) => (s.person && !s.person.set_up ? setState("setup") : ready()))
-      .catch((e) => setError((e as Error).message));
-  }, [state, tries]);
-  if (state === "ready") return children;
-  if (state === "setup") return <Setup onDone={ready} />;
+      .then((s) => (s.person && !s.person.set_up ? setGate({ status: "setup" }) : ready()))
+      .catch((e) => setGate({ status: "failed", error: (e as Error).message }));
+  }, [gate.status]);
+  if (gate.status === "ready") return children;
+  if (gate.status === "setup") return <Setup onDone={ready} />;
   return (
     <View style={w.center}>
-      {error ? (
+      {gate.status === "failed" ? (
         <>
-          <Text style={w.warn}>{error}</Text>
-          <Button label="Try again" onPress={() => setTries(tries + 1)} />
+          <Text style={w.warn}>{gate.error}</Text>
+          <Button label="Try again" onPress={() => setGate({ status: "checking" })} />
           <Button label="Connect to a different server" ghost onPress={() => disconnect()} />
         </>
       ) : (
@@ -163,7 +169,20 @@ function Setup({ onDone }: { onDone: () => void }) {
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [numbers, setNumbers] = useState({ kcal: "", protein: "", steps: "" });
   const [shown, setShown] = useState<string | null>(null);
-  const { busy, error, run, fail } = useAction();
+  const { busy, error, run, fail, clear } = useAction();
+  const goBack = useCallback(() => {
+    clear();
+    setStep((n) => Math.max(0, n - 1));
+  }, [clear]);
+  // Android's back button goes back one question. Leaving the app here would lose every answer.
+  useEffect(() => {
+    if (step === 0) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (!busy) goBack();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [step, busy, goBack]);
 
   const person: Partial<Person> = { name: name.trim(), height_cm: toNum(height), birth_year: toNum(year), sex, time_zone: zone, currency: currencyFor(zone) };
   const time = wake.trim().match(/^([01]?\d|2[0-3])[:.]([0-5]\d)$/);
@@ -379,13 +398,13 @@ function Setup({ onDone }: { onDone: () => void }) {
         </>
       )}
 
-      {error && <Text style={w.warn}>{error}</Text>}
       <View style={w.row}>
-        {step > 0 && <Button ghost label="Back" onPress={() => setStep(step - 1)} />}
+        {step > 0 && <Button ghost label="Back" onPress={goBack} disabled={busy} />}
         <View style={w.flex}>
           <Button label={step === STEPS.length - 1 ? "Start" : "Next"} busy={busy} onPress={step === STEPS.length - 1 ? finish : next} />
         </View>
       </View>
+      {error && <Text style={w.warn}>{error}</Text>}
       {step === 0 && <Text style={w.dim}>This is a personal tool, not medical advice.</Text>}
     </ScrollView>
   );

@@ -14,6 +14,7 @@
     "ai-key": "node scripts/server.mjs ai-key",
     "dev": "wrangler dev",
     "db:local": "wrangler d1 migrations apply fit --local",
+    "sample": "node scripts/sample.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check": "tsc --noEmit && vitest run"

@@ -280,7 +280,25 @@ const NO_CONNECTION = "No connection. Check your signal and try again.";
 /** Workout requests give up after this, so a signal that is there but dead does not hold up the queue. */
 const WORKOUT_TIMEOUT_MS = 15_000;
 
+// Reads under way. Asking for the same thing twice at once is one request, but never across a
+// change: a read that began before a change was sent may not have that change in it.
+const reading = new Map<string, Promise<unknown>>();
+
 async function request<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
+  if (init?.method) {
+    reading.clear();
+    return ask<T>(path, init, timeoutMs).finally(() => reading.clear());
+  }
+  const same = reading.get(path) as Promise<T> | undefined;
+  if (same) return same;
+  const mine: Promise<T> = ask<T>(path, init, timeoutMs).finally(() => {
+    if (reading.get(path) === mine) reading.delete(path);
+  });
+  reading.set(path, mine);
+  return mine;
+}
+
+async function ask<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
   const controller = new AbortController();
   const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {

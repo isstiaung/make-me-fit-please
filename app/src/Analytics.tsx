@@ -22,7 +22,7 @@ const weekLabel = (key: string) => fromKey(key).toLocaleDateString(undefined, { 
 const sets = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
 export function AnalyticsScreen({ onBack }: { onBack: () => void; openExercise?: (name: string, id: string | null) => void }) {
-  const { state, data, reload } = useLoad(() => api.analytics(12));
+  const { state, data, reload } = useLoad(() => api.analytics(12), "analytics", { keep: true });
   const [span, setSpan] = useState<"7" | "30">("7");
   const [measure, setMeasure] = useState<Measure>("sets");
   return (

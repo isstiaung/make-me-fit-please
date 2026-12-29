@@ -1,7 +1,7 @@
 // Past training: every workout on record, one workout set by set, every exercise, and one
 // exercise over time. Imported Hevy workouts and sessions logged here are shown the same way.
 import { useMemo, useState, type ReactNode } from "react";
-import { FlatList, ScrollView, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
+import { ScrollView, SectionList, StyleSheet, Text, View } from "react-native";
 import { api, type ExerciseSeries, type WorkoutSummary } from "./api";
 import { describeMeasure, describeSet, plot } from "./chart";
 import { BodyMap, ExercisePhotos, MuscleChips } from "./ExerciseBits";
@@ -55,7 +55,7 @@ function WorkoutRow({ workout, onPress }: { workout: WorkoutSummary; onPress: ()
 
 /** Every workout on record, newest first, under a heading for each month. */
 export function WorkoutsScreen({ onBack, openWorkout }: Pick<Nav, "onBack" | "openWorkout">) {
-  const { state, data, reload } = useLoad(api.workouts);
+  const { state, data, reload } = useLoad(api.workouts, "workouts", { keep: true });
   const sections = useMemo(() => {
     const byMonth = new Map<string, WorkoutSummary[]>();
     for (const w of data?.workouts ?? []) byMonth.set(w.date.slice(0, 7), [...(byMonth.get(w.date.slice(0, 7)) ?? []), w]);
@@ -92,7 +92,7 @@ export function WorkoutsScreen({ onBack, openWorkout }: Pick<Nav, "onBack" | "op
 
 /** One workout as it was done: each exercise with its sets in order. */
 export function WorkoutScreen({ id, onBack, openExercise }: { id: string } & Pick<Nav, "onBack" | "openExercise">) {
-  const { state, data, reload } = useLoad(() => api.workout(id), id);
+  const { state, data, reload } = useLoad(() => api.workout(id), `workout:${id}`, { keep: true });
   return (
     <ScrollView contentContainerStyle={s.scroll}>
       <Header title={data?.title ?? "Workout"} onBack={onBack}>
@@ -217,7 +217,7 @@ function LineChart({ series, bestAt }: { series: ExerciseSeries; bestAt: number 
 
 /** One exercise over time: the best set ever, the line of every session, and each session below it. */
 export function ExerciseScreen({ exercise, id, onBack, openWorkout }: { exercise: string; id: string | null } & Pick<Nav, "onBack" | "openWorkout">) {
-  const { state, data, reload } = useLoad(() => api.exercise(exercise, id), `${exercise}|${id}`);
+  const { state, data, reload } = useLoad(() => api.exercise(exercise, id), `exercise:${exercise}|${id}`, { keep: true });
   const lib = useLibrary();
   const entry = id ? lib.byId.get(id) : lib.exercises.find((e) => e.name.toLowerCase() === exercise.toLowerCase());
   const [howTo, setHowTo] = useState(false);

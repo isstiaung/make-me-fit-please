@@ -17,8 +17,8 @@ export type LoadEvent<T> =
   | { type: "started" }
   | { type: "loaded"; data: T }
   | { type: "failed"; error: string }
-  /** Drops what is shown, for when the thing being loaded has changed (another month, another day). */
-  | { type: "reset" };
+  /** Drops what is shown, for when the thing being loaded has changed. `data` is what was last seen of the new one. */
+  | { type: "reset"; data?: T | null };
 
 export const dataOf = <T>(state: Load<T>): T | null => ("data" in state ? state.data : null);
 export const errorOf = <T>(state: Load<T>): string | null => ("error" in state ? state.error : null);
@@ -26,7 +26,7 @@ export const errorOf = <T>(state: Load<T>): string | null => ("error" in state ?
 export function loadReducer<T>(state: Load<T>, event: LoadEvent<T>): Load<T> {
   switch (event.type) {
     case "reset":
-      return { status: "loading" };
+      return event.data == null ? { status: "loading" } : { status: "ready", data: event.data };
     case "started":
       // What is on screen stays while a refresh runs; a failed first load goes back to loading.
       return "data" in state ? state : { status: "loading" };

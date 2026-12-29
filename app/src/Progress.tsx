@@ -334,8 +334,9 @@ function Stake({ data, onSettle }: { data: Data; onSettle: (week: string, paid: 
       <Text style={s.cardTitle}>Stake</Text>
       <Text style={[s.mid, data.stake.owed_inr > 0 && s.warn]}>
         {inr(data.stake.owed_inr)}
-        <Text style={s.unit}> owed{data.person?.paid_to ? ` to ${data.person.paid_to}` : ""}</Text>
+        <Text style={s.unit}> owed</Text>
       </Text>
+      {!!data.person?.paid_to && <Text style={s.dim}>Paid to {data.person.paid_to}</Text>}
       {weeks.map((w) => (
         <View key={w.week_start} style={s.stakeRow}>
           <View style={s.flex}>
@@ -380,7 +381,7 @@ function ReviewCard({ data, onWrite }: { data: Data; onWrite: () => Promise<bool
           {!!review.evidence && <Text style={s.body}>{review.evidence}</Text>}
           <Text style={s.label}>Next week</Text>
           <Text style={s.body}>
-            {review.targets.kcal} kcal · {review.targets.protein_g}g protein · {review.targets.steps.toLocaleString()} steps
+            {review.targets.kcal.toLocaleString()} kcal · {review.targets.protein_g}g protein · {review.targets.steps.toLocaleString()} steps
             {review.diet_break ? " · maintenance week" : ""}
           </Text>
           <Text style={s.body}>{review.change}</Text>
@@ -465,6 +466,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 14,
+    paddingVertical: 8,
     minHeight: 44,
     alignItems: "center",
     justifyContent: "center",

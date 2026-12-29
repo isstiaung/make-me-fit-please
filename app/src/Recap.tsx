@@ -3,6 +3,7 @@ import * as Sharing from "expo-sharing";
 import { useRef, type ElementRef } from "react";
 import { Alert, StyleSheet, Text, View } from "react-native";
 import { captureRef } from "react-native-view-shot";
+import { duration } from "./clock";
 import { api, type Recap as Data } from "./api";
 import { describeSet } from "./chart";
 import { fromKey } from "./dates";
@@ -49,10 +50,10 @@ export function RecapCard() {
 function Picture({ data }: { data: Data }) {
   const facts: { value: string; label: string }[] = [];
   if (data.sessions) facts.push({ value: String(data.sessions), label: data.sessions === 1 ? "session" : "sessions" });
-  if (data.sets) facts.push({ value: String(data.sets), label: "sets" });
+  if (data.sets) facts.push({ value: String(data.sets), label: data.sets === 1 ? "set" : "sets" });
   if (data.volume_kg) facts.push({ value: tonnes(data.volume_kg), label: "lifted" });
   if (data.watch_km) facts.push({ value: `${data.watch_km} km`, label: "on foot" });
-  else if (data.watch_minutes) facts.push({ value: `${data.watch_minutes} min`, label: "on the watch" });
+  else if (data.watch_minutes) facts.push({ value: duration(data.watch_minutes), label: "on the watch" });
   if (data.weight_change_kg != null) {
     facts.push({ value: `${data.weight_change_kg > 0 ? "+" : ""}${data.weight_change_kg.toFixed(1)} kg`, label: "against last week" });
   }
@@ -96,7 +97,7 @@ function Picture({ data }: { data: Data }) {
       {data.records.slice(0, 2).map((r) => (
         <View key={r.exercise} style={s.record}>
           <Icon name="trophy" size={18} color={c.accent} />
-          <Text style={s.recordText} numberOfLines={1}>
+          <Text style={s.recordText} numberOfLines={2}>
             {r.exercise}: {describeSet(r.set)}, a best ever
           </Text>
         </View>

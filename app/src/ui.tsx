@@ -1,7 +1,7 @@
 // Shared pieces of the visual language: icons, the week strip and meters.
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import { useEffect, useRef, type ComponentProps } from "react";
-import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, Text, View, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import type { Day } from "./api";
 import { fromKey } from "./dates";
 import type { Load } from "./load";
@@ -28,6 +28,16 @@ export function LoadNotice<T>({ state, onRetry, compact }: { state: Load<T>; onR
       <Text style={u.noticeHint}>
         {state.status === "stale" ? "What you see is the last saved version. Tap to reload." : "Tap to try again."}
       </Text>
+    </Tap>
+  );
+}
+
+/** Something that went wrong, said at the bottom of the screen so it never pushes what is above it. */
+export function Notice({ text, hint, onPress }: { text: string; hint: string; onPress: () => void }) {
+  return (
+    <Tap style={u.bottomNotice} onPress={onPress} accessibilityRole="button" accessibilityLiveRegion="polite">
+      <Text style={u.noticeText}>{text}</Text>
+      <Text style={u.noticeHint}>{hint}</Text>
     </Tap>
   );
 }
@@ -113,10 +123,13 @@ export function Meter(props: {
   const share = props.value == null || props.target <= 0 ? 0 : Math.min(1, props.value / props.target);
   const over = !!props.capIsLimit && props.value != null && props.value > props.target;
   const done = !props.capIsLimit && props.value != null && props.value >= props.target;
-  const width = useRef(new Animated.Value(share)).current;
+  // The fill slides in from the left inside its track, which the phone can animate by itself
+  // however busy the app is. That needs the track's width, so until then it is drawn in place.
+  const [width, setWidth] = useState(0);
+  const filled = useRef(new Animated.Value(share)).current;
   useEffect(() => {
-    Animated.timing(width, { toValue: share, duration: 350, useNativeDriver: false }).start();
-  }, [share, width]);
+    Animated.timing(filled, { toValue: share, duration: 250, easing: Easing.bezier(0.23, 1, 0.32, 1), useNativeDriver: true }).start();
+  }, [share, filled]);
   return (
     <Tap style={u.meter} onPress={props.onPress} disabled={!props.onPress}>
       <View style={u.meterTop}>
@@ -125,12 +138,12 @@ export function Meter(props: {
         <Text style={[u.meterValue, over && u.warn]}>{props.display}</Text>
         {props.onPress && <Icon name="chevron-right" size={20} color={c.dim} />}
       </View>
-      <View style={u.track}>
+      <View style={u.track} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
         <Animated.View
           style={[
             u.fill,
             over && u.fillOver,
-            { width: width.interpolate({ inputRange: [0, 1], outputRange: ["0%", "100%"] }) },
+            width ? { transform: [{ translateX: filled.interpolate({ inputRange: [0, 1], outputRange: [-width, 0] }) }] } : { width: `${share * 100}%` },
           ]}
         />
       </View>
@@ -142,6 +155,7 @@ export function Meter(props: {
 const u = StyleSheet.create({
   loading: { marginTop: 48 },
   notice: { backgroundColor: c.warnBg, borderRadius: 12, padding: 14, gap: 2 },
+  bottomNotice: { backgroundColor: c.warnBg, paddingHorizontal: 16, paddingVertical: 12, gap: 2 },
   noticeText: { color: c.warn, fontSize: 14, fontFamily: f.semi },
   noticeHint: { color: c.dim, fontSize: 12, fontFamily: f.regular },
   iconButton: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },

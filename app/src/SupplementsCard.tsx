@@ -72,9 +72,11 @@ export function SupplementsCard(props: {
                     size={26}
                     color={i.taken ? c.accent : c.dim}
                   />
-                  <Text style={[s.name, (i.taken || i.skipped) && s.done]}>{i.name}</Text>
-                  {!!i.dose && <Text style={s.dim}>{i.dose}</Text>}
-                  {i.skipped && <Text style={s.dim}>skipped</Text>}
+                  {/* The dose is under the name, not beside it: beside, a long one leaves the name no room. */}
+                  <View style={s.names}>
+                    <Text style={[s.name, (i.taken || i.skipped) && s.done]}>{i.name}</Text>
+                    {(!!i.dose || i.skipped) && <Text style={s.dim}>{i.skipped ? "Skipped today" : i.dose}</Text>}
+                  </View>
                 </Tap>
                 {!i.taken && !i.skipped && !day.locked && (
                   <Tap style={s.skip} onPress={() => onSet(m.key, i.key, "skipped")} accessibilityRole="button" accessibilityLabel={`Skip ${i.name} today`}>
@@ -107,6 +109,7 @@ const s = StyleSheet.create({
   item: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 },
   skip: { minHeight: 44, minWidth: 56, paddingHorizontal: 10, alignItems: "center", justifyContent: "center" },
   skipText: { color: c.dim, fontSize: 14, fontFamily: f.semi },
-  name: { color: c.text, fontSize: 16, fontFamily: f.medium, flex: 1 },
+  names: { flex: 1, paddingVertical: 4 },
+  name: { color: c.text, fontSize: 16, fontFamily: f.medium },
   done: { color: c.dim },
 });

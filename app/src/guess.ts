@@ -2,6 +2,8 @@
 // backend catches up. The backend's answer always replaces the guess.
 import type { Day } from "./api";
 
+export const guessWeight = (day: Day, kg: number): Day => ({ ...day, weight_kg: kg });
+
 export function guessChecklist(day: Day, key: string): Day {
   const item = day.checklist.find((i) => i.key === key);
   if (!item) return day;

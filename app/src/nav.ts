@@ -30,6 +30,22 @@ export type SettingsSection = "away" | "targets" | "goal" | "program" | "trainin
 
 export const START: Screen = { name: "tabs", tab: "home" };
 
+/** What a page is showing, as text: opening another workout or exercise is another page, and starts at the top. */
+export function pageKey(screen: Screen): string {
+  switch (screen.name) {
+    case "workout":
+      return `workout:${screen.id}`;
+    case "exercise":
+      return `exercise:${screen.id ?? ""}:${screen.exercise}`;
+    case "player":
+      return `player:${screen.date}:${screen.wid}`;
+    case "routine":
+      return `routine:${screen.key ?? ""}`;
+    default:
+      return screen.name;
+  }
+}
+
 /** The tab underneath whatever is open. */
 export function tabOf(screen: Screen): Tab {
   if (screen.name === "tabs") return screen.tab;
