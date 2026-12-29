@@ -33,10 +33,10 @@ npx wrangler r2 object get <your-server>-backups/weekly/fit-<date>.json --remote
 This **replaces everything** on your server with what is in the file. From the `worker` folder:
 
 ```bash
-node scripts/restore.mjs backup.json https://your-server-address your-app-key
+npm run restore -- backup.json
 ```
 
-That only lists what is in the file. Add `--yes` to go ahead. It first saves what is on your server now, next to the backup, so a restore can be undone. If any part of the file is not right, nothing changes.
+It lists what is in the file, asks before it goes ahead, and asks for your app key. It first saves what is on your server now, next to the backup, so a restore can be undone. If any part of the file is not right, nothing changes.
 
 ## What is not in a backup
 

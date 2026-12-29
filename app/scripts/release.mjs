@@ -12,6 +12,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { licences } from "./licences.mjs";
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), "..");
 const trial = process.argv.includes("--unsigned-check");
@@ -94,9 +95,11 @@ if (trial) {
     env: { ...process.env, MMF_STORE: key.storePassword, MMF_KEY: key.keyPassword },
   });
 }
+const texts = join(out, "make-me-fit-please-licences.txt");
+writeFileSync(texts, licences(APP));
 const { version, android } = JSON.parse(readFileSync(join(APP, "app.json"), "utf8")).expo;
 const certs = spawnSync(apksigner, ["verify", "--print-certs", file], { encoding: "utf8" }).stdout;
-console.log(`\n${file}`);
+console.log(`\n${file}\n${texts}`);
 console.log(`Version ${version} (${android.versionCode})`);
 console.log(`SHA-256 of the file:        ${createHash("sha256").update(readFileSync(file)).digest("hex")}`);
 console.log(`SHA-256 of the certificate: ${/SHA-256 digest: (\w+)/.exec(certs)?.[1] ?? "not found"}${trial ? " (a debug key; do not publish this file)" : ""}`);

@@ -101,9 +101,16 @@ async function signIn() {
 
 // --- This server's own values -----------------------------------------------------------------
 
+function readOwn() {
+  try {
+    return JSON.parse(readFileSync(OWN, "utf8"));
+  } catch {
+    stop("server.json cannot be read. If you edited it, look for a comma missing between two lines, or one too many after the last.");
+  }
+}
 function own() {
   if (!existsSync(OWN)) stop("There is no server.json here, so this copy does not know your server. Run `npm run setup` first. If you already have a server, setup finds it and keeps its data.");
-  const values = JSON.parse(readFileSync(OWN, "utf8"));
+  const values = readOwn();
   const problem = problemWith(values);
   if (problem) stop(`${problem} Run \`npm run setup\` to write it again.`);
   return values;
@@ -209,7 +216,7 @@ async function askForAiKey() {
 async function setup() {
   say("This makes your own server on Cloudflare: a database, and the program the app talks to.");
   say();
-  const known = existsSync(OWN) ? JSON.parse(readFileSync(OWN, "utf8")) : {};
+  const known = existsSync(OWN) ? readOwn() : {};
   chosenAccount = known.account_id ?? (await signIn());
 
   const name = known.name ?? (await ask("Name for your server (small letters, digits and dashes):", "make-me-fit"));
@@ -246,7 +253,12 @@ async function setup() {
   say("take several minutes. If Cloudflare asks you to pick a workers.dev address, any free name will do.");
   const secrets = { ...(key ? { APP_TOKEN: key } : {}), ...(ai ? { ANTHROPIC_API_KEY: ai } : {}) };
   const addresses = send(Object.keys(secrets).length ? secrets : null);
-  const address = addressOf(own(), addresses) ?? stop("Your server was sent, but Cloudflare did not say where it is. Look under Workers in dash.cloudflare.com.");
+  const address = addressOf(own(), addresses);
+  if (!address) {
+    // The key is already in place and is shown only once, so it is shown before stopping.
+    if (key) say(`\n  App key   ${key}\n`);
+    stop("Your server was sent, but Cloudflare did not say where it is. Its address is in dash.cloudflare.com, under Workers.");
+  }
   keep({ ...own(), address });
 
   if (!key) {
@@ -254,10 +266,10 @@ async function setup() {
     say(`Your server is up to date at ${address}. Its app key is unchanged. To connect another phone, run \`npm run new-key\`.`);
     return;
   }
-  say("Checking that it answers you and nobody else...");
-  const ok = await prove(address, key);
   showConnection(address, key);
-  if (!ok) say("\nIt has not answered yet. A brand-new address can take a few minutes; if the app cannot connect, wait and try again.");
+  say("\nChecking that it answers you and nobody else. This can take a few minutes...");
+  if (await prove(address, key)) say("It does. The app can connect now.");
+  else say("It has not answered yet. A brand-new address can take a few minutes; if the app cannot connect, wait and try again.");
   say(`\nGet the app: ${APP_RELEASES}`);
 }
 
@@ -364,6 +376,37 @@ async function backups() {
   say("Done. The first copy is made next Monday; Settings, Backup in the app shows the date.");
 }
 
+async function restore() {
+  const { address } = own();
+  if (!address) stop("Run `npm run setup` first.");
+  const file = process.argv[3];
+  if (!file) stop("Say which file: npm run restore -- backup.json");
+  let data;
+  try {
+    data = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    stop(`Could not read ${file} as a backup.`);
+  }
+  const tables = Object.entries(data).filter(([, rows]) => Array.isArray(rows));
+  if (!tables.length) stop(`${file} is not a backup from this app.`);
+  say(`Backup from ${data.exported_at}:`);
+  for (const [name, rows] of tables) say(`  ${name}: ${rows.length}`);
+  if (!(await yes("Replace everything on your server with this?", "n"))) return say("Nothing was changed.");
+  const headers = { Authorization: `Bearer ${await ask("Your app key (it will not show):", "", { secret: true })}`, "Content-Type": "application/json" };
+  const call = (path, init = {}) => fetch(`${address}${path}`, { ...init, headers, signal: AbortSignal.timeout(120_000) }).catch(() => stop("Could not reach your server."));
+  const current = await call("/v1/export");
+  if (current.status === 401) stop("That app key is not right. Nothing was changed.");
+  if (!current.ok) stop(`Could not read what is on your server now (${current.status}). Nothing was changed.`);
+  // What is there now is kept next to the backup, so a restore can itself be undone.
+  const before = `${file.replace(/\.json$/, "")}.before-restore-${Date.now()}.json`;
+  writeFileSync(before, await current.text(), { mode: 0o600 });
+  say(`Saved what was there to ${before}`);
+  const done = await call("/v1/import", { method: "POST", body: JSON.stringify({ confirm: "replace-everything", data }) });
+  const result = await done.json().catch(() => ({}));
+  if (!done.ok) stop(result.error ?? `The restore failed (${done.status}).`);
+  say("Done. Open the app to see it.");
+}
+
 async function hevy() {
   const { address } = own();
   if (!address) stop("Run `npm run setup` first.");
@@ -392,7 +435,7 @@ async function hevy() {
   say("Done. Your past workouts are in the app under Train, History.");
 }
 
-const COMMANDS = { setup, deploy, update, "new-key": newKeyCommand, "ai-key": aiKey, partner, backups, hevy };
+const COMMANDS = { setup, deploy, update, "new-key": newKeyCommand, "ai-key": aiKey, partner, backups, restore, hevy };
 const command = COMMANDS[process.argv[2]];
 try {
   if (!command) stop(`Use one of: ${Object.keys(COMMANDS).join(", ")}.`);

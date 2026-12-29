@@ -16,6 +16,7 @@
       "predictiveBackGestureEnabled": false,
       "package": "com.isstiaung.makemefitplease",
       "allowBackup": false,
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
       "permissions": [
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.SCHEDULE_EXACT_ALARM",

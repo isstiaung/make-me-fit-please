@@ -17,7 +17,7 @@ group: Start here
 
 1. On your phone, open the [latest release](https://github.com/isstiaung/make-me-fit-please/releases/latest) and download `make-me-fit-please.apk`.
 2. Tap the download. Android asks whether your browser may install apps: allow it, then tap **Install**. Play Protect may say it does not know the developer; that is because the app is not on Google Play.
-3. Open **Make Me Fit**. Type the **Server address** and the **App key**, and tap **Connect**. Pasting everything setup printed into either box fills in both.
+3. Open **Make Me Fit**. Type the **Server address** and the **App key**, and tap **Connect**. Pasting everything setup printed into either box fills in both. If your keyboard adds spaces to the address, leave them: the app ignores them.
 4. Answer the questions. See [Your first day](./your-first-day.md) for what they mean.
 5. Allow notifications when asked. Reminders are half of what the app does.
 
@@ -26,7 +26,14 @@ group: Start here
 Every release says the file's SHA-256 checksum and the certificate it is signed with. On a computer:
 
 ```bash
-shasum -a 256 make-me-fit-please.apk
+shasum -a 256 make-me-fit-please.apk        # Mac
+sha256sum make-me-fit-please.apk            # Linux, or Git Bash on Windows
+```
+
+To check who signed it, you need `apksigner`, which comes with the Android SDK. The certificate's SHA-256 should be the one in the [README](../../README.md#checking-a-download), without the colons:
+
+```bash
+apksigner verify --print-certs make-me-fit-please.apk
 ```
 
 ## It did not work

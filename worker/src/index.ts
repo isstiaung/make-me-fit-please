@@ -1363,7 +1363,7 @@ app.get("/v1/export", async (c) =>
 );
 
 // Replaces everything with the contents of an export file. Destructive, so it needs an explicit
-// confirmation and is not offered in the app, only by scripts/restore.mjs.
+// confirmation and is not offered in the app, only by `npm run restore`.
 app.post("/v1/import", async (c) => {
   const body = await c.req.json<{ confirm?: string; data?: Record<string, unknown> }>().catch(() => null);
   if (body?.confirm !== "replace-everything" || !body.data || body.data.version !== 1) {

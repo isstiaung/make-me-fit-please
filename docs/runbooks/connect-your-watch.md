@@ -12,7 +12,7 @@ The app reads from **Health Connect**, Android's shared store for health data. I
 
 ## Steps
 
-1. Health Connect is built in from Android 14. On older phones, install it from Google Play.
+1. Health Connect is built in from Android 14. On Android 9 to 13, install it from Google Play. Android 8 does not have it; everything else in the app still works.
 2. In your watch's own app, switch on sharing with Health Connect. The setting is usually under connected apps.
 3. In Make Me Fit, tap **Connect** on the sleep and steps card on **Home**, and allow steps, sleep and exercise.
 

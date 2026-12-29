@@ -8,6 +8,7 @@
     "update": "node scripts/server.mjs update",
     "new-key": "node scripts/server.mjs new-key",
     "backups": "node scripts/server.mjs backups",
+    "restore": "node scripts/server.mjs restore",
     "hevy": "node scripts/server.mjs hevy",
     "partner": "node scripts/server.mjs partner",
     "ai-key": "node scripts/server.mjs ai-key",

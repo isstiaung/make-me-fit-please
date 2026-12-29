@@ -12,9 +12,9 @@ The app talks to a server that only you use. This makes it.
 
 ## What you need
 
-- A computer with [Node.js](https://nodejs.org) 22 or newer and [Git](https://git-scm.com).
+- A computer with [Node.js](https://nodejs.org) 22.12 or newer and [Git](https://git-scm.com). Setup has been tried on a Mac. Linux should be the same. On Windows, which nobody has tried, type the commands in Git Bash.
 - A [Cloudflare](https://dash.cloudflare.com/sign-up) account.
-- The **Workers Paid** plan, $5 a month. The server does a little more work per request than the free plan allows. It may run on the free plan for a while, but nobody has tested that, and Cloudflare can start refusing its requests.
+- The **Workers Paid** plan, $5 a month. Buy it before you start: at [dash.cloudflare.com](https://dash.cloudflare.com), open **Workers & Pages**, then **Plans**. Setup does not check. The server does a little more work per request than the free plan allows. It may run on the free plan for a while, but nobody has tested that, and Cloudflare can start refusing its requests.
 - About ten minutes. Most of it is the first upload.
 
 An AI key is optional. See [Add the AI coach](./add-the-ai-coach.md).
@@ -30,7 +30,7 @@ An AI key is optional. See [Add the AI coach](./add-the-ai-coach.md).
    npm ci
    ```
 
-   The third line picks the latest release. It prints a note about a "detached HEAD"; that is expected.
+   The third line picks the latest release. If your terminal does not understand it, type `git checkout` and the newest version from the [releases page](https://github.com/isstiaung/make-me-fit-please/releases), such as `git checkout v1.0`. Git prints a note about a "detached HEAD"; that is expected.
 
 2. Run setup:
 
@@ -44,11 +44,13 @@ An AI key is optional. See [Add the AI coach](./add-the-ai-coach.md).
 
 5. At the end it prints a **server address** and an **app key**. Keep the window open and go on to [Install the app](./install-the-app.md).
 
+The key is long and capital letters matter, so copy it to your phone instead of typing it. Use something only you can read, such as a password manager, or a note to yourself that you delete afterwards.
+
 ## Good to know
 
 - **The app key is shown once and saved nowhere.** Lost it? [Make a new one](./new-phone-or-lost-key.md).
 - **Setup can be run again.** It finds what it made before, keeps your data and leaves your key alone.
-- It writes `server.json` in the `worker` folder: your server's name and database id. Git ignores it. It holds no passwords, but keep it, because every other command needs it. If it is lost, running setup again writes it back.
+- It writes `server.json` in the `worker` folder: your server's name and address, its database id and your Cloudflare account id. Git ignores it. It holds no passwords, but don't paste it into a public issue. Keep it, because every other command needs it. If it is lost, running setup again writes it back.
 - **Never run `wrangler deploy` yourself.** It would make a second server with an empty database. Use `npm run deploy`.
 
 ## It did not work

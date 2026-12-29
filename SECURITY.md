@@ -3,14 +3,16 @@
 Please report security problems privately: open the repository's **Security** tab and choose
 **Report a vulnerability**. Don't open a public issue for them.
 
+One person looks after this project, in their own time, so an answer can take a while.
+
 Useful to include: what you found, how to reproduce it, and which part it affects (the server in
 `worker/`, the partner page, or the Android app in `app/`).
 
 ## How it is protected
 
 - One person, one server, one app key. The key opens everything, including export and restore.
-- The key is a random 192-bit value, compared in constant time. It is kept in the phone's secure
-  storage and as a Cloudflare secret, and nowhere else.
+- The key is a random 192-bit value, compared in constant time. The project keeps it in the
+  phone's secure storage and as a Cloudflare secret. Setup shows it once and saves it nowhere.
 - The partner page needs a random link and a PIN (five wrong tries lock it for 15 minutes), or a
   Cloudflare Access sign-in that the server verifies itself. With neither set it does not exist.
 - The app contacts your server and, once a day, GitHub's public list of releases. There is no

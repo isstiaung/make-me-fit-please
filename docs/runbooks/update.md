@@ -24,6 +24,17 @@ It looks for a newer release, saves a copy of your data in `worker/backups`, ins
 
 Download the new `make-me-fit-please.apk` from the [latest release](https://github.com/isstiaung/make-me-fit-please/releases/latest) and install it over the old one. Nothing is lost.
 
+## Going back to the copy
+
+The copy made before an update is a `.sql` file of the whole database, for when something has gone badly wrong. It goes into a new, empty database:
+
+1. `npx wrangler d1 create make-me-fit-2`. It prints the new database's id.
+2. `npx wrangler d1 execute make-me-fit-2 --remote --file backups/<the file>.sql`
+3. In `server.json`, change `database_name` and `database_id` to the new ones.
+4. `npm run deploy`.
+
+The old database stays where it is until you delete it.
+
 ## It did not work
 
 1. *"Some of the project's files have been changed here"*: you edited the code. Commit or undo your changes first. If you keep your own version, merge the release yourself and run `npm run deploy`.

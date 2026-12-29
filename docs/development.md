@@ -94,4 +94,5 @@ The build reads the file named by `MAKE_ME_FIT_SIGNING`, or
    file, and prints its checksum and certificate.
 3. Tag the merge commit `vX.Y` and publish `make-me-fit-please.apk` under that same name, so the
    latest-release link always works.
+   Attach `make-me-fit-please-licences.txt` too: it holds the licence texts of the code in the app.
 4. In the notes, say whether the server must be updated and whether the database changes.
