@@ -13,6 +13,7 @@ import { longDate } from "./dates";
 import { c, f } from "./theme";
 import { Icon, IconButton, Tap } from "./ui";
 import { useAction } from "./useAction";
+import { say } from "./text";
 
 /** A Share button that opens the picture maker for one workout. */
 export function ShareWorkoutButton({ workout, elapsedMinutes, style }: { workout: Workout; elapsedMinutes?: number | null; style?: object }) {
@@ -21,7 +22,7 @@ export function ShareWorkoutButton({ workout, elapsedMinutes, style }: { workout
     <>
       <Tap style={[s.shareButton, style]} onPress={() => setOpen(true)} accessibilityRole="button">
         <Icon name="camera-outline" size={20} color={c.text} />
-        <Text style={s.shareButtonText}>Share with a photo</Text>
+        <Text style={s.shareButtonText}>{say.workoutShare.shareWithAPhoto}</Text>
       </Tap>
       {open && <ShareSheet workout={workout} elapsedMinutes={elapsedMinutes} onClose={() => setOpen(false)} />}
     </>
@@ -33,16 +34,16 @@ function ShareSheet({ workout, elapsedMinutes, onClose }: { workout: Workout; el
   const size = Math.min(width - 32, 440);
   const picture = useRef<ElementRef<typeof View>>(null);
   const [photo, setPhoto] = useState<string | null>(null);
-  const share = useAction((message) => Alert.alert("Could not make the picture", message));
+  const share = useAction((message) => Alert.alert(say.workoutShare.couldNotMakeThePicture, message));
 
   // One picker at a time; a failure says so instead of doing nothing.
-  const picking = useAction((message) => Alert.alert("Could not get the photo", message));
+  const picking = useAction((message) => Alert.alert(say.workoutShare.couldNotGetThePhoto, message));
   const pick = (from: "camera" | "library") =>
     picking.run(async () => {
       if (from === "camera") {
         const permission = await ImagePicker.requestCameraPermissionsAsync();
         if (!permission.granted) {
-          Alert.alert("Camera is off", "Allow the camera for Make Me Fit in Android settings to take a photo.");
+          Alert.alert(say.workoutShare.cameraIsOff, say.workoutShare.allowTheCameraForMake);
           return;
         }
       }
@@ -54,15 +55,15 @@ function ShareSheet({ workout, elapsedMinutes, onClose }: { workout: Workout; el
   const send = () =>
     share.run(async () => {
       const uri = await captureRef(picture, { format: "jpg", quality: 0.92, result: "tmpfile", width: 1080, height: 1350 });
-      await Sharing.shareAsync(uri, { mimeType: "image/jpeg", dialogTitle: "Share your workout" });
+      await Sharing.shareAsync(uri, { mimeType: "image/jpeg", dialogTitle: say.workoutShare.shareYourWorkout });
     });
 
   return (
     <Modal visible animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <ScrollView style={s.sheet} contentContainerStyle={s.sheetContent}>
         <View style={s.sheetTop}>
-          <IconButton name="close" label="Close" onPress={onClose} />
-          <Text style={s.sheetTitle}>Share workout</Text>
+          <IconButton name="close" label={say.common.close} onPress={onClose} />
+          <Text style={s.sheetTitle}>{say.workoutShare.shareWorkout}</Text>
         </View>
         {/* Not collapsed away by Android, so it can be photographed exactly as drawn. */}
         <View style={[s.frame, { width: size, height: (size * 5) / 4 }]}>
@@ -74,21 +75,21 @@ function ShareSheet({ workout, elapsedMinutes, onClose }: { workout: Workout; el
         <View style={s.row}>
           <Tap style={s.choice} onPress={() => pick("camera")} accessibilityRole="button">
             <Icon name="camera" size={22} color={c.text} />
-            <Text style={s.choiceText}>Take a photo</Text>
+            <Text style={s.choiceText}>{say.workoutShare.takeAPhoto}</Text>
           </Tap>
           <Tap style={s.choice} onPress={() => pick("library")} accessibilityRole="button">
             <Icon name="image-multiple" size={22} color={c.text} />
-            <Text style={s.choiceText}>Choose one</Text>
+            <Text style={s.choiceText}>{say.workoutShare.chooseOne}</Text>
           </Tap>
         </View>
         {photo && (
           <Tap style={s.plain} onPress={() => setPhoto(null)} accessibilityRole="button">
-            <Text style={s.plainText}>Use no photo</Text>
+            <Text style={s.plainText}>{say.workoutShare.useNoPhoto}</Text>
           </Tap>
         )}
         <Tap style={[s.primary, share.busy && s.faded]} onPress={send} disabled={share.busy} accessibilityRole="button">
           <Icon name="share-variant" size={20} color={c.accentInk} />
-          <Text style={s.primaryText}>{share.busy ? "Making the picture" : "Share"}</Text>
+          <Text style={s.primaryText}>{share.busy ? say.workoutShare.makingThePicture : say.workoutShare.share}</Text>
         </Tap>
       </ScrollView>
     </Modal>
@@ -127,7 +128,7 @@ function Picture({ workout, photo, elapsedMinutes, scale }: { workout: Workout; 
       )}
       <View style={[s.pictureInner, { padding: z(20) }]}>
         <View style={s.brandRow}>
-          <Text style={[s.brand, { fontSize: z(22) }]}>MAKE ME FIT</Text>
+          <Text style={[s.brand, { fontSize: z(22) }]}>{say.workoutShare.makeMeFit}</Text>
           <Text style={[s.when, { fontSize: z(12) }]}>{longDate(workout.date)}</Text>
         </View>
         <View style={s.flex} />
@@ -154,11 +155,11 @@ function Picture({ workout, photo, elapsedMinutes, scale }: { workout: Workout; 
             </View>
           );
         })}
-        {more > 0 && <Text style={[s.more, { fontSize: z(12) }]}>and {more} more</Text>}
+        {more > 0 && <Text style={[s.more, { fontSize: z(12) }]}>{say.workoutShare.andMore(more)}</Text>}
         {records > 0 && (
           <View style={[s.recordRow, { marginTop: z(8), gap: z(6) }]}>
             <Icon name="trophy" size={z(16)} color={c.accent} />
-            <Text style={[s.record, { fontSize: z(13) }]}>{records === 1 ? "A personal record" : `${records} personal records`}</Text>
+            <Text style={[s.record, { fontSize: z(13) }]}>{records === 1 ? say.workoutShare.aPersonalRecord : say.workoutShare.personalRecords(records)}</Text>
           </View>
         )}
       </View>

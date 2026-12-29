@@ -11,25 +11,26 @@ import { c, f } from "./theme";
 import { Icon, LoadNotice, Tap } from "./ui";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
+import { bodyWeight, distance, volume } from "./units";
+import { say } from "./text";
 
 const short = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "long" });
 const letter = (key: string) => fromKey(key).toLocaleDateString(undefined, { weekday: "narrow" });
-const tonnes = (kg: number) => (kg >= 1000 ? `${(kg / 1000).toFixed(1)} t` : `${kg.toLocaleString()} kg`);
 
 export function RecapCard() {
   const { state, data, reload } = useLoad(api.recap);
   const picture = useRef<ElementRef<typeof View>>(null);
-  const { busy, run } = useAction((message) => Alert.alert("Could not make the picture", message));
+  const { busy, run } = useAction((message) => Alert.alert(say.recap.couldNotMakeThePicture, message));
 
   const share = () =>
     run(async () => {
       const uri = await captureRef(picture, { format: "png", quality: 1, result: "tmpfile" });
-      await Sharing.shareAsync(uri, { mimeType: "image/png", dialogTitle: "Share your week" });
+      await Sharing.shareAsync(uri, { mimeType: "image/png", dialogTitle: say.recap.shareYourWeek });
     });
 
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>This week, as a picture</Text>
+      <Text style={s.cardTitle}>{say.recap.thisWeekAsAPicture}</Text>
       <LoadNotice state={state} onRetry={reload} compact />
       {data && (
         <>
@@ -39,7 +40,7 @@ export function RecapCard() {
           </View>
           <Tap style={[s.button, busy && s.busy]} disabled={busy} onPress={share}>
             <Icon name="share-variant" size={18} color={c.accentInk} />
-            <Text style={s.buttonText}>Share</Text>
+            <Text style={s.buttonText}>{say.recap.share}</Text>
           </Tap>
         </>
       )}
@@ -51,23 +52,23 @@ function Picture({ data }: { data: Data }) {
   const facts: { value: string; label: string }[] = [];
   if (data.sessions) facts.push({ value: String(data.sessions), label: data.sessions === 1 ? "session" : "sessions" });
   if (data.sets) facts.push({ value: String(data.sets), label: data.sets === 1 ? "set" : "sets" });
-  if (data.volume_kg) facts.push({ value: tonnes(data.volume_kg), label: "lifted" });
-  if (data.watch_km) facts.push({ value: `${data.watch_km} km`, label: "on foot" });
-  else if (data.watch_minutes) facts.push({ value: duration(data.watch_minutes), label: "on the watch" });
+  if (data.volume_kg) facts.push({ value: volume(data.volume_kg), label: "lifted" });
+  if (data.watch_km) facts.push({ value: distance(data.watch_km * 1000), label: say.recap.onFoot });
+  else if (data.watch_minutes) facts.push({ value: duration(data.watch_minutes), label: say.recap.onTheWatch });
   if (data.weight_change_kg != null) {
-    facts.push({ value: `${data.weight_change_kg > 0 ? "+" : ""}${data.weight_change_kg.toFixed(1)} kg`, label: "against last week" });
+    facts.push({ value: `${data.weight_change_kg > 0 ? "+" : ""}${bodyWeight(data.weight_change_kg)}`, label: say.recap.againstLastWeek });
   }
   const counted = data.days.filter((d) => d.status === "kept" || d.status === "miss").length;
   return (
     <>
-      <Text style={s.week}>Week of {short(data.week_start)}</Text>
+      <Text style={s.week}>{say.recap.weekOf(short(data.week_start))}</Text>
       {data.practice ? (
-        <Text style={s.hero}>Practice week</Text>
+        <Text style={s.hero}>{say.recap.practiceWeek}</Text>
       ) : (
         <Text style={s.hero}>
           {data.kept}
-          <Text style={s.heroOf}> of {counted || 7}</Text>
-          <Text style={s.heroLabel}>  days kept</Text>
+          <Text style={s.heroOf}>{say.recap.ofText(counted || 7)}</Text>
+          <Text style={s.heroLabel}>{say.recap.daysKept}</Text>
         </Text>
       )}
       <View style={s.days}>
@@ -92,17 +93,17 @@ function Picture({ data }: { data: Data }) {
           ))}
         </View>
       ) : (
-        <Text style={s.empty}>No training recorded yet this week.</Text>
+        <Text style={s.empty}>{say.recap.noTrainingRecordedYetThis}</Text>
       )}
       {data.records.slice(0, 2).map((r) => (
         <View key={r.exercise} style={s.record}>
           <Icon name="trophy" size={18} color={c.accent} />
           <Text style={s.recordText} numberOfLines={2}>
-            {r.exercise}: {describeSet(r.set)}, a best ever
+            {say.recap.aBestEver({ exercise: r.exercise, set: describeSet(r.set) })}
           </Text>
         </View>
       ))}
-      {data.streak > 1 && <Text style={s.streak}>{data.streak} days in a row</Text>}
+      {data.streak > 1 && <Text style={s.streak}>{say.common.daysInARow(data.streak)}</Text>}
     </>
   );
 }

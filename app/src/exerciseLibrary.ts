@@ -2,6 +2,7 @@
 // The backend owns it (worker/src/library.ts); this only keeps a copy and searches it.
 import { useEffect, useSyncExternalStore } from "react";
 import { api, type Equipment, type ExerciseKind, type Kit, type LibraryExercise, type Muscle, type Place } from "./api";
+import { say } from "./text";
 
 type Store = { status: "idle" | "loading" | "ready" | "error"; error: string | null; exercises: LibraryExercise[]; byId: Map<string, LibraryExercise>; kit: Kit | null };
 let store: Store = { status: "idle", error: null, exercises: [], byId: new Map(), kit: null };
@@ -46,48 +47,48 @@ export function useLibrary() {
 }
 
 export const MUSCLE_NAME: Record<Muscle, string> = {
-  chest: "Chest",
-  shoulders: "Shoulders",
-  triceps: "Triceps",
-  biceps: "Biceps",
-  forearms: "Forearms",
-  lats: "Lats",
-  middle_back: "Upper back",
-  traps: "Traps",
-  lower_back: "Lower back",
-  abdominals: "Abs",
-  glutes: "Glutes",
-  quadriceps: "Quads",
-  hamstrings: "Hamstrings",
-  calves: "Calves",
-  adductors: "Inner thighs",
-  abductors: "Outer hips",
-  neck: "Neck",
+  chest: say.exerciseLibrary.chest,
+  shoulders: say.exerciseLibrary.shoulders,
+  triceps: say.exerciseLibrary.triceps,
+  biceps: say.exerciseLibrary.biceps,
+  forearms: say.exerciseLibrary.forearms,
+  lats: say.exerciseLibrary.lats,
+  middle_back: say.exerciseLibrary.upperBack,
+  traps: say.exerciseLibrary.traps,
+  lower_back: say.exerciseLibrary.lowerBack,
+  abdominals: say.exerciseLibrary.abs,
+  glutes: say.exerciseLibrary.glutes,
+  quadriceps: say.exerciseLibrary.quads,
+  hamstrings: say.exerciseLibrary.hamstrings,
+  calves: say.exerciseLibrary.calves,
+  adductors: say.exerciseLibrary.innerThighs,
+  abductors: say.exerciseLibrary.outerHips,
+  neck: say.exerciseLibrary.neck,
 };
 export const MUSCLES = Object.keys(MUSCLE_NAME) as Muscle[];
 
 export const EQUIPMENT_NAME: Record<Equipment, string> = {
-  dumbbell: "Dumbbells",
-  barbell: "Barbell",
-  kettlebell: "Kettlebell",
-  band: "Band",
-  bench: "Bench",
-  pullup_bar: "Pull-up bar",
-  machine: "Machine",
-  cable: "Cable",
-  ball: "Ball",
-  other: "Other",
+  dumbbell: say.exerciseLibrary.dumbbells,
+  barbell: say.exerciseLibrary.barbell,
+  kettlebell: say.exerciseLibrary.kettlebell,
+  band: say.exerciseLibrary.band,
+  bench: say.exerciseLibrary.bench,
+  pullup_bar: say.exerciseLibrary.pullUpBar,
+  machine: say.exerciseLibrary.machine,
+  cable: say.exerciseLibrary.cable,
+  ball: say.exerciseLibrary.ball,
+  other: say.exerciseLibrary.other,
 };
 export const EQUIPMENT_LIST = Object.keys(EQUIPMENT_NAME) as Equipment[];
 
 export const KIND_NAME: Record<ExerciseKind, string> = {
-  weight_reps: "Weight and reps",
-  reps: "Bodyweight reps",
-  duration: "Timed hold",
-  cardio: "Time and distance",
+  weight_reps: say.exerciseLibrary.weightAndReps,
+  reps: say.exerciseLibrary.bodyweightReps,
+  duration: say.exerciseLibrary.timedHold,
+  cardio: say.exerciseLibrary.timeAndDistance,
 };
 
-export const PLACE_NAME: Record<Place, string> = { home: "Home", gym: "Gym", park: "Park", anywhere: "Anywhere" };
+export const PLACE_NAME: Record<Place, string> = { home: say.common.home, gym: say.common.gym, park: say.exerciseLibrary.park, anywhere: say.exerciseLibrary.anywhere };
 
 /** What an exercise needs that a place's kit lacks. */
 export const missingAt = (e: LibraryExercise, kit: Kit | null, place: Place): Equipment[] => (kit ? e.equipment.filter((need) => !kit[place].includes(need)) : []);

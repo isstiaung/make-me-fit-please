@@ -4,10 +4,10 @@
 import { Hono } from "hono";
 import { trainingAnalytics } from "./analytics";
 import { plannedSets, type Brief } from "./brief";
-import { Config, kitNow, kitOn, type PlannedExercise, type PlannedSession, type Training } from "./config";
+import { Config, type Asked, kitNow, kitOn, type PlannedExercise, type PlannedSession, type Training } from "./config";
 import { fitExercises } from "./swaps";
 import { fetchHevyRoutines, routineFromHevy } from "./hevy";
-import { aimsFrom, lastTimes, loadWorkouts } from "./history";
+import { aimsFrom, lastDone, loadWorkouts } from "./history";
 import {
   EQUIPMENT,
   exerciseById,
@@ -24,6 +24,7 @@ import { MAX_ROUTINES, sessionAt, sessionByKey } from "./plan";
 import { cleanTraining } from "./settings";
 import { isLocked, validDate } from "./status";
 import { applyOp, differsFromRoutine, infoOf, type LoggedSet, type NewExercise, type Op, type SessionExercise, type WorkoutState } from "./workouts";
+import { say } from "./text";
 
 type Env = { DB: D1Database; HEVY_API_KEY?: string };
 // The day as the app sees it; the workout routes hand it back so the rest of the screen keeps up.
@@ -35,8 +36,11 @@ type Deps = {
   ensurePlan: (db: D1Database, date: string) => Promise<void>;
 };
 
-const LOCKED = "That day is locked. Nothing on it can be changed after the end of the following day.";
-const SET_COLUMNS = "exercise_idx, set_idx, exercise_name, exercise_id, set_type, reps, weight_kg, seconds, distance_m, took_seconds";
+/** The built-in exercises as they are sent, written out once when the server starts: it is most of a megabyte. */
+const LIBRARY_TEXT = JSON.stringify(LIBRARY_EXERCISES).slice(1, -1);
+
+const LOCKED = say.workoutRoutes.thatDayIsLockedNothing;
+const SET_COLUMNS = say.workoutRoutes.exerciseIdxSetIdxExercise;
 
 /** Where a workout is kept: the day's plan (brief, session_set, the day's clock) or an extra workout. */
 type Stored = {
@@ -167,7 +171,7 @@ async function view(db: D1Database, w: Stored, day: DayView, today: string, cust
     const id = resolveId(e.name, e.id, customs);
     return { ...e, id, kind: kindFor(e, customs), info: infoOf(exerciseById(id, customs)) };
   });
-  const previous = lastTimes(await loadWorkouts(db), exercises, w.date, w.wid === "plan" ? `app:${w.date}` : `extra:${w.wid}`, customs);
+  const previous = await lastDone(db, exercises, w.date, w.wid === "plan" ? `app:${w.date}` : `extra:${w.wid}`, customs);
   const aims = aimsFrom(exercises, previous);
   const routine = w.routine_key ? sessionByKey(cfg.get("training", today), w.routine_key) : null;
   const locked = isLocked(w.date, today);
@@ -241,7 +245,7 @@ export function updatedRoutine(routine: PlannedSession, done: SessionExercise[],
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 24) || "x";
 
 export function workoutRoutes(deps: Deps) {
-  const app = new Hono<{ Bindings: Env }>();
+  const app = new Hono<{ Bindings: Env; Variables: Asked }>();
 
   const respond = async (db: D1Database, date: string, wid: string | null, reopen: boolean) => {
     const day = reopen ? await deps.reopenIfUnearned(db, date) : await deps.loadDay(db, date);
@@ -251,10 +255,10 @@ export function workoutRoutes(deps: Deps) {
 
   app.get("/day/:date/workouts/:wid", async (c) => {
     const { date, wid } = c.req.param();
-    if (!validDate(date)) return c.json({ error: "bad date" }, 400);
+    if (!validDate(date)) return c.json({ error: say.common.badDate }, 400);
     await deps.ensurePlan(c.env.DB, date);
     const stored = await loadStored(c.env.DB, date, wid);
-    if (!stored) return c.json({ error: "No such workout." }, 404);
+    if (!stored) return c.json({ error: say.workoutRoutes.noSuchWorkout }, 404);
     const day = await deps.loadDay(c.env.DB, date);
     return c.json(await view(c.env.DB, stored, day, deps.todayKey(), await loadCustoms(c.env.DB)));
   });
@@ -262,16 +266,16 @@ export function workoutRoutes(deps: Deps) {
   // One change to a workout: tick a set, add or swap an exercise, and so on (workouts.ts).
   app.post("/day/:date/workouts/:wid/op", async (c) => {
     const { date, wid } = c.req.param();
-    if (!validDate(date)) return c.json({ error: "bad date" }, 400);
+    if (!validDate(date)) return c.json({ error: say.common.badDate }, 400);
     if (isLocked(date, deps.todayKey())) return c.json({ error: LOCKED }, 409);
-    if (date > deps.todayKey()) return c.json({ error: "That day has not come yet." }, 409);
+    if (date > deps.todayKey()) return c.json({ error: say.workoutRoutes.thatDayHasNotCome }, 409);
     const op = await c.req.json<Op & { id?: unknown }>().catch(() => null);
-    if (!op) return c.json({ error: "Say what to change." }, 400);
+    if (!op) return c.json({ error: say.workoutRoutes.sayWhatToChange }, 400);
     // The phone sends a change again when it lost the answer; it may already have been made.
     const id = opId(op.id);
     if (id && (await wasApplied(c.env.DB, id))) return c.json(await respond(c.env.DB, date, wid, wid === "plan"));
     const stored = await loadStored(c.env.DB, date, wid);
-    if (!stored) return c.json({ error: "No such workout." }, 404);
+    if (!stored) return c.json({ error: say.workoutRoutes.noSuchWorkout }, 404);
     const customs = await loadCustoms(c.env.DB);
     // Every exercise carries its library id, so sets are stored with it (older plans name them only).
     const withIds = { ...stored.state, exercises: stored.state.exercises.map((e) => (e.id ? e : { ...e, id: resolveId(e.name, null, customs) })) };
@@ -291,11 +295,11 @@ export function workoutRoutes(deps: Deps) {
   // Starts a workout, or resumes a finished one with the clock carrying on from where it stopped.
   app.post("/day/:date/workouts/:wid/:action{start|finish}", async (c) => {
     const { date, wid, action } = c.req.param();
-    if (!validDate(date)) return c.json({ error: "bad date" }, 400);
+    if (!validDate(date)) return c.json({ error: say.common.badDate }, 400);
     if (isLocked(date, deps.todayKey())) return c.json({ error: LOCKED }, 409);
-    if (date > deps.todayKey()) return c.json({ error: "That day has not happened yet." }, 409);
+    if (date > deps.todayKey()) return c.json({ error: say.workoutRoutes.thatDayHasNotHappened }, 409);
     const stored = await loadStored(c.env.DB, date, wid);
-    if (!stored) return c.json({ error: "No such workout." }, 404);
+    if (!stored) return c.json({ error: say.workoutRoutes.noSuchWorkout }, 404);
     const body = await c.req.json<{ ago_seconds?: unknown }>().catch(() => null);
     const now = happenedAt(body?.ago_seconds);
     const db = c.env.DB;
@@ -313,7 +317,7 @@ export function workoutRoutes(deps: Deps) {
         : db.prepare("UPDATE extra_workout SET started_at = ?, finished_at = NULL WHERE id = ?").bind(start, wid)
       ).run();
     } else {
-      if (!stored.started_at) return c.json({ error: "The workout has not been started." }, 409);
+      if (!stored.started_at) return c.json({ error: say.workoutRoutes.theWorkoutHasNotBeen }, 409);
       // Finished already: this is the same press sent again, and the first time stands.
       if (stored.finished_at) return c.json(await respond(db, date, wid, false));
       // A finish worked out from "seconds ago" can never land before the start.
@@ -334,8 +338,8 @@ export function workoutRoutes(deps: Deps) {
   // Throws away an extra workout and its sets. The day's plan is changed on the plan route instead.
   app.delete("/day/:date/workouts/:wid", async (c) => {
     const { date, wid } = c.req.param();
-    if (!validDate(date)) return c.json({ error: "bad date" }, 400);
-    if (wid === "plan") return c.json({ error: "Today's plan is changed, not deleted." }, 409);
+    if (!validDate(date)) return c.json({ error: say.common.badDate }, 400);
+    if (wid === "plan") return c.json({ error: say.workoutRoutes.todaysPlanIsChangedNot }, 409);
     if (isLocked(date, deps.todayKey())) return c.json({ error: LOCKED }, 409);
     // Sets go only with a workout of this day, so naming another day's workout deletes nothing.
     const gone = await c.env.DB.prepare("DELETE FROM extra_workout WHERE id = ? AND date = ?").bind(wid, date).run();
@@ -346,18 +350,18 @@ export function workoutRoutes(deps: Deps) {
   // An extra workout, from a routine or empty, started straight away. It never counts toward closing the day.
   app.post("/day/:date/extras", async (c) => {
     const date = c.req.param("date");
-    if (!validDate(date)) return c.json({ error: "bad date" }, 400);
+    if (!validDate(date)) return c.json({ error: say.common.badDate }, 400);
     const today = deps.todayKey();
     if (isLocked(date, today)) return c.json({ error: LOCKED }, 409);
-    if (date > today) return c.json({ error: "That day has not happened yet." }, 409);
+    if (date > today) return c.json({ error: say.workoutRoutes.thatDayHasNotHappened }, 409);
     const body = await c.req.json<{ key?: unknown; id?: unknown }>().catch(() => null);
     // The phone names the workout, so one asked for again after a lost answer is not a second one.
     const named = opId(body?.id);
     const made = async () => !!named && !!(await c.env.DB.prepare("SELECT 1 AS x FROM extra_workout WHERE id = ? AND date = ?").bind(named, date).first());
     if (await made()) return c.json(await respond(c.env.DB, date, named, false));
-    const cfg = await Config.load(c.env.DB);
+    const cfg = c.get("cfg");
     const routine = typeof body?.key === "string" ? sessionByKey(cfg.get("training", today), body.key) : null;
-    if (body?.key != null && !routine) return c.json({ error: "No such routine." }, 404);
+    if (body?.key != null && !routine) return c.json({ error: say.workoutRoutes.noSuchRoutine }, 404);
     const day = await deps.loadDay(c.env.DB, date);
     const id = named ?? crypto.randomUUID().replace(/-/g, "").slice(0, 16);
     // A routine done as an extra is fitted to what the person has on that day, as the plan's sessions are.
@@ -366,7 +370,7 @@ export function workoutRoutes(deps: Deps) {
     await c.env.DB.prepare(
       "INSERT INTO extra_workout (id, date, routine_key, title, place, exercises, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
-      .bind(id, date, routine?.key ?? null, routine?.title ?? "Workout", routine?.place ?? "anywhere", JSON.stringify(exercises), new Date().toISOString())
+      .bind(id, date, routine?.key ?? null, routine?.title ?? say.workoutRoutes.workout, routine?.place ?? "anywhere", JSON.stringify(exercises), new Date().toISOString())
       .run()
       .catch(async (error) => {
         // Both copies arrived at once: the other one made it.
@@ -378,27 +382,27 @@ export function workoutRoutes(deps: Deps) {
   // Saves a workout as it was done: over the routine it came from, or as a new routine.
   app.post("/day/:date/workouts/:wid/routine", async (c) => {
     const { date, wid } = c.req.param();
-    if (!validDate(date)) return c.json({ error: "bad date" }, 400);
+    if (!validDate(date)) return c.json({ error: say.common.badDate }, 400);
     const body = await c.req.json<{ mode?: unknown; title?: unknown; id?: unknown }>().catch(() => null);
     const stored = await loadStored(c.env.DB, date, wid);
-    if (!stored) return c.json({ error: "No such workout." }, 404);
-    if (!stored.state.exercises.length) return c.json({ error: "Add an exercise first." }, 409);
+    if (!stored) return c.json({ error: say.workoutRoutes.noSuchWorkout }, 404);
+    if (!stored.state.exercises.length) return c.json({ error: say.workoutRoutes.addAnExerciseFirst }, 409);
     const today = deps.todayKey();
-    const cfg = await Config.load(c.env.DB);
+    const cfg = c.get("cfg");
     const training = cfg.get("training", today);
     const day = await deps.loadDay(c.env.DB, date);
     let next: Training;
     let key: string;
     if (body?.mode === "update") {
       const routine = stored.routine_key ? sessionByKey(training, stored.routine_key) : null;
-      if (!routine) return c.json({ error: "This workout did not come from a routine." }, 409);
+      if (!routine) return c.json({ error: say.workoutRoutes.thisWorkoutDidNotCome }, 409);
       // Its exercises may be stand-ins, which must not replace the routine's own.
-      if (kitNow(cfg, date)) return c.json({ error: "This workout was fitted to what you have right now, so saving it over the routine would replace your usual exercises. Save it as a new routine instead." }, 409);
+      if (kitNow(cfg, date)) return c.json({ error: say.workoutRoutes.thisWorkoutWasFittedTo }, 409);
       key = routine.key;
       next = { ...training, sessions: training.sessions.map((s) => (s.key === key ? updatedRoutine(s, stored.state.exercises, day.plan.round) : s)) };
     } else if (body?.mode === "new") {
       const title = typeof body.title === "string" ? body.title.trim() : "";
-      if (!title || title.length > 60) return c.json({ error: "Give the routine a name of up to 60 characters." }, 400);
+      if (!title || title.length > 60) return c.json({ error: say.workoutRoutes.giveTheRoutineAName }, 400);
       const named = opId(body.id);
       key = `r_${slug(title)}_${keyEnd(named)}`;
       // Asked for again because the answer was lost: it is there already.
@@ -410,7 +414,7 @@ export function workoutRoutes(deps: Deps) {
       const minutes = source?.minutes ?? Math.min(180, Math.max(10, Math.round((sets * 2.5) / 5) * 5));
       next = { ...training, sessions: [...training.sessions, { key, title, place: stored.place, minutes, exercises: stored.state.exercises.map(asPlanned) }] };
     } else {
-      return c.json({ error: "Say whether to update the routine or save a new one." }, 400);
+      return c.json({ error: say.workoutRoutes.sayWhetherToUpdateThe }, 400);
     }
     const cleaned = cleanTraining(next);
     if (typeof cleaned === "string") return c.json({ error: cleaned }, 400);
@@ -425,15 +429,15 @@ export function workoutRoutes(deps: Deps) {
   // Copies their Hevy routines into their own routines. A routine imported before is updated in
   // place (its key comes from Hevy's id); one deleted in Hevy stays here. Never touches the order.
   app.post("/hevy/routines/import", async (c) => {
-    if (!c.env.HEVY_API_KEY) return c.json({ error: "No Hevy key is set." }, 503);
+    if (!c.env.HEVY_API_KEY) return c.json({ error: say.workoutRoutes.noHevyKeyIsSet }, 503);
     let found: Awaited<ReturnType<typeof fetchHevyRoutines>>;
     try {
       found = await fetchHevyRoutines(c.env.HEVY_API_KEY);
     } catch (e) {
-      return c.json({ error: `Hevy did not answer: ${(e as Error).message}` }, 502);
+      return c.json({ error: say.workoutRoutes.hevyDidNotAnswer((e as Error).message) }, 502);
     }
     const today = deps.todayKey();
-    const cfg = await Config.load(c.env.DB);
+    const cfg = c.get("cfg");
     const training = cfg.get("training", today);
     const sessions = [...training.sessions];
     const added: string[] = [];
@@ -468,18 +472,19 @@ export function workoutRoutes(deps: Deps) {
   // The whole library with their own exercises, and what the person has at each place.
   app.get("/library", async (c) => {
     const customs = await loadCustoms(c.env.DB);
-    const cfg = await Config.load(c.env.DB);
-    return c.json({ exercises: [...LIBRARY_EXERCISES, ...customs.values()], kit: kitOn(cfg, deps.todayKey()) });
+    const cfg = c.get("cfg");
+    const mine = [...customs.values()].map((e) => `,${JSON.stringify(e)}`).join("");
+    return c.body(`{"exercises":[${LIBRARY_TEXT}${mine}],"kit":${JSON.stringify(kitOn(cfg, deps.todayKey()))}}`, 200, { "Content-Type": "application/json" });
   });
 
   app.post("/library/custom", async (c) => {
     const v = await c.req.json<{ id?: unknown; name?: unknown; kind?: unknown; equipment?: unknown; primary?: unknown; secondary?: unknown }>().catch(() => null);
     const name = typeof v?.name === "string" ? v.name.trim() : "";
     const list = <T extends string>(x: unknown, allowed: readonly T[]): x is T[] => Array.isArray(x) && x.length <= allowed.length && x.every((y) => allowed.includes(y));
-    if (!name || name.length > 60) return c.json({ error: "Give the exercise a name of up to 60 characters." }, 400);
-    if (!KINDS.includes(v!.kind as ExerciseKind)) return c.json({ error: "Say how it is logged." }, 400);
-    if (!list(v!.equipment, EQUIPMENT) || !list(v!.primary, MUSCLES) || !list(v!.secondary ?? [], MUSCLES)) return c.json({ error: "Pick equipment and muscles from the lists." }, 400);
-    if (!(v!.primary as string[]).length) return c.json({ error: "Pick at least one muscle it mainly works." }, 400);
+    if (!name || name.length > 60) return c.json({ error: say.workoutRoutes.giveTheExerciseAName }, 400);
+    if (!KINDS.includes(v!.kind as ExerciseKind)) return c.json({ error: say.workoutRoutes.sayHowItIsLogged }, 400);
+    if (!list(v!.equipment, EQUIPMENT) || !list(v!.primary, MUSCLES) || !list(v!.secondary ?? [], MUSCLES)) return c.json({ error: say.workoutRoutes.pickEquipmentAndMusclesFrom }, 400);
+    if (!(v!.primary as string[]).length) return c.json({ error: say.workoutRoutes.pickAtLeastOneMuscle }, 400);
     const id = `c_${slug(name)}_${keyEnd(opId(v!.id))}`;
     await c.env.DB.prepare("INSERT INTO custom_exercise (id, name, kind, equipment, primary_muscles, secondary_muscles) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING")
       .bind(id, name, v!.kind, JSON.stringify(v!.equipment), JSON.stringify(v!.primary), JSON.stringify(v!.secondary ?? []))

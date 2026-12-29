@@ -11,6 +11,7 @@ import type { Load } from "./load";
 import { c, f } from "./theme";
 import { Icon, IconButton, LoadNotice, Tap } from "./ui";
 import { useAction } from "./useAction";
+import { say } from "./text";
 
 type Props = {
   /** The place the exercise is for: the list can be narrowed to what fits its kit. */
@@ -32,7 +33,7 @@ export function ExerciseList({ place = "home", onPick, header, initialMuscle = n
     () => searchLibrary(lib.exercises, query, { muscle, fits: fits && lib.kit ? { kit: lib.kit, place } : null }),
     [lib.exercises, lib.kit, query, muscle, fits, place],
   );
-  const state: Load<null> = lib.status === "error" ? { status: "failed", error: lib.error ?? "The library did not load." } : lib.status === "ready" ? { status: "ready", data: null } : { status: "loading" };
+  const state: Load<null> = lib.status === "error" ? { status: "failed", error: lib.error ?? say.exercisePicker.theLibraryDidNotLoad } : lib.status === "ready" ? { status: "ready", data: null } : { status: "loading" };
   return (
     <FlatList
       data={shown}
@@ -47,7 +48,7 @@ export function ExerciseList({ place = "home", onPick, header, initialMuscle = n
             style={p.search}
             value={query}
             onChangeText={setQuery}
-            placeholder={lib.exercises.length ? `Search ${lib.exercises.length} exercises` : "Search exercises"}
+            placeholder={lib.exercises.length ? say.exercisePicker.searchExercises(lib.exercises.length) : say.exercisePicker.searchExercises2}
             placeholderTextColor={c.dim}
             autoCorrect={false}
             returnKeyType="search"
@@ -55,7 +56,7 @@ export function ExerciseList({ place = "home", onPick, header, initialMuscle = n
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={p.chips} keyboardShouldPersistTaps="handled">
             <Tap style={[p.chip, fits && p.chipOn]} onPress={() => setFits(!fits)} accessibilityRole="switch" accessibilityState={{ checked: fits }}>
               <Icon name={fits ? "check" : "home-outline"} size={16} color={fits ? c.accentInk : c.dim} />
-              <Text style={[p.chipText, fits && p.chipTextOn]}>Fits {PLACE_NAME[place].toLowerCase()} kit</Text>
+              <Text style={[p.chipText, fits && p.chipTextOn]}>{say.exercisePicker.fitsKit(PLACE_NAME[place].toLowerCase())}</Text>
             </Tap>
             {/* The chosen muscle comes first, so it is always in view. */}
             {MUSCLES.filter((m) => m !== "neck").sort((a, b) => Number(b === muscle) - Number(a === muscle)).map((m) => (
@@ -66,7 +67,7 @@ export function ExerciseList({ place = "home", onPick, header, initialMuscle = n
           </ScrollView>
           <LoadNotice state={state} onRetry={lib.reload} />
           {lib.status === "ready" && !shown.length && (
-            <Text style={p.dim}>{fits ? `Nothing matches that fits your ${PLACE_NAME[place].toLowerCase()} kit. Turn off "Fits" to see everything, or make your own below.` : "Nothing matches. Make your own below."}</Text>
+            <Text style={p.dim}>{fits ? say.exercisePicker.nothingMatchesThatFitsYour(PLACE_NAME[place].toLowerCase()) : say.exercisePicker.nothingMatchesMakeYourOwn}</Text>
           )}
         </View>
       }
@@ -81,7 +82,7 @@ export function ExerciseList({ place = "home", onPick, header, initialMuscle = n
               </Text>
               <Text style={p.dim} numberOfLines={1}>
                 {musclesLine(item) || KIND_NAME[item.kind]}
-                {missing.length ? <Text style={p.warn}>{`  Needs ${missing.map((m) => EQUIPMENT_NAME[m].toLowerCase()).join(", ")}`}</Text> : null}
+                {missing.length ? <Text style={p.warn}>{say.exercisePicker.needs(missing.map((m) => EQUIPMENT_NAME[m].toLowerCase()).join(", "))}</Text> : null}
               </Text>
             </View>
             {item.custom && <Icon name="account-edit-outline" size={18} color={c.dim} />}
@@ -95,7 +96,7 @@ export function ExerciseList({ place = "home", onPick, header, initialMuscle = n
           ) : (
             <Tap style={p.make} onPress={() => setMaking(true)} accessibilityRole="button">
               <Icon name="plus" size={20} color={c.text} />
-              <Text style={p.makeText}>Make your own exercise</Text>
+              <Text style={p.makeText}>{say.exercisePicker.makeYourOwnExercise}</Text>
             </Tap>
           )
         ) : undefined
@@ -116,7 +117,7 @@ export function ExercisePicker({ visible, title, place, onPick, onClose, initial
           initialMuscle={initialMuscle}
           header={
             <View style={p.titleRow}>
-              <IconButton name="close" label="Close" onPress={onClose} />
+              <IconButton name="close" label={say.common.close} onPress={onClose} />
               <Text style={p.title}>{title}</Text>
             </View>
           }
@@ -144,9 +145,9 @@ function CustomExercise({ initialName, onMade, onCancel }: { initialName: string
     });
   return (
     <View style={p.form}>
-      <Text style={p.formTitle}>Your own exercise</Text>
-      <TextInput style={p.search} value={name} onChangeText={setName} placeholder="Name" placeholderTextColor={c.dim} maxLength={60} />
-      <Text style={p.label}>Logged as</Text>
+      <Text style={p.formTitle}>{say.exercisePicker.yourOwnExercise}</Text>
+      <TextInput style={p.search} value={name} onChangeText={setName} placeholder={say.common.name} placeholderTextColor={c.dim} maxLength={60} />
+      <Text style={p.label}>{say.exercisePicker.loggedAs}</Text>
       <View style={p.wrap}>
         {(Object.keys(KIND_NAME) as ExerciseKind[]).map((k) => (
           <Tap key={k} style={[p.chip, kind === k && p.chipOn]} onPress={() => setKind(k)} accessibilityState={{ selected: kind === k }}>
@@ -154,7 +155,7 @@ function CustomExercise({ initialName, onMade, onCancel }: { initialName: string
           </Tap>
         ))}
       </View>
-      <Text style={p.label}>Needs</Text>
+      <Text style={p.label}>{say.exercisePicker.needs2}</Text>
       <View style={p.wrap}>
         {EQUIPMENT_LIST.map((e) => (
           <Tap key={e} style={[p.chip, equipment.includes(e) && p.chipOn]} onPress={() => setEquipment(toggle(equipment, e))} accessibilityState={{ selected: equipment.includes(e) }}>
@@ -162,7 +163,7 @@ function CustomExercise({ initialName, onMade, onCancel }: { initialName: string
           </Tap>
         ))}
       </View>
-      <Text style={p.label}>Mainly works</Text>
+      <Text style={p.label}>{say.exercisePicker.mainlyWorks}</Text>
       <View style={p.wrap}>
         {MUSCLES.map((m) => (
           <Tap key={m} style={[p.chip, primary.includes(m) && p.chipOn]} onPress={() => setPrimary(toggle(primary, m))} accessibilityState={{ selected: primary.includes(m) }}>
@@ -173,10 +174,10 @@ function CustomExercise({ initialName, onMade, onCancel }: { initialName: string
       {save.error && <Text style={p.warn}>{save.error}</Text>}
       <View style={p.formButtons}>
         <Tap style={[p.primary, (!name.trim() || !primary.length || save.busy) && p.faded]} disabled={!name.trim() || !primary.length || save.busy} onPress={make}>
-          <Text style={p.primaryText}>{save.busy ? "Saving" : "Save and use it"}</Text>
+          <Text style={p.primaryText}>{save.busy ? say.common.saving : say.exercisePicker.saveAndUseIt}</Text>
         </Tap>
         <Tap style={p.ghost} onPress={onCancel}>
-          <Text style={p.ghostText}>Cancel</Text>
+          <Text style={p.ghostText}>{say.common.cancel}</Text>
         </Tap>
       </View>
     </View>

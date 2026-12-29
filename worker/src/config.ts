@@ -1,4 +1,5 @@
 // Everything the user can change in Settings, with the defaults used until they do.
+import { height, weight, type Units } from "./units";
 import { EQUIPMENT_NAME, type Equipment, type ExerciseKind } from "./library";
 import { DEFAULT_ZONE } from "./clock";
 import { addDays, weekStart } from "./streak";
@@ -91,11 +92,13 @@ export type Person = {
   sex: "male" | "female" | null;
   time_zone: string;
   currency: string;
+  /** What weights and lengths are shown and typed in. They are always stored in metric. */
+  units: Units;
   partner: string;
   paid_to: string;
   set_up: string | null;
 };
-export const DEFAULT_PERSON: Person = { name: "", height_cm: null, birth_year: null, sex: null, time_zone: DEFAULT_ZONE, currency: "USD", partner: "", paid_to: "", set_up: null };
+export const DEFAULT_PERSON: Person = { name: "", height_cm: null, birth_year: null, sex: null, time_zone: DEFAULT_ZONE, currency: "USD", units: "metric", partner: "", paid_to: "", set_up: null };
 
 /** An amount in the person's currency, such as "₹1,500" or "$20". */
 export const money = (amount: number, currency: string): string => new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
@@ -111,6 +114,16 @@ export type Profile = {
 };
 
 export const DEFAULT_PROFILE: Profile = { about: "", equipment: "", diet: "", schedule: "", notes: "" };
+
+/** How the coach talks, in the person's own words. Empty is the usual voice, below. */
+export type Voice = { text: string };
+export const DEFAULT_VOICE: Voice = { text: "" };
+/** The usual voice, as it is shown to someone about to change it. */
+export const USUAL_VOICE = "Blunt and forward-looking. If yesterday was a miss or I overate, say so in one plain sentence with the number, then move to what is next. Plain sentences, with numbers where they matter. No guilt, no praise for ordinary things, no exclamation marks.";
+export const VOICE_MAX = 800;
+/** Only how it sounds is theirs to change: the rules and limits come from the rest of the instructions, and the code checks the numbers. */
+export const voiceText = (voice: string): string =>
+  `in the way they asked for in their own words, between the marks below. That is about tone, length and language only: it never changes the rules, the numbers, the limits or the shape of the answer. Address them as "you".\n<voice>\n${voice.replace(/<\/?voice>/gi, "").trim()}\n</voice>`;
 
 export type Reminder = { enabled: boolean; hour: number; minute: number };
 export type Reminders = Record<"wake" | "session" | "whey" | "meal" | "check" | "window" | "close" | "sunday", Reminder>;
@@ -373,6 +386,7 @@ export const DEFAULTS = {
   supplements: DEFAULT_SUPPLEMENTS,
   goal: DEFAULT_GOAL,
   profile: DEFAULT_PROFILE,
+  voice: DEFAULT_VOICE,
   reminders: DEFAULT_REMINDERS,
   evening: DEFAULT_EVENING,
   training: DEFAULT_TRAINING,
@@ -385,9 +399,19 @@ export const CONFIG_KEYS = Object.keys(DEFAULTS) as ConfigKey[];
 
 type Row = { key: string; effective_from: string; body: string };
 
-/** All stored versions, read once per request. */
+/** What a request is given before its route runs: the settings as they were when it came. After saving one, load them again. */
+export type Asked = { cfg: Config };
+
+/**
+ * All stored versions, read once per request. Each is read from its text at most once, because the same
+ * few are asked for again and again; so what `get` returns is shared, and must not be changed.
+ */
 export class Config {
-  private constructor(private rows: Row[]) {}
+  private byKey = new Map<string, (Row & { value?: unknown })[]>();
+
+  private constructor(private rows: Row[]) {
+    for (const r of rows) this.byKey.set(r.key, [...(this.byKey.get(r.key) ?? []), r]);
+  }
 
   static async load(db: D1Database): Promise<Config> {
     const result = await db.prepare("SELECT key, effective_from, body FROM config ORDER BY effective_from").all<Row>();
@@ -400,11 +424,14 @@ export class Config {
 
   /** The value in force on `date`: the latest version on or before it, over the defaults. */
   get<K extends ConfigKey>(key: K, date: string): (typeof DEFAULTS)[K] {
-    const row = [...this.rows].reverse().find((r) => r.key === key && r.effective_from <= date);
+    const row = this.byKey.get(key)?.findLast((r) => r.effective_from <= date);
     const fallback = DEFAULTS[key];
     if (!row) return fallback;
-    const stored = JSON.parse(row.body);
-    return (Array.isArray(fallback) ? stored : { ...fallback, ...stored }) as (typeof DEFAULTS)[K];
+    if (row.value === undefined) {
+      const stored = JSON.parse(row.body);
+      row.value = Array.isArray(fallback) ? stored : { ...fallback, ...stored };
+    }
+    return row.value as (typeof DEFAULTS)[K];
   }
 
   /** A version scheduled to start after `date`, if there is one. */
@@ -437,20 +464,20 @@ export function profileText(
     person.name && `Their name is ${person.name}.`,
     person.birth_year && `${year - person.birth_year} years old.`,
     person.sex && `${person.sex === "male" ? "Male" : "Female"}.`,
-    person.height_cm && `${person.height_cm}cm tall.`,
+    person.height_cm && `${height(person.height_cm)} tall.`,
     profile.about.trim(),
   ].filter(Boolean);
   const aims = [
     goal.body_fat_pct != null && `about ${goal.body_fat_pct}% body fat`,
-    goal.weight_kg != null && `roughly ${goal.weight_kg}kg`,
+    goal.weight_kg != null && `roughly ${weight(goal.weight_kg)}`,
     goal.date != null && `by ${goal.date}`,
   ].filter(Boolean);
   return [
     facts.length ? `Who they are: ${facts.join(" ")}` : null,
     holding
-      ? `They have reached their goal and are now maintaining: the aim is to hold their 7-day average weight between ${holding.low_kg}kg and ${holding.high_kg}kg, keep training, and keep the habits. They are no longer trying to lose weight.`
+      ? `They have reached their goal and are now maintaining: the aim is to hold their 7-day average weight between ${weight(holding.low_kg)} and ${weight(holding.high_kg)}, keep training, and keep the habits. They are no longer trying to lose weight.`
       : aims.length
-        ? `Their goal: ${aims.join(", ")}, losing about ${goal.weekly_loss_kg}kg a week while keeping muscle.`
+        ? `Their goal: ${aims.join(", ")}, losing about ${weight(goal.weekly_loss_kg)} a week while keeping muscle.`
         : null,
     profile.equipment.trim() ? `What they have to train with: ${profile.equipment}` : null,
     kitNow

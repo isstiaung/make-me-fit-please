@@ -4,12 +4,13 @@
 import type { Day, DoseStatus, Supplements } from "./api";
 import { EVERY_MINUTES, ringTimes, type Ring } from "./cadence";
 import { notificationData } from "./links";
+import { say } from "./text";
 
 /** One moment of one day: what is due then and whether all of it has been taken. */
 export type DueMoment = { key: string; label: string; hour: number; minute: number; items: { name: string; dose: string }[]; taken: boolean; answered: boolean };
 
 /** How a supplement moment is named in the "still to do" nudge. */
-export const momentNudgeLabel = (momentLabel: string) => `${momentLabel} supplements`;
+export const momentNudgeLabel = (momentLabel: string) => say.supplements.supplements(momentLabel);
 
 /**
  * Each supplement moment as the "still to do" nudge sees it. A moment is done once every dose in
@@ -94,7 +95,7 @@ export function readPress(payload: unknown): { action: typeof TAKEN | typeof LAT
       kind: "supplement",
       date: data.date,
       moment: data.moment,
-      label: String(data.label ?? "Supplements"),
+      label: String(data.label ?? say.common.supplements),
       body: String(data.body ?? ""),
       category: data.category === CATEGORY_MANY ? CATEGORY_MANY : CATEGORY,
     },
@@ -132,17 +133,17 @@ export function fromForm(moments: MomentRow[], items: ItemRow[]): Supplements | 
   const outMoments = [];
   for (const m of moments) {
     const match = m.time.trim().match(/^(\d{1,2})[:.](\d{2})$/);
-    if (!m.label.trim()) return "Every moment needs a name.";
-    if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) return `"${m.label.trim()}" needs a time like 08:00.`;
+    if (!m.label.trim()) return say.supplements.everyMomentNeedsAName;
+    if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) return say.supplements.needsATimeLike08(m.label.trim());
     outMoments.push({ key: m.key, label: m.label.trim(), hour: Number(match[1]), minute: Number(match[2]) });
   }
-  if (!outMoments.length) return "Keep at least one moment.";
+  if (!outMoments.length) return say.supplements.keepAtLeastOneMoment;
   const known = new Set(outMoments.map((m) => m.key));
   const outItems = [];
   for (const i of items) {
-    if (!i.name.trim()) return "Every supplement needs a name.";
+    if (!i.name.trim()) return say.supplements.everySupplementNeedsAName;
     const at = i.moments.filter((k) => known.has(k));
-    if (!at.length) return `Pick when you take ${i.name.trim()}.`;
+    if (!at.length) return say.supplements.pickWhenYouTake(i.name.trim());
     outItems.push({ key: i.key, name: i.name.trim(), dose: i.dose.trim(), moments: at, days: i.days });
   }
   return { moments: outMoments, items: outItems };

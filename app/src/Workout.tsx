@@ -7,6 +7,7 @@ import { ease, ms, useReducedMotion } from "./motion";
 import { adjustRest, stopRest, useRest } from "./rest";
 import { c, f } from "./theme";
 import { Tap } from "./ui";
+import { say } from "./text";
 
 export function RestBar() {
   const rest = useRest();
@@ -40,17 +41,17 @@ function Resting({ rest }: { rest: NonNullable<ReturnType<typeof useRest>> }) {
         <View style={s.flex}>
           <Text style={s.clock}>{clock(left)}</Text>
           <Text style={s.label} numberOfLines={1}>
-            Rest, then {rest.label}
+            {say.workout.restThen(rest.label)}
           </Text>
         </View>
-        <Tap style={s.button} onPress={() => adjustRest(-15)} accessibilityRole="button" accessibilityLabel="15 seconds less">
+        <Tap style={s.button} onPress={() => adjustRest(-15)} accessibilityRole="button" accessibilityLabel={say.workout.n15SecondsLess}>
           <Text style={s.buttonText}>−15</Text>
         </Tap>
-        <Tap style={s.button} onPress={() => adjustRest(15)} accessibilityRole="button" accessibilityLabel="15 seconds more">
+        <Tap style={s.button} onPress={() => adjustRest(15)} accessibilityRole="button" accessibilityLabel={say.workout.n15SecondsMore}>
           <Text style={s.buttonText}>+15</Text>
         </Tap>
-        <Tap style={[s.button, s.skip]} onPress={stopRest} accessibilityRole="button" accessibilityLabel="Skip the rest">
-          <Text style={[s.buttonText, s.skipText]}>Skip</Text>
+        <Tap style={[s.button, s.skip]} onPress={stopRest} accessibilityRole="button" accessibilityLabel={say.workout.skipTheRest}>
+          <Text style={[s.buttonText, s.skipText]}>{say.common.skip}</Text>
         </Tap>
       </View>
     </Animated.View>

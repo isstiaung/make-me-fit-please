@@ -7,6 +7,7 @@
 import LIBRARY from "./library.json";
 import NAMES from "./exercise-names.json";
 import { keyOf } from "./names";
+import { say } from "./text";
 
 export const MUSCLES = [
   "chest",
@@ -103,15 +104,15 @@ export const missingKit = (entry: LibraryExercise | null, kit: Equipment[]): Equ
 
 export const EQUIPMENT_NAME: Record<Equipment, string> = {
   dumbbell: "dumbbells",
-  barbell: "a barbell",
-  kettlebell: "a kettlebell",
-  band: "a band",
-  bench: "a bench",
-  pullup_bar: "a pull-up bar",
-  machine: "a machine",
-  cable: "a cable stack",
-  ball: "a ball",
-  other: "other equipment",
+  barbell: say.library.aBarbell,
+  kettlebell: say.library.aKettlebell,
+  band: say.library.aBand,
+  bench: say.library.aBench,
+  pullup_bar: say.library.aPullUpBar,
+  machine: say.library.aMachine,
+  cable: say.library.aCableStack,
+  ball: say.library.aBall,
+  other: say.library.otherEquipment,
 };
 
 /** The exercises the person added themselves, keyed by id. */

@@ -3,6 +3,7 @@ import { Alert, StyleSheet, Text, View } from "react-native";
 import { leaveServer } from "./leave";
 import { c, f } from "./theme";
 import { Tap } from "./ui";
+import { say } from "./text";
 
 /** Shown in place of the app when a screen breaks, which would otherwise close it with no reason given. */
 export class ErrorScreen extends Component<{ children: ReactNode }, { broke: boolean }> {
@@ -11,19 +12,19 @@ export class ErrorScreen extends Component<{ children: ReactNode }, { broke: boo
   render() {
     if (!this.state.broke) return this.props.children;
     const leave = () =>
-      Alert.alert("Connect to a different server?", "This phone forgets the address and the key. Workout changes that have not reached your server are lost. Progress photos stay on this phone.", [
-        { text: "Cancel", style: "cancel" },
-        { text: "Forget this server", style: "destructive", onPress: () => void leaveServer().then(() => this.setState({ broke: false })) },
+      Alert.alert(say.errorScreen.connectToADifferentServer, say.errorScreen.thisPhoneForgetsTheAddress, [
+        { text: say.common.cancel, style: "cancel" },
+        { text: say.errorScreen.forgetThisServer, style: "destructive", onPress: () => void leaveServer().then(() => this.setState({ broke: false })) },
       ]);
     return (
       <View style={s.center}>
-        <Text style={s.title}>Something went wrong</Text>
-        <Text style={s.body}>This screen could not be shown. What is on your server is safe. If it keeps happening, check that your server and this app are both up to date.</Text>
+        <Text style={s.title}>{say.errorScreen.somethingWentWrong}</Text>
+        <Text style={s.body}>{say.errorScreen.thisScreenCouldNotBe}</Text>
         <Tap style={s.button} onPress={() => this.setState({ broke: false })} accessibilityRole="button">
-          <Text style={s.buttonText}>Try again</Text>
+          <Text style={s.buttonText}>{say.common.tryAgain}</Text>
         </Tap>
         <Tap style={s.ghost} onPress={leave} accessibilityRole="button">
-          <Text style={s.body}>Connect to a different server</Text>
+          <Text style={s.body}>{say.common.connectToADifferentServer}</Text>
         </Tap>
       </View>
     );

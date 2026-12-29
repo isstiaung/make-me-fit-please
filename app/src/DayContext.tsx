@@ -17,6 +17,7 @@ import {
 } from "./notifications";
 import { flush, onWorkoutDay } from "./workoutSync";
 import { refreshWidget } from "./widget/task-handler";
+import { say } from "./text";
 
 type Value = {
   date: string;
@@ -58,7 +59,7 @@ const Ctx = createContext<Value | null>(null);
 
 export function useDay(): Value {
   const value = useContext(Ctx);
-  if (!value) throw new Error("useDay must be used inside DayProvider");
+  if (!value) throw new Error(say.dayContext.usedayMustBeUsedInside);
   return value;
 }
 

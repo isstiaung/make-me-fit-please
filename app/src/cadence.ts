@@ -1,3 +1,4 @@
+import { say } from "./text";
 // When reminders ring. Each reminder rings once at its own time. After that, everything still
 // open is gathered into one nudge every two hours, until it is all done or 23:00 comes. A
 // nudge makes a sound only when something new has joined its list; one that repeats the last
@@ -125,7 +126,7 @@ export function nudgeAt(id: string): number | null {
 }
 
 export function nudgeText(labels: string[]): { title: string; body: string } {
-  return { title: labels.length === 1 ? "Still to do" : `${labels.length} things still to do`, body: labels.join(", ") };
+  return { title: labels.length === 1 ? say.cadence.stillToDo : say.cadence.thingsStillToDo(labels.length), body: labels.join(", ") };
 }
 
 /** Every nudge's id has this in it, so they can be told from the reminders themselves. */

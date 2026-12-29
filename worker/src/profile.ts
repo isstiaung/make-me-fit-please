@@ -1,11 +1,13 @@
 // The "You" tab: lifetime training history and the month calendar, built from the imported
 // Hevy workouts and the sessions logged in this app.
+import { inWords } from "./units";
 import { Hono } from "hono";
-import { Config } from "./config";
+import type { Asked } from "./config";
 import { pastLifts, type LiftSummary } from "./hevy";
 import { loadWorkouts, summarise, type WorkoutSummary } from "./history";
 import { dayStatus } from "./status";
 import { addDays, weekStart, type DayType } from "./streak";
+import { say } from "./text";
 
 type Env = { DB: D1Database };
 type Deps = { todayKey: () => string };
@@ -28,7 +30,7 @@ function longestWeekRun(dates: string[]): number {
 }
 
 export function profileRoutes(deps: Deps) {
-  const app = new Hono<{ Bindings: Env }>();
+  const app = new Hono<{ Bindings: Env; Variables: Asked }>();
 
   app.get("/profile", async (c) => {
     const today = deps.todayKey();
@@ -71,7 +73,7 @@ export function profileRoutes(deps: Deps) {
       years: [...years].sort().map(([year, n]) => ({ year, workouts: n })),
       months: last12,
       weekdays,
-      top_exercises: (lifts?.lifts ?? []).slice(0, 12),
+      top_exercises: (lifts?.lifts ?? []).slice(0, 12).map((l) => ({ ...l, best: inWords(l.best), last: inWords(l.last) })),
       recent: workouts.slice(-6).reverse(),
     });
   });
@@ -79,9 +81,9 @@ export function profileRoutes(deps: Deps) {
   // One calendar month: how each day was closed, and what was trained on it.
   app.get("/calendar/:month", async (c) => {
     const month = c.req.param("month");
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ error: "month must look like 2026-12" }, 400);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ error: say.profile.monthMustLookLike2026 }, 400);
     const today = deps.todayKey();
-    const cfg = await Config.load(c.env.DB);
+    const cfg = c.get("cfg");
     const programStart = cfg.get("program", today).start;
     const from = `${month}-01`;
     const next = new Date(`${from}T00:00:00Z`);

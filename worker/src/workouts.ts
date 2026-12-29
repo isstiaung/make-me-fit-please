@@ -4,6 +4,7 @@
 // tested; the routes below load a workout, apply one change and store it.
 import type { ExerciseKind, LibraryExercise } from "./library";
 import { KINDS } from "./library";
+import { say } from "./text";
 
 export type SetType = "normal" | "warmup" | "drop" | "failure";
 export const SET_TYPES: SetType[] = ["normal", "warmup", "drop", "failure"];
@@ -67,9 +68,9 @@ export const MAX_SETS = 15;
 
 /** Sensible starting sets, target and rest for an exercise added without them. */
 export function defaultsFor(kind: ExerciseKind): { sets: number; target: string; rest_seconds: number } {
-  if (kind === "cardio") return { sets: 1, target: "20 min", rest_seconds: 0 };
-  if (kind === "duration") return { sets: 3, target: "30 sec", rest_seconds: 45 };
-  return { sets: 3, target: "8-12 reps", rest_seconds: 90 };
+  if (kind === "cardio") return { sets: 1, target: say.workouts.n20Min, rest_seconds: 0 };
+  if (kind === "duration") return { sets: 3, target: say.workouts.n30Sec, rest_seconds: 45 };
+  return { sets: 3, target: say.workouts.n812Reps, rest_seconds: 90 };
 }
 
 const isIndex = (n: unknown, length: number): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) < length;
@@ -77,16 +78,16 @@ const okNumber = (v: unknown, max: number) => v == null || (typeof v === "number
 const repsTarget = (target: string) => /rep/i.test(target);
 
 function cleanNew(e: NewExercise, kindOf: (e: NewExercise) => ExerciseKind): SessionExercise | string {
-  if (typeof e?.name !== "string" || !e.name.trim() || e.name.length > 60) return "An exercise needs a name of up to 60 characters.";
-  if (e.kind != null && !KINDS.includes(e.kind)) return "Unknown kind of exercise.";
+  if (typeof e?.name !== "string" || !e.name.trim() || e.name.length > 60) return say.workouts.anExerciseNeedsAName;
+  if (e.kind != null && !KINDS.includes(e.kind)) return say.workouts.unknownKindOfExercise;
   const kind = kindOf(e);
   const base = defaultsFor(kind);
   const sets = e.sets ?? base.sets;
-  if (!Number.isInteger(sets) || sets < 1 || sets > MAX_SETS) return `Sets must be 1 to ${MAX_SETS}.`;
+  if (!Number.isInteger(sets) || sets < 1 || sets > MAX_SETS) return say.workouts.setsMustBe1To(MAX_SETS);
   const rest = e.rest_seconds ?? base.rest_seconds;
-  if (!Number.isInteger(rest) || rest < 0 || rest > 600) return "Rest must be up to 10 minutes.";
-  if (e.target != null && (typeof e.target !== "string" || e.target.length > 60)) return "The target must be up to 60 characters.";
-  if (e.note != null && (typeof e.note !== "string" || e.note.length > 200)) return "The note must be up to 200 characters.";
+  if (!Number.isInteger(rest) || rest < 0 || rest > 600) return say.workouts.restMustBeUpTo;
+  if (e.target != null && (typeof e.target !== "string" || e.target.length > 60)) return say.workouts.theTargetMustBeUp;
+  if (e.note != null && (typeof e.note !== "string" || e.note.length > 200)) return say.workouts.theNoteMustBeUp;
   return { name: e.name.trim(), id: e.id ?? null, kind, sets, target: e.target?.trim() || base.target, rest_seconds: rest, note: e.note?.trim() ?? "" };
 }
 
@@ -107,11 +108,11 @@ export function applyOp(state: WorkoutState, op: Op, kindOf: (e: NewExercise) =>
   const at = (i: unknown) => isIndex(i, exercises.length);
   switch (op?.op) {
     case "set": {
-      if (!at(op.exercise)) return "No such exercise in this workout.";
+      if (!at(op.exercise)) return say.workouts.noSuchExerciseInThis;
       const e = exercises[op.exercise];
-      if (!isIndex(op.set, e.sets)) return "No such set in this workout.";
+      if (!isIndex(op.set, e.sets)) return say.workouts.noSuchSetInThis;
       if (!okNumber(op.reps, 1000) || !okNumber(op.weight_kg, 1000) || !okNumber(op.seconds, 86_400) || !okNumber(op.distance_m, 300_000) || !okNumber(op.took_seconds, 86_400)) {
-        return "A number is out of range.";
+        return say.workouts.aNumberIsOutOf;
       }
       const others = sets.filter((s) => !(s.exercise_idx === op.exercise && s.set_idx === op.set));
       if (!op.done) return { exercises, sets: others };
@@ -130,16 +131,16 @@ export function applyOp(state: WorkoutState, op: Op, kindOf: (e: NewExercise) =>
       return { exercises, sets: [...others, row] };
     }
     case "add_set": {
-      if (!at(op.exercise)) return "No such exercise in this workout.";
+      if (!at(op.exercise)) return say.workouts.noSuchExerciseInThis;
       const e = exercises[op.exercise];
-      if (e.sets >= MAX_SETS) return `An exercise can have up to ${MAX_SETS} sets.`;
+      if (e.sets >= MAX_SETS) return say.workouts.anExerciseCanHaveUp(MAX_SETS);
       return { exercises: exercises.map((x, i) => (i === op.exercise ? { ...x, sets: x.sets + 1, ...(x.types ? { types: [...x.types, "normal" as SetType] } : {}) } : x)), sets };
     }
     case "remove_set": {
-      if (!at(op.exercise)) return "No such exercise in this workout.";
+      if (!at(op.exercise)) return say.workouts.noSuchExerciseInThis;
       const e = exercises[op.exercise];
-      if (!isIndex(op.set, e.sets)) return "No such set in this workout.";
-      if (e.sets === 1) return "An exercise needs at least one set. Remove the exercise instead.";
+      if (!isIndex(op.set, e.sets)) return say.workouts.noSuchSetInThis;
+      if (e.sets === 1) return say.workouts.anExerciseNeedsAtLeast;
       const types = e.types ? e.types.filter((_, i) => i !== op.set) : undefined;
       return {
         exercises: exercises.map((x, i) => (i === op.exercise ? { ...x, sets: x.sets - 1, ...(types ? { types } : {}) } : x)),
@@ -149,10 +150,10 @@ export function applyOp(state: WorkoutState, op: Op, kindOf: (e: NewExercise) =>
       };
     }
     case "set_type": {
-      if (!at(op.exercise)) return "No such exercise in this workout.";
+      if (!at(op.exercise)) return say.workouts.noSuchExerciseInThis;
       const e = exercises[op.exercise];
-      if (!isIndex(op.set, e.sets)) return "No such set in this workout.";
-      if (!SET_TYPES.includes(op.type)) return "Unknown set type.";
+      if (!isIndex(op.set, e.sets)) return say.workouts.noSuchSetInThis;
+      if (!SET_TYPES.includes(op.type)) return say.workouts.unknownSetType;
       const types = Array.from({ length: e.sets }, (_, i) => (i === op.set ? op.type : (e.types?.[i] ?? "normal")));
       return {
         exercises: exercises.map((x, i) => (i === op.exercise ? { ...x, types } : x)),
@@ -160,26 +161,26 @@ export function applyOp(state: WorkoutState, op: Op, kindOf: (e: NewExercise) =>
       };
     }
     case "add_exercise": {
-      if (exercises.length >= MAX_EXERCISES) return `A workout can have up to ${MAX_EXERCISES} exercises.`;
+      if (exercises.length >= MAX_EXERCISES) return say.workouts.aWorkoutCanHaveUp(MAX_EXERCISES);
       const e = cleanNew(op.exercise, kindOf);
       if (typeof e === "string") return e;
       const where = op.at == null ? exercises.length : op.at;
-      if (!Number.isInteger(where) || where < 0 || where > exercises.length) return "No such place in this workout.";
+      if (!Number.isInteger(where) || where < 0 || where > exercises.length) return say.workouts.noSuchPlaceInThis;
       return {
         exercises: [...exercises.slice(0, where), e, ...exercises.slice(where)],
         sets: remap(sets, (i) => (i >= where ? i + 1 : i)),
       };
     }
     case "remove_exercise": {
-      if (!at(op.exercise)) return "No such exercise in this workout.";
-      if (exercises.length === 1) return "A workout needs at least one exercise.";
+      if (!at(op.exercise)) return say.workouts.noSuchExerciseInThis;
+      if (exercises.length === 1) return say.workouts.aWorkoutNeedsAtLeast;
       return {
         exercises: exercises.filter((_, i) => i !== op.exercise),
         sets: remap(sets, (i) => (i === op.exercise ? null : i > op.exercise ? i - 1 : i)),
       };
     }
     case "replace_exercise": {
-      if (!at(op.exercise)) return "No such exercise in this workout.";
+      if (!at(op.exercise)) return say.workouts.noSuchExerciseInThis;
       const old = exercises[op.exercise];
       const fresh = cleanNew({ ...op.with, sets: undefined, target: undefined, rest_seconds: undefined, note: undefined }, kindOf);
       if (typeof fresh === "string") return fresh;
@@ -199,7 +200,7 @@ export function applyOp(state: WorkoutState, op: Op, kindOf: (e: NewExercise) =>
       };
     }
     case "move_exercise": {
-      if (!at(op.exercise) || !at(op.to)) return "No such place in this workout.";
+      if (!at(op.exercise) || !at(op.to)) return say.workouts.noSuchPlaceInThis;
       const order = exercises.map((_, i) => i);
       order.splice(op.exercise, 1);
       order.splice(op.to, 0, op.exercise);
@@ -207,17 +208,17 @@ export function applyOp(state: WorkoutState, op: Op, kindOf: (e: NewExercise) =>
       return { exercises: order.map((i) => exercises[i]), sets: remap(sets, (i) => newIndex.get(i)!) };
     }
     case "rest": {
-      if (!at(op.exercise)) return "No such exercise in this workout.";
-      if (!Number.isInteger(op.seconds) || op.seconds < 0 || op.seconds > 600) return "Rest must be up to 10 minutes.";
+      if (!at(op.exercise)) return say.workouts.noSuchExerciseInThis;
+      if (!Number.isInteger(op.seconds) || op.seconds < 0 || op.seconds > 600) return say.workouts.restMustBeUpTo;
       return { exercises: exercises.map((x, i) => (i === op.exercise ? { ...x, rest_seconds: op.seconds } : x)), sets };
     }
     case "note": {
-      if (!at(op.exercise)) return "No such exercise in this workout.";
-      if (typeof op.note !== "string" || op.note.length > 200) return "The note must be up to 200 characters.";
+      if (!at(op.exercise)) return say.workouts.noSuchExerciseInThis;
+      if (typeof op.note !== "string" || op.note.length > 200) return say.workouts.theNoteMustBeUp;
       return { exercises: exercises.map((x, i) => (i === op.exercise ? { ...x, note: op.note.trim() } : x)), sets };
     }
     default:
-      return "Unknown change.";
+      return say.workouts.unknownChange;
   }
 }
 

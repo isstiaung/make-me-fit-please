@@ -1,3 +1,4 @@
+import { say } from "./text";
 // Days are formatted YYYY-MM-DD. Which one is today follows the time zone in Settings, as it does
 // on the server; a phone abroad would otherwise ask for a day the server says has not come yet.
 let zoned: Intl.DateTimeFormat | null = null;
@@ -38,8 +39,8 @@ export function shift(key: string, days: number): string {
 
 export function label(key: string): string {
   const today = todayKey();
-  if (key === today) return "Today";
-  if (key === shift(today, -1)) return "Yesterday";
+  if (key === today) return say.common.today;
+  if (key === shift(today, -1)) return say.dates.yesterday;
   return fromKey(key).toLocaleDateString(undefined, { weekday: "long" });
 }
 

@@ -6,6 +6,8 @@ import { fromKey } from "./dates";
 import { c, f } from "./theme";
 import { useLoad } from "./useLoad";
 import { Icon, IconButton, LoadNotice, Tap } from "./ui";
+import { bodyWeight, volume } from "./units";
+import { say } from "./text";
 
 const monthName = (key: string, style: "long" | "short" = "long") =>
   new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1).toLocaleDateString(undefined, {
@@ -17,7 +19,7 @@ const shiftMonth = (key: string, by: number) => {
   const d = new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1 + by, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 };
-const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const WEEKDAYS = [say.profile.mon, say.profile.tue, say.profile.wed, say.profile.thu, say.profile.fri, say.profile.sat, say.profile.sun];
 
 /** Everything on record about their training: lifetime totals, the calendar, patterns and best lifts. */
 type Links = {
@@ -42,7 +44,7 @@ export function ProfileScreen({ openDay, openWorkouts, openExercises, openWorkou
         />
       }
     >
-      <Text style={s.h1}>You</Text>
+      <Text style={s.h1}>{say.common.you}</Text>
       <LoadNotice state={state} onRetry={load} />
       {data && (
         <>
@@ -66,21 +68,21 @@ function Lifetime({ data }: { data: ProfileData }) {
     <View style={s.lead}>
       <Text style={s.huge}>{t.workouts.toLocaleString()}</Text>
       <Text style={s.leadLine}>
-        workouts{data.first_workout ? ` since ${monthName(data.first_workout.slice(0, 7))}` : " on record"}
+        {say.profile.workouts(data.first_workout && monthName(data.first_workout.slice(0, 7)))}
       </Text>
       {gap != null && (
         <Text style={[s.gapLine, gap > 14 && s.warn]}>
-          {gap === 0 ? "Trained today." : gap === 1 ? "Last trained yesterday." : `Last trained ${gap} days ago.`}
+          {gap === 0 ? say.profile.trainedToday : gap === 1 ? say.profile.lastTrainedYesterday : say.profile.lastTrainedDaysAgo(gap)}
         </Text>
       )}
       <View style={s.stats}>
-        <Stat value={t.sets.toLocaleString()} label="sets" />
-        <Stat value={`${Math.round(t.volume_kg / 1000).toLocaleString()} t`} label="lifted" />
-        <Stat value={`${t.longest_week_run}`} label="weeks in a row, best" />
+        <Stat value={t.sets.toLocaleString()} label={say.profile.sets} />
+        <Stat value={volume(t.volume_kg)} label={say.common.lifted} />
+        <Stat value={`${t.longest_week_run}`} label={say.profile.weeksInARowBest} />
       </View>
       {t.best_month && (
         <Text style={s.dim}>
-          Busiest month: {monthName(t.best_month[0])}, {t.best_month[1]} workouts.
+          {say.profile.busiestMonthWorkouts({ bestMonth: monthName(t.best_month[0]), bestMonth2: t.best_month[1] })}
         </Text>
       )}
     </View>
@@ -90,7 +92,9 @@ function Lifetime({ data }: { data: ProfileData }) {
 function Stat({ value, label }: { value: string; label: string }) {
   return (
     <View style={s.stat}>
-      <Text style={s.statValue}>{value}</Text>
+      <Text style={s.statValue} numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Text>
       <Text style={s.dim}>{label}</Text>
     </View>
   );
@@ -122,8 +126,8 @@ function Calendar({ today, first, openDay, openWorkout }: { today: string; first
     <View style={s.card}>
       <View style={s.calHead}>
         <Text style={s.calTitle}>{monthName(month)}</Text>
-        <IconButton name="chevron-left" label="Previous month" disabled={month <= earliest} onPress={() => show(shiftMonth(month, -1))} />
-        <IconButton name="chevron-right" label="Next month" disabled={month >= today.slice(0, 7)} onPress={() => show(shiftMonth(month, 1))} />
+        <IconButton name="chevron-left" label={say.profile.previousMonth} disabled={month <= earliest} onPress={() => show(shiftMonth(month, -1))} />
+        <IconButton name="chevron-right" label={say.profile.nextMonth} disabled={month >= today.slice(0, 7)} onPress={() => show(shiftMonth(month, 1))} />
       </View>
       <View style={s.grid}>
         {WEEKDAYS.map((w) => (
@@ -142,7 +146,7 @@ function Calendar({ today, first, openDay, openWorkout }: { today: string; first
               style={s.cell}
               disabled={d.status === "future"}
               onPress={() => setSelected(on ? null : d.date)}
-              accessibilityLabel={`${shortDate(d.date)}, ${d.status === "off" ? "day off" : d.status}${d.workout ? `, ${d.workout.title}` : ""}`}
+              accessibilityLabel={say.profile.calendarDay({ date: shortDate(d.date), status: d.status, workout: d.workout?.title })}
             >
               <View
                 style={[
@@ -177,20 +181,18 @@ function Calendar({ today, first, openDay, openWorkout }: { today: string; first
             <Text style={s.strong}>{shortDate(picked.date)}</Text>
             <Text style={s.dim}>
               {picked.workout
-                ? `${picked.workout.title}: ${picked.workout.exercises} exercises, ${picked.workout.sets} sets`
-                : "No workout recorded"}
-              {picked.weight_kg != null ? `. Weighed ${picked.weight_kg.toFixed(1)} kg` : ""}
+                ? say.profile.exercisesSets({ title: picked.workout.title, exercises: picked.workout.exercises, sets: picked.workout.sets })
+                : say.profile.noWorkoutRecorded}
+              {picked.weight_kg != null ? say.profile.weighed(bodyWeight(picked.weight_kg)) : ""}
             </Text>
           </View>
-          {picked.workout && <IconButton name="dumbbell" label="See this workout, set by set" onPress={() => openWorkout(picked.workout!.id)} />}
-          <IconButton filled name="arrow-right" label="Open this day" onPress={() => openDay(picked.date)} />
+          {picked.workout && <IconButton name="dumbbell" label={say.profile.seeThisWorkoutSetBy} onPress={() => openWorkout(picked.workout!.id)} />}
+          <IconButton filled name="arrow-right" label={say.profile.openThisDay} onPress={() => openDay(picked.date)} />
         </View>
       ) : (
         data && (
           <Text style={s.dim}>
-            {data.workouts} workout{data.workouts === 1 ? "" : "s"} this month
-            {data.kept || data.missed ? `, ${data.kept} days kept, ${data.missed} missed` : ""}. A dot marks a day you
-            trained. Tap a day for detail.
+            {say.profile.workoutThisMonthADot({ workouts: data.workouts, kept: data.kept, missed: data.missed })}
           </Text>
         )
       )}
@@ -217,7 +219,7 @@ function Bars({ items }: { items: { key: string; label: string; value: number }[
 function Months({ data }: { data: ProfileData }) {
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Workouts a month, last 12 months</Text>
+      <Text style={s.cardTitle}>{say.profile.workoutsAMonthLast12}</Text>
       <Bars items={data.months.map((m) => ({ key: m.month, label: monthName(m.month, "short").slice(0, 1), value: m.workouts }))} />
     </View>
   );
@@ -227,10 +229,10 @@ function Patterns({ data }: { data: ProfileData }) {
   const maxYear = Math.max(1, ...data.years.map((y) => y.workouts));
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>The days you train</Text>
+      <Text style={s.cardTitle}>{say.profile.theDaysYouTrain}</Text>
       <Bars items={data.weekdays.map((n, i) => ({ key: WEEKDAYS[i], label: WEEKDAYS[i][0], value: n }))} />
       <View style={s.rule} />
-      <Text style={s.cardTitle}>By year</Text>
+      <Text style={s.cardTitle}>{say.profile.byYear}</Text>
       {data.years.map((y) => (
         <View key={y.year} style={s.yearRow}>
           <Text style={s.yearLabel}>{y.year}</Text>
@@ -250,14 +252,14 @@ function LatestRecords({ openWorkout }: Pick<Links, "openWorkout">) {
   if (!data?.records.length) return null;
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Personal records, {data.total.toLocaleString()} so far</Text>
+      <Text style={s.cardTitle}>{say.profile.personalRecordsSoFar(data.total)}</Text>
       {data.records.slice(0, 5).map((r, n) => (
         <Tap key={`${r.workout_id}-${r.exercise}`} style={[s.exercise, n > 0 && s.exerciseRule]} onPress={() => openWorkout(r.workout_id)} accessibilityRole="button">
           <Icon name="trophy" size={20} color={n === 0 ? c.accent : c.dim} />
           <View style={s.flex}>
             <Text style={s.strong}>{r.exercise}</Text>
             <Text style={s.dim}>
-              {shortDate(r.date)}, up from {describeSet(r.previous)}
+              {say.profile.upFrom({ date: shortDate(r.date), before: describeSet(r.previous) })}
             </Text>
           </View>
           <Text style={s.best}>{describeSet(r.set)}</Text>
@@ -271,30 +273,30 @@ function TopExercises({ data, openExercise, openExercises }: { data: ProfileData
   if (!data.top_exercises.length) return null;
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>What you have trained most</Text>
+      <Text style={s.cardTitle}>{say.profile.whatYouHaveTrainedMost}</Text>
       {data.top_exercises.map((e, n) => (
         <Tap
           key={e.exercise}
           style={[s.exercise, n > 0 && s.exerciseRule]}
           onPress={() => openExercise(e.exercise)}
           accessibilityRole="button"
-          accessibilityLabel={`${e.exercise}, see progress`}
+          accessibilityLabel={say.profile.seeProgress(e.exercise)}
         >
           <View style={s.flex}>
             <Text style={s.strong}>{e.exercise}</Text>
             <Text style={s.dim}>
-              {e.sessions} sessions, last on {shortDate(e.last_done)}
+              {say.profile.sessionsLastOn({ sessions: e.sessions, lastDone: shortDate(e.last_done) })}
             </Text>
           </View>
           <View style={s.right}>
             <Text style={s.best}>{e.best}</Text>
-            <Text style={s.dim}>best</Text>
+            <Text style={s.dim}>{say.profile.best}</Text>
           </View>
           <Icon name="chevron-right" size={20} color={c.dim} />
         </Tap>
       ))}
       <Tap style={s.ghost} onPress={openExercises}>
-        <Text style={s.ghostText}>Every exercise and its progress</Text>
+        <Text style={s.ghostText}>{say.profile.everyExerciseAndItsProgress}</Text>
       </Tap>
     </View>
   );
@@ -304,21 +306,21 @@ function Recent({ data, openWorkout, openWorkouts }: { data: ProfileData } & Pic
   if (!data.recent.length) return null;
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Latest workouts</Text>
+      <Text style={s.cardTitle}>{say.profile.latestWorkouts}</Text>
       {data.recent.map((w, n) => (
         <Tap key={w.id} style={[s.exercise, n > 0 && s.exerciseRule]} onPress={() => openWorkout(w.id)} accessibilityRole="button">
           <Icon name={w.source === "watch" ? "watch" : "dumbbell"} size={20} color={c.dim} />
           <View style={s.flex}>
             <Text style={s.strong}>{w.title}</Text>
             <Text style={s.dim}>
-              {shortDate(w.date)}, {w.exercises} exercise{w.exercises === 1 ? "" : "s"}, {w.sets} set{w.sets === 1 ? "" : "s"}
+              {say.profile.exerciseSet({ date: shortDate(w.date), exercises: w.exercises, sets: w.sets })}
             </Text>
           </View>
           <Icon name="chevron-right" size={20} color={c.dim} />
         </Tap>
       ))}
       <Tap style={s.ghost} onPress={openWorkouts}>
-        <Text style={s.ghostText}>Every workout, set by set</Text>
+        <Text style={s.ghostText}>{say.profile.everyWorkoutSetBySet}</Text>
       </Tap>
     </View>
   );

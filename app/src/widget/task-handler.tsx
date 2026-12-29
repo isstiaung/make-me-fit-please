@@ -4,6 +4,7 @@ import { api, type Day } from "../api";
 import { connection } from "../connection";
 import { todayKey } from "../dates";
 import { FitWidget } from "./FitWidget";
+import { say } from "../text";
 
 export const WIDGET_NAME = "Fit";
 
@@ -11,13 +12,13 @@ export const WIDGET_NAME = "Fit";
 export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
   if (props.widgetAction === "WIDGET_DELETED") return;
   if (!connection()) {
-    props.renderWidget(<FitWidget day={null} error="Not set up" />);
+    props.renderWidget(<FitWidget day={null} error={say.widget.notSetUp} />);
     return;
   }
   try {
     props.renderWidget(<FitWidget day={await api.day(todayKey())} />);
   } catch {
-    props.renderWidget(<FitWidget day={null} error="No connection. Tap to open" />);
+    props.renderWidget(<FitWidget day={null} error={say.widget.noConnectionTapToOpen} />);
   }
 }
 
@@ -34,5 +35,5 @@ export function refreshWidget(day: Day) {
 /** Takes the last server's day off the home screen. */
 export function clearWidget() {
   if (Platform.OS !== "android") return;
-  requestWidgetUpdate({ widgetName: WIDGET_NAME, renderWidget: () => <FitWidget day={null} error="Not set up" />, widgetNotFound: () => {} }).catch(() => {});
+  requestWidgetUpdate({ widgetName: WIDGET_NAME, renderWidget: () => <FitWidget day={null} error={say.widget.notSetUp} />, widgetNotFound: () => {} }).catch(() => {});
 }

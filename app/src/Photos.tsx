@@ -6,6 +6,7 @@ import { fromKey } from "./dates";
 import { c, f } from "./theme";
 import { Tap } from "./ui";
 import { useAction } from "./useAction";
+import { say } from "./text";
 
 // Progress photos never leave the phone unless the person copies them out: they are kept in the app's
 // private folder and are not uploaded, backed up to the server or shown on the partner page.
@@ -138,7 +139,7 @@ function saved(): Photo[] {
 }
 
 export function Photos({ today }: { today: string }) {
-  const { busy: copying, run: runAction } = useAction((message) => Alert.alert("That did not work", message));
+  const { busy: copying, run: runAction } = useAction((message) => Alert.alert(say.photos.thatDidNotWork, message));
   const [photos, setPhotos] = useState<Photo[]>(saved);
   // Bumped on every save so a photo retaken on the same day is redrawn, not served from cache.
   const [version, setVersion] = useState(0);
@@ -152,7 +153,7 @@ export function Photos({ today }: { today: string }) {
   const take = async (angle: Angle) => {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert("Camera needed", "Allow camera access in settings to take progress photos.");
+      Alert.alert(say.photos.cameraNeeded, say.photos.allowCameraAccessInSettings);
       return;
     }
     const shot = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.8 });
@@ -164,7 +165,7 @@ export function Photos({ today }: { today: string }) {
       await keep(new File(dir, `${today}_${angle}.jpg`), (part) => taken.copy(part));
       refresh();
     } catch (e) {
-      Alert.alert("Could not save the photo", (e as Error).message);
+      Alert.alert(say.photos.couldNotSaveThePhoto, (e as Error).message);
     }
   };
 
@@ -173,8 +174,8 @@ export function Photos({ today }: { today: string }) {
       const result = await copyPhotosOut(photos);
       if (result) {
         Alert.alert(
-          result.copied ? `${result.copied} photo${result.copied === 1 ? "" : "s"} copied` : "Nothing new to copy",
-          result.skipped ? `${result.skipped} already in that folder ${result.skipped === 1 ? "was" : "were"} left as ${result.skipped === 1 ? "it is" : "they are"}.` : undefined,
+          result.copied ? say.photos.photoCopied(result.copied) : say.photos.nothingNewToCopy,
+          result.skipped ? say.photos.alreadyInThatFolderLeft(result.skipped) : undefined,
         );
       }
     });
@@ -185,14 +186,14 @@ export function Photos({ today }: { today: string }) {
       if (!result) return;
       refresh();
       Alert.alert(
-        result.added ? `${result.added} photo${result.added === 1 ? "" : "s"} brought in` : "No new photos there",
-        result.added || result.skipped ? (result.skipped ? `${result.skipped} already here ${result.skipped === 1 ? "was" : "were"} left alone.` : undefined) : "Pick the folder you copied your photos to. Their names start with fit_.",
+        result.added ? say.photos.photoBroughtIn(result.added) : say.photos.noNewPhotosThere,
+        result.added || result.skipped ? (result.skipped ? say.photos.alreadyHereLeftAlone(result.skipped) : undefined) : say.photos.pickTheFolderYouCopied,
       );
     });
 
   return (
     <View style={s.card}>
-      <Text style={s.title}>Progress photos</Text>
+      <Text style={s.title}>{say.photos.progressPhotos}</Text>
       {(["front", "side"] as const).map((angle) => {
         const set = photos.filter((p) => p.angle === angle);
         const first = set[0];
@@ -201,32 +202,30 @@ export function Photos({ today }: { today: string }) {
           <View key={angle} style={s.block}>
             <View style={s.pair}>
               {first ? (
-                <Frame key={`${first.uri}:${version}`} photo={first} caption={set.length > 1 ? "First" : "Latest"} />
+                <Frame key={`${first.uri}:${version}`} photo={first} caption={set.length > 1 ? say.photos.first : say.photos.latest} />
               ) : (
                 <View style={s.empty}>
-                  <Text style={s.dim}>No {angle} photo yet</Text>
+                  <Text style={s.dim}>{say.photos.noPhotoYet(angle)}</Text>
                 </View>
               )}
-              {set.length > 1 && last && <Frame key={`${last.uri}:${version}`} photo={last} caption="Latest" />}
+              {set.length > 1 && last && <Frame key={`${last.uri}:${version}`} photo={last} caption={say.photos.latest} />}
             </View>
             <Tap style={s.button} onPress={() => take(angle)}>
-              <Text style={s.buttonText}>Take {angle} photo</Text>
+              <Text style={s.buttonText}>{say.photos.takePhoto(angle)}</Text>
             </Tap>
           </View>
         );
       })}
       <Text style={s.dim}>
-        Weekly, same pose, light and time of day. Stored inside this app only and not in the phone's Google backup, so
-        they go if you uninstall the app or lose the phone. Copying them out puts a copy in a folder you choose; nothing is sent anywhere unless you pick a
-        cloud folder.
+        {say.photos.weeklySamePoseLightAnd}
       </Text>
       {photos.length > 0 && (
         <Tap style={[s.button, copying && s.busy]} disabled={copying} onPress={copyOut}>
-          <Text style={s.buttonText}>Copy all {photos.length} to a folder</Text>
+          <Text style={s.buttonText}>{say.photos.copyAllToAFolder(photos.length)}</Text>
         </Tap>
       )}
       <Tap style={[s.button, copying && s.busy]} disabled={copying} onPress={bringIn}>
-        <Text style={s.buttonText}>Bring photos in from a folder</Text>
+        <Text style={s.buttonText}>{say.photos.bringPhotosInFromA}</Text>
       </Tap>
     </View>
   );

@@ -4,6 +4,7 @@ import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import type { Day } from "./api";
 import { FAST_LINK } from "./links";
+import { say } from "./text";
 
 const PREFIX = "fast-goal:";
 let armed: string | null = null;
@@ -38,8 +39,8 @@ export async function armFastAlarm(fast: Pick<NonNullable<Day["fast"]>, "id" | "
     await Notifications.scheduleNotificationAsync({
       identifier: want,
       content: {
-        title: `${fast.goal_hours} hours fasted`,
-        body: "You reached your goal. End the fast when you eat.",
+        title: say.fastAlarm.hoursFasted(fast.goal_hours),
+        body: say.fastAlarm.youReachedYourGoalEnd,
         data: { go: FAST_LINK },
       },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: "anchors" },

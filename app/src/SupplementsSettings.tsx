@@ -8,17 +8,18 @@ import { c, f } from "./theme";
 import { Tap } from "./ui";
 import { fromForm, type ItemRow, type MomentRow } from "./supplements";
 import { useLoad } from "./useLoad";
+import { say } from "./text";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 // Monday first on screen; the stored numbers are 0 for Sunday.
 const DAYS: { n: number; letter: string; name: string }[] = [
-  { n: 1, letter: "M", name: "Monday" },
-  { n: 2, letter: "T", name: "Tuesday" },
-  { n: 3, letter: "W", name: "Wednesday" },
-  { n: 4, letter: "T", name: "Thursday" },
-  { n: 5, letter: "F", name: "Friday" },
-  { n: 6, letter: "S", name: "Saturday" },
-  { n: 0, letter: "S", name: "Sunday" },
+  { n: 1, letter: "M", name: say.common.monday },
+  { n: 2, letter: "T", name: say.common.tuesday },
+  { n: 3, letter: "W", name: say.common.wednesday },
+  { n: 4, letter: "T", name: say.common.thursday },
+  { n: 5, letter: "F", name: say.common.friday },
+  { n: 6, letter: "S", name: say.common.saturday },
+  { n: 0, letter: "S", name: say.common.sunday },
 ];
 
 export function SupplementsSettings({ data, onSave }: { data: Settings; onSave: (value: Supplements) => void }) {
@@ -39,47 +40,47 @@ export function SupplementsSettings({ data, onSave }: { data: Settings; onSave: 
   return (
     <>
       <View style={s.card}>
-        <Text style={s.cardTitle}>Moments of the day</Text>
-        <Text style={s.dim}>One reminder is sent at each, listing what is due then, with a Taken button. If it is still not taken, it joins the "still to do" nudge that comes every two hours.</Text>
+        <Text style={s.cardTitle}>{say.supplementsSettings.momentsOfTheDay}</Text>
+        <Text style={s.dim}>{say.supplementsSettings.oneReminderIsSentAt}</Text>
         {moments.map((m, n) => (
           <View key={m.key} style={s.row}>
-            <TextInput style={[s.input, s.flex]} value={m.label} onChangeText={(label) => setMoment(n, { label })} placeholder="Name" placeholderTextColor={c.dim} accessibilityLabel="Moment name" />
-            <TextInput style={[s.input, s.time]} value={m.time} onChangeText={(time) => setMoment(n, { time })} placeholder="08:00" placeholderTextColor={c.dim} keyboardType="numbers-and-punctuation" accessibilityLabel={`Time for ${m.label}`} />
-            <Tap hitSlop={8} onPress={() => setMoments(moments.filter((_, i) => i !== n))} disabled={moments.length === 1} accessibilityLabel={`Remove ${m.label}`}>
+            <TextInput style={[s.input, s.flex]} value={m.label} onChangeText={(label) => setMoment(n, { label })} placeholder={say.common.name} placeholderTextColor={c.dim} accessibilityLabel={say.supplementsSettings.momentName} />
+            <TextInput style={[s.input, s.time]} value={m.time} onChangeText={(time) => setMoment(n, { time })} placeholder="08:00" placeholderTextColor={c.dim} keyboardType="numbers-and-punctuation" accessibilityLabel={say.supplementsSettings.timeFor(m.label)} />
+            <Tap hitSlop={8} onPress={() => setMoments(moments.filter((_, i) => i !== n))} disabled={moments.length === 1} accessibilityLabel={say.supplementsSettings.remove(m.label)}>
               <Text style={[s.remove, moments.length === 1 && s.faded]}>×</Text>
             </Tap>
           </View>
         ))}
         {moments.length < 8 && (
           <Tap style={s.ghost} onPress={() => setMoments([...moments, { key: `moment_${Date.now().toString(36)}`, label: "", time: "" }])}>
-            <Text style={s.ghostText}>Add a moment</Text>
+            <Text style={s.ghostText}>{say.supplementsSettings.addAMoment}</Text>
           </Tap>
         )}
       </View>
 
       <View style={s.card}>
-        <Text style={s.cardTitle}>What you take</Text>
+        <Text style={s.cardTitle}>{say.supplementsSettings.whatYouTake}</Text>
         {items.map((r, n) => (
           <View key={n} style={[s.item, n > 0 && s.itemRule]}>
             <View style={s.row}>
-              <TextInput style={[s.input, s.flex]} value={r.name} onChangeText={(name) => setItem(n, { name })} placeholder="Name" placeholderTextColor={c.dim} accessibilityLabel="Supplement name" />
-              <TextInput style={[s.input, s.dose]} value={r.dose} onChangeText={(dose) => setItem(n, { dose })} placeholder="Dose" placeholderTextColor={c.dim} accessibilityLabel={`Dose of ${r.name}`} />
-              <Tap hitSlop={8} onPress={() => setItems(items.filter((_, i) => i !== n))} accessibilityLabel={`Remove ${r.name}`}>
+              <TextInput style={[s.input, s.flex]} value={r.name} onChangeText={(name) => setItem(n, { name })} placeholder={say.common.name} placeholderTextColor={c.dim} accessibilityLabel={say.supplementsSettings.supplementName} />
+              <TextInput style={[s.input, s.dose]} value={r.dose} onChangeText={(dose) => setItem(n, { dose })} placeholder={say.supplementsSettings.dose} placeholderTextColor={c.dim} accessibilityLabel={say.supplementsSettings.doseOf(r.name)} />
+              <Tap hitSlop={8} onPress={() => setItems(items.filter((_, i) => i !== n))} accessibilityLabel={say.common.remove(r.name)}>
                 <Text style={s.remove}>×</Text>
               </Tap>
             </View>
-            <Text style={s.label}>When</Text>
+            <Text style={s.label}>{say.supplementsSettings.when}</Text>
             <View style={s.chips}>
               {moments.map((m) => {
                 const on = r.moments.includes(m.key);
                 return (
                   <Tap key={m.key} style={[s.chip, on && s.chipOn]} onPress={() => setItem(n, { moments: flip(r.moments, m.key) })} accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
-                    <Text style={[s.chipText, on && s.chipTextOn]}>{m.label || "Unnamed"}</Text>
+                    <Text style={[s.chipText, on && s.chipTextOn]}>{m.label || say.supplementsSettings.unnamed}</Text>
                   </Tap>
                 );
               })}
             </View>
-            <Text style={s.label}>{r.days.length === 0 ? "Every day. Tap days to limit it." : "Only on"}</Text>
+            <Text style={s.label}>{r.days.length === 0 ? say.supplementsSettings.everyDayTapDaysTo : say.supplementsSettings.onlyOn}</Text>
             <View style={s.days}>
               {DAYS.map((d) => {
                 const on = r.days.includes(d.n);
@@ -94,12 +95,12 @@ export function SupplementsSettings({ data, onSave }: { data: Settings; onSave: 
         ))}
         {items.length < 30 && (
           <Tap style={s.ghost} onPress={() => setItems([...items, { key: "", name: "", dose: "", moments: moments[0] ? [moments[0].key] : [], days: [] }])}>
-            <Text style={s.ghostText}>Add a supplement</Text>
+            <Text style={s.ghostText}>{say.supplementsSettings.addASupplement}</Text>
           </Tap>
         )}
         {problem && <Text style={s.problem}>{problem}</Text>}
         <Tap style={s.button} onPress={save}>
-          <Text style={s.buttonText}>Save</Text>
+          <Text style={s.buttonText}>{say.common.save}</Text>
         </Tap>
       </View>
 
@@ -114,9 +115,9 @@ function History() {
   if (!data) return null;
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Since {fromKey(data.from).toLocaleDateString(undefined, { day: "numeric", month: "long" })}</Text>
+      <Text style={s.cardTitle}>{say.supplementsSettings.since(fromKey(data.from).toLocaleDateString(undefined, { day: "numeric", month: "long" }))}</Text>
       {data.items.length === 0 ? (
-        <Text style={s.dim}>Nothing recorded yet. This fills in from the first dose you confirm.</Text>
+        <Text style={s.dim}>{say.supplementsSettings.nothingRecordedYetThisFills}</Text>
       ) : (
         data.items.map((item) => <HistoryRow key={item.key} item={item} />)
       )}
@@ -126,11 +127,11 @@ function History() {
 
 function HistoryRow({ item }: { item: SupplementHistory["items"][number] }) {
   return (
-    <View style={s.history} accessible accessibilityLabel={`${item.name}: ${item.taken} of ${item.due} doses taken`}>
+    <View style={s.history} accessible accessibilityLabel={say.supplementsSettings.ofDosesTaken({ name: item.name, taken: item.taken, due: item.due })}>
       <View style={s.between}>
         <Text style={s.historyName}>{item.name}</Text>
         <Text style={s.historyCount}>
-          {item.taken} of {item.due}
+          {say.supplementsSettings.ofText({ taken: item.taken, due: item.due })}
         </Text>
       </View>
       <View style={s.squares}>

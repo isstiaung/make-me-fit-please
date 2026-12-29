@@ -5,6 +5,7 @@ import * as SecureStore from "expo-secure-store";
 import { useSyncExternalStore } from "react";
 import { cleanAddress } from "./address";
 import { setZone } from "./dates";
+import { setUnits, type Units, unitsNow } from "./units";
 
 export type Connection = { url: string; key: string };
 const STORED = "connection";
@@ -12,6 +13,8 @@ const STORED = "connection";
 const READY = "server_ready";
 /** The person's time zone, kept so that today is the right day before the server has answered. */
 const ZONE = "time_zone";
+/** Kilograms or pounds, kept for the same reason. */
+const UNITS = "units";
 
 const read = (name: string): string | null => {
   try {
@@ -37,7 +40,10 @@ function load(): Connection | null {
 }
 
 let current = load();
-if (current) setZone(read(ZONE));
+if (current) {
+  setZone(read(ZONE));
+  setUnits(read(UNITS));
+}
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((l) => l());
 
@@ -63,6 +69,8 @@ export async function disconnect() {
   await SecureStore.deleteItemAsync(READY);
   await SecureStore.deleteItemAsync(ZONE);
   setZone(null);
+  await SecureStore.deleteItemAsync(UNITS);
+  setUnits("metric");
   current = null;
   changed();
 }
@@ -72,6 +80,17 @@ export const stillOn = (then: Connection | null): boolean => current?.url === th
 
 export const serverReady = (): boolean => read(READY) === "yes";
 export const markReady = () => SecureStore.setItem(READY, "yes");
+
+/** Notes whether the person uses kilograms or pounds. Said with every day, so it is right on every screen. */
+export function rememberUnits(units: Units | undefined) {
+  if (!units || units === unitsNow()) return;
+  setUnits(units);
+  try {
+    SecureStore.setItem(UNITS, units);
+  } catch {
+    // The next answer from the server says it again.
+  }
+}
 
 /** Notes the time zone the server says the person lives in. */
 export function rememberZone(name: string | null | undefined) {

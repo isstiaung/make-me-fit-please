@@ -4,6 +4,7 @@
 // is in workoutSync.ts.
 import type { LibraryExercise, LiveWorkout, WorkoutOp } from "./api";
 import { guessOp } from "./workoutGuess";
+import { say } from "./text";
 
 /** One change. `at` is when the person made it, on the phone's clock; `picked` is what an add or swap looks like until it is sent. */
 export type Entry = { id: string; date: string; wid: string; at: number } & (
@@ -56,9 +57,9 @@ export function withoutRefused(entries: Entry[], refused: Entry): { entries: Ent
 
 /** What the person is told about changes that could not be saved. */
 export const refusedText = (reason: string, lost: number) =>
-  lost > 1 ? `${lost} changes to your workout were not saved. ${reason}` : `A change to your workout was not saved. ${reason}`;
+  lost > 1 ? say.outbox.changesToYourWorkoutWere({ lost, reason }) : say.outbox.aChangeToYourWorkout(reason);
 
-export const waitingText = (n: number) => `${n} ${n === 1 ? "change is" : "changes are"} saved on this phone and will be sent when there is a connection.`;
+export const waitingText = (n: number) => say.outbox.savedOnThisPhoneAnd(n);
 
 /**
  * The workout as the person should see it: the backend's last version, received at `receivedAt`, with

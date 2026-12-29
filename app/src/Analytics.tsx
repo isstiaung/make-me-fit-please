@@ -1,5 +1,5 @@
 // Training analytics: which muscles have had the work, on a body and as sets per muscle, and the
-// weekly picture (workouts, sets, kilograms, minutes). Across the Hevy history and this app.
+// weekly picture (workouts, sets, weight, minutes). Across the Hevy history and this app.
 // Worked out by the backend (worker/src/analytics.ts).
 import { useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
@@ -10,13 +10,15 @@ import { MUSCLE_NAME } from "./exerciseLibrary";
 import { c, f } from "./theme";
 import { IconButton, LoadNotice, Tap } from "./ui";
 import { useLoad } from "./useLoad";
+import { volume } from "./units";
+import { say } from "./text";
 
 type Measure = "sets" | "volume_kg" | "workouts" | "minutes";
 const MEASURE: Record<Measure, { title: string; unit: (n: number) => string }> = {
-  sets: { title: "Sets", unit: (n) => `${Math.round(n)} sets` },
-  volume_kg: { title: "Kilograms", unit: (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)} t` : `${Math.round(n)} kg`) },
-  workouts: { title: "Workouts", unit: (n) => `${n} ${n === 1 ? "workout" : "workouts"}` },
-  minutes: { title: "Minutes", unit: (n) => `${Math.round(n)} min` },
+  sets: { title: say.analytics.sets, unit: (n) => say.analytics.sets2(Math.round(n)) },
+  volume_kg: { title: say.common.weight, unit: volume },
+  workouts: { title: say.analytics.workouts, unit: (n) => say.analytics.n(n) },
+  minutes: { title: say.analytics.minutes, unit: (n) => say.analytics.min(Math.round(n)) },
 };
 const weekLabel = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const sets = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
@@ -28,15 +30,15 @@ export function AnalyticsScreen({ onBack }: { onBack: () => void; openExercise?:
   return (
     <ScrollView contentContainerStyle={a.scroll}>
       <View style={a.headerRow}>
-        <IconButton name="arrow-left" label="Back" onPress={onBack} />
-        <Text style={a.h1}>Analytics</Text>
+        <IconButton name="arrow-left" label={say.common.back} onPress={onBack} />
+        <Text style={a.h1}>{say.analytics.analytics}</Text>
       </View>
       <LoadNotice state={state} onRetry={reload} />
       {data && (
         <>
           <MuscleCard data={data} span={span} setSpan={setSpan} />
           <View style={a.card}>
-            <Text style={a.cardTitle}>Each week</Text>
+            <Text style={a.cardTitle}>{say.analytics.eachWeek}</Text>
             <View style={a.toggle}>
               {(Object.keys(MEASURE) as Measure[]).map((m) => (
                 <Tap key={m} style={[a.toggleItem, measure === m && a.toggleOn]} onPress={() => setMeasure(m)} accessibilityState={{ selected: measure === m }}>
@@ -60,18 +62,18 @@ function MuscleCard({ data, span, setSpan }: { data: Analytics; span: "7" | "30"
   const top = ranked[0]?.[1] ?? 0;
   return (
     <View style={a.card}>
-      <Text style={a.cardTitle}>Muscles worked</Text>
+      <Text style={a.cardTitle}>{say.analytics.musclesWorked}</Text>
       <View style={a.toggle}>
         {(["7", "30"] as const).map((sp) => (
           <Tap key={sp} style={[a.toggleItem, span === sp && a.toggleOn]} onPress={() => setSpan(sp)} accessibilityState={{ selected: span === sp }}>
-            <Text style={[a.toggleText, span === sp && a.toggleTextOn]}>Last {sp} days</Text>
+            <Text style={[a.toggleText, span === sp && a.toggleTextOn]}>{say.analytics.lastDays(sp)}</Text>
           </Tap>
         ))}
       </View>
       <BodyMap levels={levelsFrom(counts)} scale={0.7} />
-      {!ranked.length && <Text style={a.dim}>No sets in the last {span} days.</Text>}
+      {!ranked.length && <Text style={a.dim}>{say.analytics.noSetsInTheLast(span)}</Text>}
       {ranked.map(([m, n]) => (
-        <View key={m} style={a.barRow} accessible accessibilityLabel={`${MUSCLE_NAME[m]}: ${sets(n)} sets`}>
+        <View key={m} style={a.barRow} accessible accessibilityLabel={say.analytics.sets3({ muscleName: MUSCLE_NAME[m], sets: sets(n) })}>
           <Text style={a.barLabel}>{MUSCLE_NAME[m]}</Text>
           <View style={a.track}>
             <View style={[a.fill, { width: `${(n / top) * 100}%` }]} />
@@ -79,7 +81,7 @@ function MuscleCard({ data, span, setSpan }: { data: Analytics; span: "7" | "30"
           <Text style={a.barValue}>{sets(n)}</Text>
         </View>
       ))}
-      <Text style={a.dim}>A set counts in full for the muscles an exercise mainly works and as half for the ones it works less. Warm-up sets don't count.</Text>
+      <Text style={a.dim}>{say.analytics.aSetCountsInFull}</Text>
     </View>
   );
 }
@@ -92,9 +94,9 @@ function WeekBars({ data, measure }: { data: Analytics; measure: Measure }) {
   const before = values.slice(0, -1).filter((v) => v > 0);
   const avg = before.length ? before.reduce((s, v) => s + v, 0) / before.length : null;
   return (
-    <View accessible accessibilityLabel={`${MEASURE[measure].title} each week. This week ${MEASURE[measure].unit(latest)}.`}>
+    <View accessible accessibilityLabel={say.analytics.eachWeekThisWeek({ title: MEASURE[measure].title, unit: MEASURE[measure].unit(latest) })}>
       <Text style={a.big}>{MEASURE[measure].unit(latest)}</Text>
-      <Text style={a.dim}>This week{avg != null ? `. Weekly average before it: ${MEASURE[measure].unit(avg)}` : ""}</Text>
+      <Text style={a.dim}>{say.analytics.thisWeek(avg == null ? null : MEASURE[measure].unit(avg))}</Text>
       <View style={a.columns}>
         {values.map((v, i) => (
           <View key={data.weeks[i].week_start} style={a.column}>
@@ -104,7 +106,7 @@ function WeekBars({ data, measure }: { data: Analytics; measure: Measure }) {
       </View>
       <View style={a.axis}>
         <Text style={a.axisText}>{weekLabel(data.weeks[0].week_start)}</Text>
-        <Text style={a.axisText}>This week</Text>
+        <Text style={a.axisText}>{say.analytics.thisWeek2}</Text>
       </View>
     </View>
   );
@@ -117,12 +119,12 @@ function MuscleWeeks({ data }: { data: Analytics }) {
   if (!muscles.length) return null;
   return (
     <View style={a.card}>
-      <Text style={a.cardTitle}>Sets per muscle, last four weeks</Text>
+      <Text style={a.cardTitle}>{say.analytics.setsPerMuscleLastFour}</Text>
       <View style={a.tableRow}>
         <Text style={[a.th, a.tableName]} />
         {weeks.map((w, i) => (
           <Text key={w.week_start} style={a.th}>
-            {i === weeks.length - 1 ? "Now" : weekLabel(w.week_start)}
+            {i === weeks.length - 1 ? say.analytics.now : weekLabel(w.week_start)}
           </Text>
         ))}
       </View>
@@ -136,7 +138,7 @@ function MuscleWeeks({ data }: { data: Analytics }) {
           ))}
         </View>
       ))}
-      <Text style={a.dim}>Around 10 to 20 hard sets a week per muscle is a common range for building it.</Text>
+      <Text style={a.dim}>{say.analytics.around10To20Hard}</Text>
     </View>
   );
 }

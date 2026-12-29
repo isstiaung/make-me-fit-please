@@ -31,6 +31,49 @@ export function deployConfig(shared, own) {
   };
 }
 
+/** AI providers that can be named instead of typing their address. */
+export const PROVIDERS = {
+  openai: "https://api.openai.com/v1",
+  gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
+  grok: "https://api.grok.com/v1",
+  openrouter: "https://openrouter.ai/api/v1",
+};
+
+/** The address in what someone typed for a provider: "" for Claude, or null when it is neither a name nor an address. */
+export function providerAddress(typed) {
+  const name = typed.trim().toLowerCase();
+  if (!name || name === "claude" || name === "anthropic") return "";
+  if (Object.hasOwn(PROVIDERS, name)) return PROVIDERS[name];
+  let url;
+  try {
+    url = new URL(typed.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
+  // Claude is asked through its own API, not through the copy of OpenAI's that Anthropic keeps for testing.
+  if (url.hostname === "api.anthropic.com") return "";
+  return url.href.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
+}
+
+/** What the code to scan says. The app reads it the same way as a paste of what setup prints. */
+export const connectText = (address, key) => `${address} key ${key}`;
+
+/**
+ * A square code drawn with half-height blocks, black on white whatever the terminal's colours, or
+ * "" when it would not fit in `columns`.
+ */
+export function drawCode({ size, data }, columns) {
+  if (size > columns) return "";
+  const lines = [];
+  for (let y = 0; y < size; y += 2) {
+    let line = "";
+    for (let x = 0; x < size; x++) line += data[y][x] ? (data[y + 1]?.[x] ? "█" : "▀") : data[y + 1]?.[x] ? "▄" : " ";
+    lines.push(`\x1b[38;5;16m\x1b[48;5;231m${line}\x1b[0m`);
+  }
+  return lines.join("\n");
+}
+
 /** Where the app finds the server, from its settings and the addresses Cloudflare reported. */
 export const addressOf = (own, reported) =>
   own.workers_dev === false ? `https://${own.domain}` : (reported.find((a) => a.includes(".workers.dev")) ?? own.address ?? reported[0]);

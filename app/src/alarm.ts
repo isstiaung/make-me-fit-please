@@ -1,5 +1,6 @@
 import * as IntentLauncher from "expo-intent-launcher";
 import { Linking, Platform } from "react-native";
+import { say } from "./text";
 
 /**
  * Opens the phone's Clock app with a repeating alarm filled in. A Clock alarm is the one
@@ -14,7 +15,7 @@ export async function setPhoneAlarm(hour: number, minute: number): Promise<boole
       extra: {
         "android.intent.extra.alarm.HOUR": hour,
         "android.intent.extra.alarm.MINUTES": minute,
-        "android.intent.extra.alarm.MESSAGE": "Up. Weigh in.",
+        "android.intent.extra.alarm.MESSAGE": say.alarm.upWeighIn,
         // Sunday is 1 in Android's calendar; every day of the week.
         "android.intent.extra.alarm.DAYS": [1, 2, 3, 4, 5, 6, 7],
         // Show the Clock app so the alarm can be checked and the repeat days confirmed.

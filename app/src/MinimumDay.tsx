@@ -7,12 +7,14 @@ import type { Day } from "./api";
 import { CIRCUIT, CIRCUIT_SECONDS, circuitLeft, circuitState, minimum, minimumStage } from "./minimum";
 import { c, f } from "./theme";
 import { Icon, Tap } from "./ui";
+import { bodyWeight } from "./units";
+import { say } from "./text";
 
 /** What is still to do, by stage. A blocked floor shows the backend's own reason. */
 const NEXT: Partial<Record<ReturnType<typeof minimumStage>, string>> = {
-  weigh_in: "Weigh in first.",
-  protein: "Tick the protein items next.",
-  circuit: "Finish the circuit, then close.",
+  weigh_in: say.minimumDay.weighInFirst,
+  protein: say.minimumDay.tickTheProteinItemsNext,
+  circuit: say.minimumDay.finishTheCircuitThenClose,
 };
 
 // Kept outside the component so the clock survives a look at another tab.
@@ -47,8 +49,8 @@ export function MinimumDay(props: { day: Day; isToday: boolean; onTick: (key: st
       <Tap style={s.closed} onPress={() => setOpen(true)} accessibilityRole="button">
         <Icon name="lightning-bolt" size={22} color={c.accent} />
         <View style={s.flex}>
-          <Text style={s.title}>Not today? Do the minimum</Text>
-          <Text style={s.dim}>About 15 minutes, and the day still counts.</Text>
+          <Text style={s.title}>{say.minimumDay.notTodayDoTheMinimum}</Text>
+          <Text style={s.dim}>{say.minimumDay.about15MinutesAndThe}</Text>
         </View>
         <Icon name="chevron-down" size={22} color={c.dim} />
       </Tap>
@@ -59,21 +61,21 @@ export function MinimumDay(props: { day: Day; isToday: boolean; onTick: (key: st
   const ticksDone = m.ticks >= m.ticksNeeded;
   return (
     <View style={s.card}>
-      <Tap style={s.head} onPress={() => setOpen(false)} accessibilityRole="button" accessibilityLabel="Hide the minimum day">
-        <Text style={[s.title, s.flex]}>The minimum day</Text>
+      <Tap style={s.head} onPress={() => setOpen(false)} accessibilityRole="button" accessibilityLabel={say.minimumDay.hideTheMinimumDay}>
+        <Text style={[s.title, s.flex]}>{say.minimumDay.theMinimumDay}</Text>
         <Icon name="chevron-up" size={22} color={c.dim} />
       </Tap>
       <Text style={s.dim}>
-        Three things, then close the day as an emergency floor. {m.floorsLeft} left this week.
+        {say.minimumDay.threeThingsThenCloseThe(m.floorsLeft)}
       </Text>
 
-      <Step done={m.weighed} title="Weigh in" detail={m.weighed ? `${day.weight_kg?.toFixed(1)} kg` : "The weigh-in card is just above."} />
+      <Step done={m.weighed} title={say.common.weighIn} detail={m.weighed ? bodyWeight(day.weight_kg!) : say.minimumDay.theWeighInCardIs} />
 
-      <Step done={ticksDone} title={`${m.ticksNeeded} protein items`} detail={`${Math.min(m.ticks, m.ticksNeeded)} of ${m.ticksNeeded} ticked`}>
+      <Step done={ticksDone} title={say.minimumDay.proteinItems(m.ticksNeeded)} detail={say.minimumDay.ofTicked({ ticks: Math.min(m.ticks, m.ticksNeeded), ticksNeeded: m.ticksNeeded })}>
         {!ticksDone && (
           <View style={s.chips}>
             {unticked.map((i) => (
-              <Tap key={i.key} style={s.chip} onPress={() => onTick(i.key)} accessibilityRole="button" accessibilityLabel={`Tick ${i.label}`}>
+              <Tap key={i.key} style={s.chip} onPress={() => onTick(i.key)} accessibilityRole="button" accessibilityLabel={say.minimumDay.tick(i.label)}>
                 <Text style={s.chipText}>{i.label}</Text>
               </Tap>
             ))}
@@ -81,7 +83,7 @@ export function MinimumDay(props: { day: Day; isToday: boolean; onTick: (key: st
         )}
       </Step>
 
-      <Step done={circuitDone} title="10-minute circuit" detail={circuitDone ? "Done" : "Rounds of the list below, at any pace, until the time is up."}>
+      <Step done={circuitDone} title={say.minimumDay.n10MinuteCircuit} detail={circuitDone ? say.common.done : say.minimumDay.roundsOfTheListBelow}>
         {!circuitDone && (
           <>
             <Text style={s.list}>{CIRCUIT.join("  ·  ")}</Text>
@@ -101,7 +103,7 @@ export function MinimumDay(props: { day: Day; isToday: boolean; onTick: (key: st
                 }}
               >
                 <Icon name="play" size={18} color={c.text} />
-                <Text style={s.ghostText}>Start the 10 minutes</Text>
+                <Text style={s.ghostText}>{say.minimumDay.startThe10Minutes}</Text>
               </Tap>
             )}
           </>
@@ -109,7 +111,7 @@ export function MinimumDay(props: { day: Day; isToday: boolean; onTick: (key: st
       </Step>
 
       <Tap style={[s.button, stage !== "ready" && s.buttonOff]} disabled={stage !== "ready"} onPress={onClose}>
-        <Text style={s.buttonText}>Close as an emergency floor</Text>
+        <Text style={s.buttonText}>{say.minimumDay.closeAsAnEmergencyFloor}</Text>
       </Tap>
       {stage !== "ready" && <Text style={s.dim}>{NEXT[stage] ?? m.blockedBy}</Text>}
     </View>

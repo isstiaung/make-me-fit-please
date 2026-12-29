@@ -2,6 +2,7 @@
 // the Progress tab, the widget) reads these instead of working the rules out again.
 import type { Rules } from "./config";
 import { addDays, KEPT_TYPES, type DayType, type KeptType } from "./streak";
+import { say } from "./text";
 
 // --- Program phase -------------------------------------------------------------------------
 
@@ -112,7 +113,7 @@ export function autoClose(options: CloseOption[], moved: boolean, rules: Rules):
   return {
     type,
     held_back: held
-      ? `It will not close itself as a light day, because nothing shows you moved: no sets, no watch session and under ${rules.auto_light_steps.toLocaleString("en")} steps. If you did the light-day list, close it yourself.`
+      ? say.status.itWillNotCloseItself(rules.auto_light_steps.toLocaleString("en"))
       : null,
   };
 }
@@ -123,31 +124,31 @@ export const proteinNeeded = (target: number, rules: Rules) => rules.protein_flo
 
 /** The first thing standing between this day and being closed as `type`, or null. */
 export function closeBlocker(type: KeptType, f: CloseFacts, rules: Rules): string | null {
-  if (f.date > f.today) return "That day has not happened yet.";
+  if (f.date > f.today) return say.status.thatDayHasNotHappened;
   if (isLocked(f.date, f.today)) {
-    return "That day is locked. A day can be closed or changed until the end of the next day.";
+    return say.status.thatDayIsLockedA;
   }
-  if (f.weight_kg == null) return "Weigh in first. Every kind of day includes the weigh-in.";
+  if (f.weight_kg == null) return say.status.weighInFirstEveryKind;
   if (type === "floor") {
     if (f.floors_this_week >= rules.max_floors_per_week) {
-      return `You have used all ${rules.max_floors_per_week} emergency floors this week. Today needs a light day or more to count.`;
+      return say.status.youHaveUsedAllEmergency(rules.max_floors_per_week);
     }
     if (f.checklist_ticks < rules.floor_ticks) {
-      return `An emergency floor needs ${rules.floor_ticks} protein checklist items ticked. You have ${f.checklist_ticks}.`;
+      return say.status.anEmergencyFloorNeedsProtein({ floorTicks: rules.floor_ticks, checklistTicks: f.checklist_ticks });
     }
     return null;
   }
   const need = proteinNeeded(f.protein_target, rules);
   if (f.protein_g < need) {
-    return `A ${type} day needs at least ${need}g protein logged. You have ${f.protein_g}g.`;
+    return say.status.aDayNeedsAtLeast({ type, need, proteinG: f.protein_g });
   }
   if (type === "full") {
     if (!f.has_plan) {
-      return "There is no plan for this day, so it cannot be a full day. Close it as a light day.";
+      return say.status.thereIsNoPlanFor;
     }
     const sets = setsNeededForFull(f.sets_planned, rules);
     if (f.sets_done < sets) {
-      return `A full day needs ${sets} of the ${f.sets_planned} planned sets ticked off. You have ${f.sets_done}.`;
+      return say.status.aFullDayNeedsOf({ sets, setsPlanned: f.sets_planned, setsDone: f.sets_done });
     }
   }
   return null;
@@ -180,12 +181,12 @@ export const DAYS_OFF_AHEAD = 30;
  * marked from yesterday (until that locks) to 30 days ahead, within the month's allowance.
  */
 export function dayOffBlocker(f: DayOffFacts, rules: Rules): string | null {
-  if (f.date > addDays(f.today, DAYS_OFF_AHEAD)) return `A day off can be marked up to ${DAYS_OFF_AHEAD} days ahead.`;
-  if (isLocked(f.date, f.today)) return "That day is locked. A day can be closed or changed until the end of the next day.";
-  if (f.date < f.programStart) return "Counting has not started, so this day needs no day off.";
-  if (rules.max_days_off_per_month <= 0) return "Days off are switched off. Settings, Rules, has the number allowed each month.";
+  if (f.date > addDays(f.today, DAYS_OFF_AHEAD)) return say.status.aDayOffCanBe(DAYS_OFF_AHEAD);
+  if (isLocked(f.date, f.today)) return say.status.thatDayIsLockedA;
+  if (f.date < f.programStart) return say.status.countingHasNotStartedSo;
+  if (rules.max_days_off_per_month <= 0) return say.status.daysOffAreSwitchedOff;
   if (f.used_this_month >= rules.max_days_off_per_month) {
-    return `You have used all ${rules.max_days_off_per_month} days off this month.`;
+    return say.status.youHaveUsedAllDays(rules.max_days_off_per_month);
   }
   return null;
 }

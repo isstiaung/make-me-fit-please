@@ -1,7 +1,8 @@
+import { distance, imperial, roundKg } from "./units";
 import { Hono } from "hono";
 import { plannedSets, type Brief } from "./brief";
-import { Config, eveningTimes, kitNow, money, profileText, type Person } from "./config";
-import { credentials, hasCoach, server } from "./server";
+import { Config, type Asked, eveningTimes, kitNow, money, profileText, type Person } from "./config";
+import { credentials, hasCoach, server, type CoachEnv } from "./server";
 import { plainReview } from "./summary";
 import { loadWorkouts, summarise, trainingByDay, type HistoryWorkout } from "./history";
 import { goalReached, maintenanceState } from "./maintenance";
@@ -12,6 +13,7 @@ import { stakeLedger } from "./stake";
 import { dayStatus, programPhase, validDate } from "./status";
 import { addDays, standing, weekStart, type DayType } from "./streak";
 import { FALLBACK_TARGETS } from "./targets";
+import { say } from "./text";
 
 /** How a day is described to the coach: its type if kept, otherwise its status. */
 export function describeDay(date: string, type: DayType | null, today: string, programStart: string): string {
@@ -37,7 +39,7 @@ export function bodyFatPct(m: { waist_cm: number | null; neck_cm: number | null;
   return Math.round(pct * 10) / 10;
 }
 
-type Env = { DB: D1Database; ANTHROPIC_API_KEY?: string; ANTHROPIC_AUTH_TOKEN?: string; COACH_MODEL?: string };
+type Env = CoachEnv & { DB: D1Database };
 type Deps = {
   todayKey: () => string;
   coachFailure: (e: unknown) => { error: string; status: 422 | 429 | 502 | 503 } | null;
@@ -90,8 +92,7 @@ export function currentTargets(rows: TargetRow[], nextMonday: string, from: Targ
   return before[0] ?? [...rows].sort((a, b) => a.effective_from.localeCompare(b.effective_from))[0] ?? { effective_from: nextMonday, ...FALLBACK_TARGETS };
 }
 
-async function loadProgress(db: D1Database, today: string) {
-  const cfg = await Config.load(db);
+async function loadProgress(db: D1Database, today: string, cfg: Config) {
   const program = cfg.get("program", today);
   const start = program.start;
   const [weights, measurements, benchmarks, reviews, targets] = await db.batch([
@@ -107,11 +108,11 @@ async function loadProgress(db: D1Database, today: string) {
   const trend = w.map((row) => {
     const from = addDays(row.date, -6);
     const win = w.filter((x) => x.date >= from && x.date <= row.date);
-    return { date: row.date, weight_kg: row.weight_kg, avg_7d: Math.round((win.reduce((s, x) => s + x.weight_kg, 0) / win.length) * 10) / 10 };
+    return { date: row.date, weight_kg: row.weight_kg, avg_7d: roundKg(win.reduce((s, x) => s + x.weight_kg, 0) / win.length) };
   });
   // The same 7-day average the day screen shows: weigh-ins from the last seven days, today included.
   const lastWeek = w.filter((x) => x.date > addDays(today, -7) && x.date <= today);
-  const average = lastWeek.length ? Math.round((lastWeek.reduce((s, x) => s + x.weight_kg, 0) / lastWeek.length) * 10) / 10 : null;
+  const average = lastWeek.length ? roundKg(lastWeek.reduce((s, x) => s + x.weight_kg, 0) / lastWeek.length) : null;
   const monday = weekStart(today);
   const week = [];
   for (let d = monday; d <= addDays(monday, 6); d = addDays(d, 1)) {
@@ -125,7 +126,7 @@ async function loadProgress(db: D1Database, today: string) {
     week,
     standing: standing(ledger.typeMap, today, start),
     goal: cfg.get("goal", today),
-    person: (({ name, partner, currency, paid_to, sex }) => ({ name, partner, currency, paid_to, sex }))(cfg.get("person", today)),
+    person: (({ name, partner, currency, paid_to, sex, units }) => ({ name, partner, currency, paid_to, sex, units }))(cfg.get("person", today)),
     /** Whether fines are switched on. */
     fines: cfg.get("rules", today).stake_second_miss_inr > 0,
     second_miss: cfg.get("rules", today).stake_second_miss_inr,
@@ -171,21 +172,20 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
   const today = deps.todayKey();
   const monday = reviewWeek(today);
   const from = addDays(today, -20);
-  const progress = await loadProgress(db, today);
-  const programStart = (await Config.load(db)).get("program", today).start;
+  const cfg = await Config.load(db);
+  const progress = await loadProgress(db, today, cfg);
+  const programStart = cfg.get("program", today).start;
   const habitRows = await db.prepare("SELECT date, key FROM habit_tick WHERE date >= ?").bind(from).all<{ date: string; key: string }>();
-  const habitCfg = await Config.load(db);
   // Only ticks for habits on that day's list count.
   const habitsBy = new Map<string, number>();
   for (const r of habitRows.results) {
-    if (habitCfg.get("habits", r.date).some((h) => h.key === r.key)) habitsBy.set(r.date, (habitsBy.get(r.date) ?? 0) + 1);
+    if (cfg.get("habits", r.date).some((h) => h.key === r.key)) habitsBy.set(r.date, (habitsBy.get(r.date) ?? 0) + 1);
   }
   const pastDoses = await db.prepare("SELECT date, moment, supplement, status FROM supplement_dose WHERE date >= ?").bind(from).all<{ date: string; moment: string; supplement: string; status: string }>();
   const skipCounts = await db.prepare("SELECT date, COUNT(*) AS n FROM skip WHERE date >= ? GROUP BY date").bind(from).all<{ date: string; n: number }>();
   const skipsBy = new Map(skipCounts.results.map((r) => [r.date, r.n]));
-  const doseCfg = await Config.load(db);
   const supplementsOn = (on: string) => {
-    const day = daySupplements(doseCfg.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
+    const day = daySupplements(cfg.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
     return dosesLine(day);
   };
   const [days, food, briefs, sets] = await db.batch([
@@ -231,7 +231,7 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
       sets_done: setsBy.get(d) ?? 0,
       sets_planned: brief ? plannedSets(brief) : 0,
       extra_workouts: trained.get(d)?.extra ?? [],
-      from_watch: watched.results.filter((a) => a.date === d).map((a) => `${a.title}: ${Math.round(a.minutes)} min${a.distance_m ? `, ${(a.distance_m / 1000).toFixed(1)} km` : ""}`),
+      from_watch: watched.results.filter((a) => a.date === d).map((a) => say.progress.fromWatch({ title: a.title, minutes: Math.round(a.minutes), distance: a.distance_m ? distance(a.distance_m) : null })),
     });
   }
   // What next week's targets are judged against: the latest targets before the Monday this
@@ -244,8 +244,7 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
   const lastReview = reviewOf(addDays(monday, -7));
   const thisWeek = progress.stake.weeks.find((w) => w.week_start === monday);
 
-  const reviewCfg = await Config.load(db);
-  const person = reviewCfg.get("person", today);
+  const person = cfg.get("person", today);
   const weight = progress.weights.length ? progress.weights[progress.weights.length - 1].avg_7d : null;
   let review: Review;
   try {
@@ -259,11 +258,11 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
         kept: inWeek.filter((d) => ["full", "light", "floor"].includes(d.closed_as)).length,
         missed: inWeek.filter((d) => d.closed_as === "miss").length,
         off: inWeek.filter((d) => d.closed_as === "off").length,
-        weight_change_kg: thisAvg == null || lastAvg == null ? null : Math.round((thisAvg - lastAvg) * 10) / 10,
+        weight_change_kg: thisAvg == null || lastAvg == null ? null : roundKg(thisAvg - lastAvg),
         weigh_ins: inWeek.filter((d) => d.weight_kg != null).length,
         protein_avg_g: logged.length ? Math.round(logged.reduce((n, d) => n + d.protein_logged_g, 0) / logged.length) : null,
         sets: inWeek.reduce((n, d) => n + d.sets_done, 0),
-        weekly_loss_kg: reviewCfg.get("goal", today).weekly_loss_kg,
+        weekly_loss_kg: cfg.get("goal", today).weekly_loss_kg,
         maintaining: !!progress.maintenance,
         owed: progress.stake.owed_inr > 0 ? money(progress.stake.owed_inr, person.currency) : null,
         partner: person.partner,
@@ -284,9 +283,10 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
         ...(progress.stake.owed_inr > 0 || thisWeek?.owed_inr ? { owed_this_week: money(thisWeek?.owed_inr ?? 0, person.currency), owed_unpaid_total: money(progress.stake.owed_inr, person.currency) } : {}),
         previous_reviews: progress.reviews.filter((r) => r.week_start < monday).slice(0, 2).map((r) => ({ week_start: r.week_start, verdict: r.verdict, change: r.change, diet_break: r.diet_break })),
       },
-      profileText(reviewCfg.get("profile", today), reviewCfg.get("goal", today), progress.maintenance, eveningTimes(reviewCfg, today), kitNow(reviewCfg, today), person),
+      profileText(cfg.get("profile", today), cfg.get("goal", today), progress.maintenance, eveningTimes(cfg, today), kitNow(cfg, today), person),
       person,
       weight,
+      cfg.get("voice", today).text,
     );
   } catch (error) {
     const failure = deps.coachFailure(error);
@@ -337,18 +337,18 @@ export async function reviewIfMissing(env: Env, deps: Deps): Promise<string> {
     db.prepare("SELECT 1 FROM skip WHERE date = ? AND thing = 'sunday'").bind(sunday),
     db.prepare("SELECT 1 FROM day WHERE weight_kg IS NOT NULL AND date >= ? AND date <= ? LIMIT 1").bind(monday, sunday),
   ]);
-  if (done.results.length) return "already reviewed";
-  if (skipped.results.length) return "skipped by them";
-  if (!weighed.results.length) return "nothing to review";
+  if (done.results.length) return say.progress.alreadyReviewed;
+  if (skipped.results.length) return say.progress.skippedByThem;
+  if (!weighed.results.length) return say.progress.nothingToReview;
   const failure = await writeWeekReview(env, deps, true);
   if (failure) throw new Error(failure.error);
-  return `written for the week of ${monday}`;
+  return say.progress.writtenForTheWeekOf(monday);
 }
 
 export function progressRoutes(deps: Deps) {
-  const app = new Hono<{ Bindings: Env }>();
+  const app = new Hono<{ Bindings: Env; Variables: Asked }>();
 
-  app.get("/progress", async (c) => c.json(await loadProgress(c.env.DB, deps.todayKey())));
+  app.get("/progress", async (c) => c.json(await loadProgress(c.env.DB, deps.todayKey(), c.get("cfg"))));
 
   app.put("/measurement/:date", async (c) => {
     const date = c.req.param("date");
@@ -357,14 +357,14 @@ export function progressRoutes(deps: Deps) {
     const neck = num(body.neck_cm, 25, 60);
     const hip = num(body.hip_cm, 60, 180);
     if (!DATE_RE.test(date) || waist === undefined || neck === undefined || hip === undefined) {
-      return c.json({ error: "Enter the measurements in centimetres." }, 400);
+      return c.json({ error: imperial() ? say.progress.enterTheMeasurementsInInches : say.progress.enterTheMeasurementsInCentimetres }, 400);
     }
     await c.env.DB.prepare(
       "INSERT INTO measurement (date, waist_cm, neck_cm, hip_cm) VALUES (?, ?, ?, ?) ON CONFLICT (date) DO UPDATE SET waist_cm = excluded.waist_cm, neck_cm = excluded.neck_cm, hip_cm = COALESCE(excluded.hip_cm, hip_cm)",
     )
       .bind(date, waist, neck, hip)
       .run();
-    return c.json(await loadProgress(c.env.DB, deps.todayKey()));
+    return c.json(await loadProgress(c.env.DB, deps.todayKey(), c.get("cfg")));
   });
 
   app.put("/benchmark/:date", async (c) => {
@@ -378,7 +378,7 @@ export function progressRoutes(deps: Deps) {
       run_min: num(b.run_min, 1, 600),
     };
     if (!DATE_RE.test(date) || Object.values(v).some((x) => x === undefined)) {
-      return c.json({ error: "One of the benchmark numbers is out of range." }, 400);
+      return c.json({ error: say.progress.oneOfTheBenchmarkNumbers }, 400);
     }
     await c.env.DB.prepare(
       `INSERT INTO benchmark (date, pushups, pullups, plank_sec, run_km, run_min) VALUES (?, ?, ?, ?, ?, ?)
@@ -387,7 +387,7 @@ export function progressRoutes(deps: Deps) {
     )
       .bind(date, v.pushups, v.pullups, v.plank_sec, v.run_km, v.run_min)
       .run();
-    return c.json(await loadProgress(c.env.DB, deps.todayKey()));
+    return c.json(await loadProgress(c.env.DB, deps.todayKey(), c.get("cfg")));
   });
 
   // Records that everything owed for a week so far has been paid, or removes that record.
@@ -395,9 +395,9 @@ export function progressRoutes(deps: Deps) {
   app.post("/stake/:week/settle", async (c) => {
     const week = c.req.param("week");
     const body = await c.req.json<{ paid?: boolean }>().catch(() => ({}) as { paid?: boolean });
-    const ledger = await loadLedger(c.env.DB, deps.todayKey(), await Config.load(c.env.DB));
+    const ledger = await loadLedger(c.env.DB, deps.todayKey(), c.get("cfg"));
     const row = ledger.weeks.find((w) => w.week_start === week);
-    if (!row) return c.json({ error: "Nothing is owed for that week." }, 404);
+    if (!row) return c.json({ error: say.progress.nothingIsOwedForThat }, 404);
     if (body.paid === false) {
       await c.env.DB.prepare("DELETE FROM stake_settlement WHERE week_start = ?").bind(week).run();
     } else {
@@ -407,13 +407,13 @@ export function progressRoutes(deps: Deps) {
         .bind(week, row.owed_inr)
         .run();
     }
-    return c.json(await loadProgress(c.env.DB, deps.todayKey()));
+    return c.json(await loadProgress(c.env.DB, deps.todayKey(), c.get("cfg")));
   });
 
   // Writes the Sunday review for the current week and sets next week's targets.
   app.post("/review", async (c) => {
     const failure = await writeWeekReview(c.env, deps);
-    return failure ? c.json({ error: failure.error }, failure.status) : c.json(await loadProgress(c.env.DB, deps.todayKey()));
+    return failure ? c.json({ error: failure.error }, failure.status) : c.json(await loadProgress(c.env.DB, deps.todayKey(), c.get("cfg")));
   });
 
   // One week as a card the person can share: how the days went, what the person trained, and any records.
@@ -421,12 +421,12 @@ export function progressRoutes(deps: Deps) {
     const today = deps.todayKey();
     const asked = c.req.query("week");
     if (asked !== undefined && (!validDate(asked) || weekStart(asked) !== asked || asked > today)) {
-      return c.json({ error: "week must be a Monday, not in the future" }, 400);
+      return c.json({ error: say.progress.weekMustBeAMonday }, 400);
     }
     const monday = asked ?? weekStart(today);
     const sunday = addDays(monday, 6);
     const db = c.env.DB;
-    const cfg = await Config.load(db);
+    const cfg = c.get("cfg");
     const program = cfg.get("program", today);
     const ledger = await loadLedger(db, today, cfg);
     const all = await loadWorkouts(db);
@@ -485,9 +485,9 @@ export function buildRecap(input: {
     volume_kg: lifted.reduce((n, w) => n + w.volume_kg, 0),
     watch_minutes: Math.round(watched.reduce((n, s) => n + (s.seconds ?? 0), 0) / 60),
     watch_km: Math.round(watched.reduce((n, s) => n + (s.distance_m ?? 0), 0) / 100) / 10,
-    weight_avg_kg: thisWeek == null ? null : Math.round(thisWeek * 10) / 10,
+    weight_avg_kg: thisWeek == null ? null : roundKg(thisWeek),
     /** This week's average against last week's. Null unless both weeks have a weigh-in. */
-    weight_change_kg: thisWeek == null || lastWeek == null ? null : Math.round((thisWeek - lastWeek) * 10) / 10,
+    weight_change_kg: thisWeek == null || lastWeek == null ? null : roundKg(thisWeek - lastWeek),
     records: recordEvents(workouts).filter((r) => r.date >= monday && r.date <= sunday),
     streak: input.streak,
   };

@@ -14,7 +14,7 @@ The app talks to a server that only you use. This makes it.
 
 - A computer with [Node.js](https://nodejs.org) 22.12 or newer and [Git](https://git-scm.com). Setup has been tried on a Mac. Linux should be the same. On Windows, which nobody has tried, type the commands in Git Bash.
 - A [Cloudflare](https://dash.cloudflare.com/sign-up) account.
-- The **Workers Paid** plan, $5 a month. Buy it before you start: at [dash.cloudflare.com](https://dash.cloudflare.com), open **Workers & Pages**, then **Plans**. Setup does not check. The server does a little more work per request than the free plan allows. It may run on the free plan for a while, but nobody has tested that, and Cloudflare can start refusing its requests.
+- The **Workers Paid** plan, $5 a month. Buy it before you start: at [dash.cloudflare.com](https://dash.cloudflare.com), open **Workers & Pages**, then **Plans**. Setup does not check. The server is made to stay inside what the free plan allows, but nobody has tried it on a free account yet. If you do, and Cloudflare starts refusing requests, this is what fixes it.
 - About ten minutes. Most of it is the first upload.
 
 An AI key is optional. See [Add the AI coach](./add-the-ai-coach.md).
@@ -38,13 +38,15 @@ An AI key is optional. See [Add the AI coach](./add-the-ai-coach.md).
    npm run setup
    ```
 
-3. Answer what it asks. It signs you in to Cloudflare in your browser, asks for a name for your server, and asks for a Claude API key. Press Enter to go without one.
+3. Answer what it asks. It signs you in to Cloudflare in your browser, asks for a name for your server, and asks for an [AI key](./add-the-ai-coach.md). Press Enter to go without one.
 
 4. If Cloudflare asks you to pick a `workers.dev` address, any free name will do. This happens once per account.
 
-5. At the end it prints a **server address** and an **app key**. Keep the window open and go on to [Install the app](./install-the-app.md).
+5. At the end it draws a **code**, with a **server address** and an **app key** under it. Keep the window open and go on to [Install the app](./install-the-app.md), which scans the code.
 
-The key is long and capital letters matter, so copy it to your phone instead of typing it. Use something only you can read, such as a password manager, or a note to yourself that you delete afterwards.
+**Don't take a picture of the code or share your screen while it shows.** The key is in it, and the key opens all of your data.
+
+No code? The window may be too narrow: make it wider and run `npm run new-key`. Or copy the two values to your phone with something only you can read, such as a password manager. The key is long and capital letters matter, so don't type it from sight.
 
 ## Good to know
 

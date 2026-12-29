@@ -7,6 +7,7 @@ import { fromKey } from "./dates";
 import type { Load } from "./load";
 import { ease, ms, tick, useReducedMotion } from "./motion";
 import { c, f } from "./theme";
+import { say } from "./text";
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -58,7 +59,7 @@ export function LoadNotice<T>({ state, onRetry, compact }: { state: Load<T>; onR
     <Tap style={u.notice} onPress={onRetry} accessibilityRole="button">
       <Text style={u.noticeText}>{state.error}</Text>
       <Text style={u.noticeHint}>
-        {state.status === "stale" ? "What you see is the last saved version. Tap to reload." : "Tap to try again."}
+        {state.status === "stale" ? say.ui.whatYouSeeIsThe : say.ui.tapToTryAgain}
       </Text>
     </Tap>
   );
@@ -112,7 +113,7 @@ export function WeekStrip(props: { week: Day["week"]; selected: string; onSelect
             style={u.weekDay}
             disabled={future}
             onPress={() => props.onSelect(d.date)}
-            accessibilityLabel={`${fromKey(d.date).toLocaleDateString(undefined, { weekday: "long" })}, ${d.status === "off" ? "day off" : d.status}`}
+            accessibilityLabel={say.ui.dateAndStatus({ date: fromKey(d.date).toLocaleDateString(undefined, { weekday: "long" }), status: d.status })}
           >
             <Text style={[u.weekLetter, on && u.weekLetterOn]}>
               {fromKey(d.date).toLocaleDateString(undefined, { weekday: "narrow" })}

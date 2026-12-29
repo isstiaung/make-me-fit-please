@@ -2,13 +2,16 @@ import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useCallback, useState, type ReactNode } from "react";
 import { Alert, Linking, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
-import { api, tryConnection, type ChecklistDef, type Equipment, type ReminderId, type Rules, type Settings } from "./api";
+import { api, tryConnection, type ChecklistDef, type Equipment, type ReminderId, type Rules, type StarterId, type Settings } from "./api";
 import { openAppSettings, setPhoneAlarm } from "./alarm";
 import { useDay } from "./DayContext";
 import { fromKey, shift, todayKey, toKey } from "./dates";
 import { EQUIPMENT_LIST, EQUIPMENT_NAME, loadLibrary } from "./exerciseLibrary";
 import { c, f } from "./theme";
 import { readPaste } from "./address";
+import { Scanner } from "./Scanner";
+import { ToldList, voiceShown, voiceToSave } from "./CoachSettings";
+import { STARTER_LIST } from "./starters";
 import { connect, connection } from "./connection";
 import { leaveServer } from "./leave";
 import { money } from "./money";
@@ -19,6 +22,8 @@ import { useLoad } from "./useLoad";
 import { closeDay, flush, outbox } from "./workoutSync";
 import type { SettingsSection } from "./nav";
 import { Icon, IconButton, LoadNotice, Notice, Tap, type IconName } from "./ui";
+import { bodyNumber, bodyWeight, heightText, readHeight, readWeight, weightText, weightUnit, weightWords } from "./units";
+import { say } from "./text";
 
 const day = (key: string) =>
   fromKey(key).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
@@ -26,85 +31,85 @@ const shortDay = (key: string) => fromKey(key).toLocaleDateString(undefined, { d
 const num = (v: string) => (v.trim() && !Number.isNaN(Number(v.replace(",", "."))) ? Number(v.replace(",", ".")) : NaN);
 const pad = (n: number) => String(n).padStart(2, "0");
 
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const WEEKDAYS = [say.common.sunday, say.common.monday, say.common.tuesday, say.common.wednesday, say.common.thursday, say.common.friday, say.common.saturday];
 
 const REMINDER_LABEL: Record<ReminderId, string> = {
-  wake: "Wake up and weigh in",
-  session: "Time to train (training days)",
-  whey: "Protein after training",
-  meal: "First meal",
-  check: "Protein and steps check",
-  window: "Last food of the day",
-  close: "Close the day",
-  sunday: "Sunday review (Sundays only)",
+  wake: say.settings.wakeUpAndWeighIn,
+  session: say.settings.timeToTrainTrainingDays,
+  whey: say.settings.proteinAfterTraining,
+  meal: say.settings.firstMeal,
+  check: say.settings.proteinAndStepsCheck,
+  window: say.settings.lastFoodOfTheDay,
+  close: say.common.closeTheDay,
+  sunday: say.settings.sundayReviewSundaysOnly,
 };
 
 const SECTIONS: { id: SettingsSection; title: string; icon: IconName; group: string; summary: (d: Settings) => string }[] = [
   {
     id: "away",
-    title: "Away",
+    title: say.settings.away,
     icon: "airplane",
-    group: "Your plan",
-    summary: (d) => (d.kit_now ? `Sessions fitted to ${kitWords(d.kit_now.has)}${d.kit_now.until ? ` until ${shortDate(d.kit_now.until)}` : ""}` : "Days off, and workouts for the kit you have"),
+    group: say.settings.yourPlan,
+    summary: (d) => (d.kit_now ? say.settings.sessionsFittedTo({ kit: kitWords(d.kit_now.has), until: d.kit_now.until && shortDate(d.kit_now.until) }) : say.settings.daysOffAndWorkoutsFor),
   },
   {
     id: "targets",
-    title: "Daily targets",
+    title: say.settings.dailyTargets,
     icon: "target",
-    group: "Your plan",
-    summary: (d) => `${d.targets.kcal.toLocaleString()} kcal, ${d.targets.protein_g}g protein, ${d.targets.steps.toLocaleString()} steps`,
+    group: say.settings.yourPlan,
+    summary: (d) => say.settings.kcalGProteinSteps({ kcal: d.targets.kcal, proteinG: d.targets.protein_g, steps: d.targets.steps }),
   },
-  { id: "goal", title: "Goal", icon: "flag-checkered", group: "Your plan", summary: (d) => (d.goal.weight_kg == null ? "Not set" : `${d.goal.weight_kg} kg${d.goal.body_fat_pct != null ? ` and ${d.goal.body_fat_pct}% body fat` : ""}${d.goal.date ? ` by ${shortDay(d.goal.date)}` : ""}`) },
+  { id: "goal", title: say.settings.goal, icon: "flag-checkered", group: say.settings.yourPlan, summary: (d) => (d.goal.weight_kg == null ? say.settings.notSet : say.settings.goalInShort({ weight: weightWords(d.goal.weight_kg), bodyFat: d.goal.body_fat_pct, date: d.goal.date && shortDay(d.goal.date) })) },
   {
     id: "program",
-    title: "Program and maintenance",
+    title: say.settings.programAndMaintenance,
     icon: "calendar-start",
-    group: "Your plan",
+    group: say.settings.yourPlan,
     summary: (d) =>
       d.maintenance
-        ? `Maintaining ${d.maintenance.low_kg.toFixed(1)} to ${d.maintenance.high_kg.toFixed(1)} kg`
+        ? say.settings.maintainingTo({ low: bodyNumber(d.maintenance.low_kg), high: bodyWeight(d.maintenance.high_kg) })
         : d.program_started
-          ? `Started ${shortDay(d.program.start)}, losing weight`
-          : `Starts ${shortDay(d.program.start)}`,
+          ? say.settings.startedLosingWeight(shortDay(d.program.start))
+          : say.settings.starts(shortDay(d.program.start)),
   },
   {
     id: "training",
-    title: "Training plan",
+    title: say.settings.trainingPlan,
     icon: "dumbbell",
-    group: "Your plan",
+    group: say.settings.yourPlan,
     summary: (d) =>
-      `${d.training.order.length} sessions in order, on ${d.training.days.map((n) => WEEKDAYS[n].slice(0, 3)).join(", ")}`,
+      !d.training.order.length ? say.settings.nothingPlannedPutYourRoutines : say.settings.sessionsInOrderOn({ order: d.training.order.length, days: d.training.days.map((n) => WEEKDAYS[n].slice(0, 3)).join(", ") }),
   },
-  { id: "checklist", title: "Protein checklist", icon: "food-drumstick-outline", group: "Your day", summary: (d) => `${d.checklist.length} items you tick on the Eat tab` },
-  { id: "habits", title: "Daily habits", icon: "checkbox-marked-circle-outline", group: "Your day", summary: (d) => `${d.habits.length} habits you tick on Home` },
+  { id: "checklist", title: say.settings.proteinChecklist, icon: "food-drumstick-outline", group: say.settings.yourDay, summary: (d) => say.settings.itemsYouTickOnThe(d.checklist.length) },
+  { id: "habits", title: say.settings.dailyHabits, icon: "checkbox-marked-circle-outline", group: say.settings.yourDay, summary: (d) => say.settings.habitsYouTickOnHome(d.habits.length) },
   {
     id: "supplements",
-    title: "Supplements",
+    title: say.common.supplements,
     icon: "pill",
-    group: "Your day",
-    summary: (d) => `${d.supplements.items.length} taken at ${d.supplements.moments.length} moments of the day`,
+    group: say.settings.yourDay,
+    summary: (d) => say.settings.takenAtMomentsOfThe({ items: d.supplements.items.length, moments: d.supplements.moments.length }),
   },
   {
     id: "reminders",
-    title: "Reminders and alarm",
+    title: say.settings.remindersAndAlarm,
     icon: "bell-outline",
-    group: "Your day",
+    group: say.settings.yourDay,
     summary: (d) => {
       const on = Object.values(d.reminders).filter((r) => r.enabled).length;
-      return `${on} on. Wake-up at ${pad(d.reminders.wake.hour)}:${pad(d.reminders.wake.minute)}${d.evening_since ? ", training in the evening" : ""}`;
+      return say.settings.onWakeUpAt({ on, hour: pad(d.reminders.wake.hour), minute: pad(d.reminders.wake.minute), eveningSince: d.evening_since });
     },
   },
-  { id: "coach", title: "What the coach knows", icon: "account-voice", group: "Coach and rules", summary: () => "You, your equipment, food, schedule and anything temporary" },
+  { id: "coach", title: say.settings.whatTheCoachKnows, icon: "account-voice", group: say.settings.coachAndRules, summary: (d) => say.settings.youYourEquipmentFoodAnd(d.voice?.text) },
   {
     id: "rules",
-    title: "Rules and stake",
+    title: say.settings.rulesAndStake,
     icon: "scale-balance",
-    group: "Coach and rules",
-    summary: (d) => (d.rules.stake_second_miss_inr > 0 ? `Second miss ${money(d.rules.stake_second_miss_inr, d.person?.currency)}, at most ${money(d.rules.stake_weekly_cap_inr, d.person?.currency)} a week` : "What a day needs. No fines"),
+    group: say.settings.coachAndRules,
+    summary: (d) => (d.rules.stake_second_miss_inr > 0 ? say.settings.secondMissAtMostA({ stakeSecondMissInr: money(d.rules.stake_second_miss_inr, d.person?.currency), stakeWeeklyCapInr: money(d.rules.stake_weekly_cap_inr, d.person?.currency) }) : say.settings.whatADayNeedsNo),
   },
-  { id: "person", title: "About you", icon: "account-outline", group: "You and your server", summary: (d) => [d.person?.name || "No name", d.person?.time_zone?.replace(/_/g, " "), d.person?.partner && `partner ${d.person.partner}`].filter(Boolean).join(", ") },
-  { id: "server", title: "Server", icon: "server-network", group: "You and your server", summary: () => connection()?.url.replace(/^https?:\/\//, "") ?? "" },
-  { id: "backup", title: "Backup", icon: "cloud-download-outline", group: "Your data", summary: () => "A weekly copy, and export everything as one file" },
+  { id: "person", title: say.settings.aboutYou, icon: "account-outline", group: say.settings.youAndYourServer, summary: (d) => [d.person?.name || say.settings.noName, d.person?.time_zone?.replace(/_/g, " "), d.person?.partner && say.settings.partner(d.person.partner)].filter(Boolean).join(", ") },
+  { id: "server", title: say.settings.server, icon: "server-network", group: say.settings.youAndYourServer, summary: () => connection()?.url.replace(/^https?:\/\//, "") ?? "" },
+  { id: "backup", title: say.settings.backup, icon: "cloud-download-outline", group: say.settings.yourData, summary: () => say.settings.aWeeklyCopyAndExport },
 ];
 
 /**
@@ -145,11 +150,11 @@ export function SettingsScreen(props: {
     {/* Keyed by page, so each one opens at its top. */}
     <ScrollView key={section ?? "list"} contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
       <View style={s.header}>
-        {current && <IconButton name="arrow-left" label="Back to Settings" onPress={onBack} />}
+        {current && <IconButton name="arrow-left" label={say.settings.backToSettings} onPress={onBack} />}
         <Text style={[s.h1, current && s.h1Page]} numberOfLines={2}>
-          {current?.title ?? "Settings"}
+          {current?.title ?? say.settings.settings}
         </Text>
-        {!current && <IconButton name="close" label="Close settings" onPress={onClose} />}
+        {!current && <IconButton name="close" label={say.settings.closeSettings} onPress={onClose} />}
       </View>
       {!data && <LoadNotice state={state} onRetry={loadSettings} />}
       {!current && (data || state.status === "failed") && <SectionList data={data} open={openSection} />}
@@ -161,7 +166,7 @@ export function SettingsScreen(props: {
           data={data}
           onChange={async (on) => {
             const ok = await run(() => api.setEvening(on));
-            setSaved(ok ? (on ? "Evening training is on. Your reminders have moved." : "Back to mornings. Your reminders are where they were.") : null);
+            setSaved(ok ? (on ? say.settings.eveningTrainingIsOnYour : say.settings.backToMorningsYourReminders) : null);
             if (!ok) return;
             await reload();
             await refreshReminders();
@@ -170,17 +175,19 @@ export function SettingsScreen(props: {
       )}
       {data && section === "reminders" && <RemindersCard key={`reminders-${JSON.stringify(data.reminders)}`} data={data} save={save} />}
       {data && section === "coach" && <ProfileCard key={`profile-${JSON.stringify(data.profile)}`} data={data} save={save} />}
+      {data?.voice && section === "coach" && <VoiceCard key={`voice-${data.voice.text}`} data={data} save={save} />}
+      {data?.voice && section === "coach" && <ToldCard />}
       {data && section === "checklist" && <ChecklistCard key={`checklist-${JSON.stringify(data.checklist_pending ?? data.checklist)}`} data={data} save={save} />}
       {data && section === "supplements" && (
         <SupplementsSettings
           key={`supplements-${JSON.stringify(data.supplements)}`}
           data={data}
-          onSave={(value) => save("supplements", value, "Supplements saved. Reminders follow the new times.")}
+          onSave={(value) => save("supplements", value, say.settings.supplementsSavedRemindersFollowThe)}
         />
       )}
       {data && section === "habits" && <HabitsCard key={`habits-${JSON.stringify(data.habits)}`} data={data} save={save} />}
       {data && section === "rules" && (
-        <RulesCard key={`rules-${data.rules_pending?.from ?? "current"}`} data={data} save={save} onCancel={() => run(api.cancelRuleChange)} />
+        <RulesCard key={say.settings.rules(data.rules_pending?.from)} data={data} save={save} onCancel={() => run(api.cancelRuleChange)} />
       )}
       {data && section === "program" && (
         <>
@@ -190,7 +197,7 @@ export function SettingsScreen(props: {
             save={save}
             onRestart={async (start) => {
               const ok = await run(() => api.restart(start));
-              setSaved(ok ? `Counting starts again on ${day(start)}.` : null);
+              setSaved(ok ? say.settings.countingStartsAgainOn(day(start)) : null);
               if (ok) await reload();
             }}
           />
@@ -199,7 +206,7 @@ export function SettingsScreen(props: {
               data={data}
               onChange={async (on) => {
                 const ok = await run(() => api.setMaintenance(on));
-                setSaved(ok ? (on ? "Maintenance started. Calories change tomorrow." : "Back to losing weight. Calories change tomorrow.") : null);
+                setSaved(ok ? (on ? say.settings.maintenanceStartedCaloriesChangeTomorrow : say.settings.backToLosingWeightCalories) : null);
                 if (ok) await reload();
               }}
             />
@@ -215,37 +222,47 @@ export function SettingsScreen(props: {
               await closeDay(date, off ? "off" : null);
               return api.settings();
             });
-            setSaved(ok ? (off ? "Marked as a day off." : "No longer a day off.") : null);
+            setSaved(ok ? (off ? say.settings.markedAsADayOff : say.settings.noLongerADayOff) : null);
             // Also after a refusal, so the page shows what is really marked.
             await reload();
             if (ok) await refreshReminders();
           }}
           onKit={async (body) => {
             const ok = await run(() => api.setKitNow(body));
-            setSaved(ok ? (body.on ? "Your sessions are fitted to what you have. The coach knows too." : "Back to your usual kit.") : null);
+            setSaved(ok ? (body.on ? say.settings.yourSessionsAreFittedTo : say.settings.backToYourUsualKit) : null);
             if (!ok) return;
             // Today's plan and what fits where have both changed.
             await Promise.all([reload(), loadLibrary(true)]);
           }}
         />
       )}
-      {data && section === "training" && <TrainingCard key={`training-${JSON.stringify(data.training.days)}`} data={data} save={save} />}
+      {data && section === "training" && <TrainingCard key={`training-${JSON.stringify([data.training.days, data.training.order])}`} data={data} save={save} />}
+      {data?.voice && section === "training" && (
+        <StarterCard
+          key={`starter-${JSON.stringify(data.training.order)}`}
+          onChoose={async (plan, title) => {
+            const ok = await run(() => api.chooseStarter(plan));
+            setSaved(ok ? say.settings.yourPlanIsNowToday(title) : null);
+            if (ok) await reload();
+          }}
+        />
+      )}
       {section === "backup" && <BackupCard />}
       {data?.person && section === "person" && <PersonCard key={`person-${JSON.stringify(data.person)}`} data={data} save={save} />}
       {section === "server" && (
         <ServerCard
           settings={data}
           onNewKey={async () => {
-            setSaved("This phone now uses the new key.");
+            setSaved(say.settings.thisPhoneNowUsesThe);
             await Promise.all([loadSettings(), reload(), refreshReminders(), flush()]);
           }}
         />
       )}
     </ScrollView>
     {/* Down here it is seen from any part of a long form, and nothing in the form moves. */}
-    {data && error && <Notice text={error} hint="What you see is the last saved version. Tap to reload." onPress={loadSettings} />}
+    {data && error && <Notice text={error} hint={say.settings.whatYouSeeIsThe} onPress={loadSettings} />}
     {saved && !error && (
-      <Tap style={s.savedBar} onPress={() => setNote(null)} accessibilityLiveRegion="polite" accessibilityHint="Dismisses this message">
+      <Tap style={s.savedBar} onPress={() => setNote(null)} accessibilityLiveRegion="polite" accessibilityHint={say.settings.dismissesThisMessage}>
         <Text style={s.saved}>{saved}</Text>
       </Tap>
     )}
@@ -270,7 +287,7 @@ function SectionList({ data, open }: { data: Settings | null; open: (section: Se
                 <View style={s.flex}>
                   <Text style={s.sectionTitle}>{x.title}</Text>
                   <Text style={s.dim} numberOfLines={2}>
-                    {data ? x.summary(data) : "Its address and this phone's key"}
+                    {data ? x.summary(data) : say.settings.itsAddressAndThisPhones}
                   </Text>
                 </View>
                 <Icon name="chevron-right" size={20} color={c.dim} />
@@ -296,14 +313,14 @@ function Card(props: { title: string; hint?: string; children: ReactNode; onSave
       {props.onSave && (
         // The label stays while it saves, so the button keeps its size.
         <Tap style={[s.button, saving.busy && s.buttonOff]} disabled={saving.busy} accessibilityState={{ busy: saving.busy }} onPress={() => saving.run(async () => void (await props.onSave!()))}>
-          <Text style={s.buttonText}>{props.saveLabel ?? "Save"}</Text>
+          <Text style={s.buttonText}>{props.saveLabel ?? say.common.save}</Text>
         </Tap>
       )}
     </View>
   );
 }
 
-function Num(props: { label: string; value: string; onChange: (v: string) => void; unit?: string }) {
+function Num(props: { label: string; value: string; onChange: (v: string) => void; unit?: string; words?: boolean }) {
   return (
     <View style={s.field}>
       <Text style={s.dim}>{props.label}</Text>
@@ -313,7 +330,7 @@ function Num(props: { label: string; value: string; onChange: (v: string) => voi
         onChangeText={props.onChange}
         placeholder={props.unit}
         placeholderTextColor={c.dim}
-        keyboardType="decimal-pad"
+        keyboardType={props.words ? "default" : "decimal-pad"}
       />
     </View>
   );
@@ -328,22 +345,21 @@ function Targets({ data, save }: CardProps) {
   });
   return (
     <Card
-      title="Daily targets"
-      hint="The coach adjusts these every Sunday. A change you make here starts tomorrow, because today is judged against today's targets."
-      onSave={() => save("targets", { kcal: num(v.kcal), protein_g: num(v.protein_g), steps: num(v.steps) }, `Targets saved. They start on ${day(data.next_day)}.`)}
+      title={say.settings.dailyTargets}
+      hint={say.settings.theCoachAdjustsTheseEvery}
+      onSave={() => save("targets", { kcal: num(v.kcal), protein_g: num(v.protein_g), steps: num(v.steps) }, say.settings.targetsSavedTheyStartOn(day(data.next_day)))}
     >
       <View style={s.row}>
-        <Num label="Calories" value={v.kcal} onChange={(kcal) => setV({ ...v, kcal })} unit="kcal" />
-        <Num label="Protein" value={v.protein_g} onChange={(protein_g) => setV({ ...v, protein_g })} unit="g" />
-        <Num label="Steps" value={v.steps} onChange={(steps) => setV({ ...v, steps })} />
+        <Num label={say.common.calories} value={v.kcal} onChange={(kcal) => setV({ ...v, kcal })} unit={say.settings.kcal} />
+        <Num label={say.common.protein} value={v.protein_g} onChange={(protein_g) => setV({ ...v, protein_g })} unit={say.settings.g} />
+        <Num label={say.common.steps} value={v.steps} onChange={(steps) => setV({ ...v, steps })} />
       </View>
       {data.targets_pending ? (
         <Text style={s.dim}>
-          Today: {data.targets.kcal.toLocaleString()} kcal, {data.targets.protein_g}g protein, {data.targets.steps.toLocaleString()} steps. The
-          numbers above start on {day(data.targets_pending.effective_from)}.
+          {say.settings.todayKcalGProteinSteps({ kcal: data.targets.kcal, proteinG: data.targets.protein_g, steps: data.targets.steps, effectiveFrom: day(data.targets_pending.effective_from) })}
         </Text>
       ) : (
-        data.targets.reason && <Text style={s.dim}>Last change: {data.targets.reason}</Text>
+        data.targets.reason && <Text style={s.dim}>{say.settings.lastChange(data.targets.reason)}</Text>
       )}
     </Card>
   );
@@ -354,8 +370,10 @@ const optional = (text: string) => (text.trim() ? num(text) : null);
 
 function PersonCard({ data, save }: CardProps) {
   const p = data.person;
-  const [v, setV] = useState({ ...p, height_cm: String(p.height_cm ?? ""), birth_year: String(p.birth_year ?? "") });
+  const [v, setV] = useState({ ...p, units: p.units ?? "metric", height_cm: heightText(p.height_cm), birth_year: String(p.birth_year ?? "") });
   const set = (k: keyof typeof v) => (value: string) => setV({ ...v, [k]: value });
+  /** The height in the box, or exactly as it was if nobody changed it: feet and inches are shown rounded. */
+  const height = () => (v.height_cm === heightText(p.height_cm, v.units) ? p.height_cm : readHeight(v.height_cm, v.units));
   const words = (label: string, key: "name" | "time_zone" | "currency" | "partner" | "paid_to", placeholder: string, capitals: "words" | "none" | "characters" = "words") => (
     <View style={s.field}>
       <Text style={s.label}>{label}</Text>
@@ -364,35 +382,54 @@ function PersonCard({ data, save }: CardProps) {
   );
   return (
     <Card
-      title="About you"
-      hint="Kept on your own server. Your birth year and height make the calorie sums closer, and your height and sex the body-fat estimate."
+      title={say.settings.aboutYou}
+      hint={say.settings.keptOnYourOwnServer}
       onSave={() =>
-        save(
+        v.height_cm.trim() && height() == null
+          ? Alert.alert(say.settings.checkTheHeight, say.settings.writeItLike57)
+          : save(
           "person",
-          { ...v, height_cm: optional(v.height_cm), birth_year: optional(v.birth_year), currency: v.currency.trim().toUpperCase(), time_zone: v.time_zone.trim() },
-          "Saved.",
+          { ...v, height_cm: height(), birth_year: optional(v.birth_year), currency: v.currency.trim().toUpperCase(), time_zone: v.time_zone.trim() },
+          say.settings.saved,
         )
       }
     >
-      {words("Name", "name", "Your name")}
+      {words(say.common.name, "name", say.settings.yourName)}
       <View style={s.row}>
-        <Num label="Height" value={v.height_cm} onChange={set("height_cm")} unit="cm" />
-        <Num label="Year of birth" value={v.birth_year} onChange={set("birth_year")} />
+        <Num label={say.settings.height} value={v.height_cm} onChange={set("height_cm")} unit={v.units === "imperial" ? "5'7\"" : "cm"} words={v.units === "imperial"} />
+        <Num label={say.settings.yearOfBirth} value={v.birth_year} onChange={set("birth_year")} />
       </View>
-      <Text style={s.label}>Sex, for the formulas</Text>
+      <Text style={s.label}>{say.settings.weightsAndLengths}</Text>
       <View style={s.chips}>
-        {([["female", "Female"], ["male", "Male"], [null, "Rather not say"]] as const).map(([id, label]) => (
+        {([["metric", say.settings.kilogramsCentimetres], ["imperial", say.settings.poundsInches]] as const).map(([id, label]) => (
+          <Tap
+            key={id}
+            style={[s.chip, v.units === id && s.chipOn]}
+            onPress={() => {
+              // The height in the box is said again in the new units; nothing else here has any.
+              setV({ ...v, units: id, height_cm: heightText(height(), id) });
+            }}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: v.units === id }}
+          >
+            <Text style={[s.chipText, v.units === id && s.chipTextOn]}>{label}</Text>
+          </Tap>
+        ))}
+      </View>
+      <Text style={s.label}>{say.settings.sexForTheFormulas}</Text>
+      <View style={s.chips}>
+        {([["female", say.settings.female], ["male", say.settings.male], [null, say.settings.ratherNotSay]] as const).map(([id, label]) => (
           <Tap key={label} style={[s.chip, v.sex === id && s.chipOn]} onPress={() => setV({ ...v, sex: id })} accessibilityRole="radio" accessibilityState={{ checked: v.sex === id }}>
             <Text style={[s.chipText, v.sex === id && s.chipTextOn]}>{label}</Text>
           </Tap>
         ))}
       </View>
-      {words("Time zone", "time_zone", "Europe/London", "none")}
-      <Text style={s.dim}>Your days start and end at midnight here, wherever your phone is.</Text>
-      {words("Currency", "currency", "USD", "characters")}
-      {words("Partner", "partner", "Nobody")}
-      <Text style={s.dim}>Someone who follows your progress. With a name here you can send them your day and your week. Their private page is made with npm run partner on your computer.</Text>
-      {words("Fines are paid to", "paid_to", "A person, a charity, a jar")}
+      {words(say.settings.timeZone, "time_zone", say.settings.europeLondon, "none")}
+      <Text style={s.dim}>{say.settings.yourDaysStartAndEnd}</Text>
+      {words(say.settings.currency, "currency", "USD", "characters")}
+      {words(say.settings.partner2, "partner", say.settings.nobody)}
+      <Text style={s.dim}>{say.settings.someoneWhoFollowsYourProgress}</Text>
+      {words(say.settings.finesArePaidTo, "paid_to", say.settings.aPersonACharityA)}
     </Card>
   );
 }
@@ -400,18 +437,20 @@ function PersonCard({ data, save }: CardProps) {
 function ServerCard({ settings, onNewKey }: { settings: Settings | null; onNewKey: () => Promise<void> }) {
   const leave = () => {
     const waiting = outbox.get().entries.length;
-    const lost = waiting ? ` ${waiting} workout ${waiting === 1 ? "change has" : "changes have"} not reached your server yet and will be lost. To keep ${waiting === 1 ? "it" : "them"}, open the app with a connection first.` : "";
-    Alert.alert("Connect to a different server?", `This phone forgets the address and the key, and asks for new ones. Nothing on your server changes. Progress photos stay on this phone.${lost}`, [
-      { text: "Cancel", style: "cancel" },
-      { text: waiting ? `Forget it and lose ${waiting}` : "Forget this server", style: "destructive", onPress: () => void leaveServer() },
+    const lost = waiting ? say.settings.workoutNotReachedYourServer(waiting) : "";
+    Alert.alert(say.settings.connectToADifferentServer, say.settings.thisPhoneForgetsTheAddress(lost), [
+      { text: say.common.cancel, style: "cancel" },
+      { text: waiting ? say.settings.forgetItAndLose(waiting) : say.settings.forgetThisServer, style: "destructive", onPress: () => void leaveServer() },
     ]);
   };
   const [key, setKey] = useState<string | null>(null);
   const { busy, error, run } = useAction();
   // Same server, so the changes still waiting on this phone are kept and sent with the new key.
-  const saveKey = () =>
+  const [scanning, setScanning] = useState(false);
+  // The address stays the one in use: a code may name the same server another way.
+  const saveKey = (fresh = key!.trim()) =>
     run(async () => {
-      const to = { url: connection()!.url, key: key!.trim() };
+      const to = { url: connection()!.url, key: fresh };
       const problem = await tryConnection(to);
       if (problem) throw new Error(problem);
       connect(to);
@@ -421,82 +460,98 @@ function ServerCard({ settings, onNewKey }: { settings: Settings | null; onNewKe
   const updates = useUpdates();
   return (
     <>
-    <Card title="Server" hint={connection()?.url}>
-      {settings && <Text style={s.body}>{settings.coach === false ? "No AI key is set up, so there is no morning note and food is typed in by hand. Add one with npm run ai-key on your computer." : "The AI coach is on."}</Text>}
+    <Card title={say.settings.server} hint={connection()?.url}>
+      {settings && <Text style={s.body}>{settings.coach === false ? say.settings.noAiKeyIsSet : say.settings.theAiCoachIsOn}</Text>}
       {key == null ? (
         <Tap style={s.ghost} onPress={() => setKey("")}>
-          <Text style={s.ghostText}>Enter a new key</Text>
+          <Text style={s.ghostText}>{say.settings.enterANewKey}</Text>
         </Tap>
       ) : (
         <>
+          <Tap style={s.ghost} onPress={() => setScanning(true)} disabled={busy}>
+            <Text style={s.ghostText}>{say.settings.scanTheCode}</Text>
+          </Tap>
+          {scanning && (
+            <Scanner
+              onClose={() => setScanning(false)}
+              onRead={(found) => {
+                setScanning(false);
+                setKey(found.key);
+                void saveKey(found.key);
+              }}
+            />
+          )}
           <TextInput
             style={s.input}
             value={key}
             onChangeText={(text) => setKey(readPaste(text)?.key ?? text)}
-            placeholder="The new app key"
+            placeholder={say.settings.theNewAppKey}
             placeholderTextColor={c.dim}
             autoCapitalize="none"
             autoCorrect={false}
-            accessibilityLabel="New app key"
+            accessibilityLabel={say.settings.newAppKey}
           />
-          <Tap style={[s.button, (busy || key.trim().length < 8) && s.buttonOff]} onPress={saveKey} disabled={busy || key.trim().length < 8}>
-            <Text style={s.buttonText}>{busy ? "Checking the key" : "Use this key"}</Text>
+          <Tap style={[s.button, (busy || key.trim().length < 8) && s.buttonOff]} onPress={() => saveKey()} disabled={busy || key.trim().length < 8}>
+            <Text style={s.buttonText}>{busy ? say.settings.checkingTheKey : say.settings.useThisKey}</Text>
           </Tap>
           <Tap style={s.ghost} onPress={() => setKey(null)} disabled={busy}>
-            <Text style={s.ghostText}>Keep the old key</Text>
+            <Text style={s.ghostText}>{say.settings.keepTheOldKey}</Text>
           </Tap>
           {error && <Text style={s.errorText}>{error}</Text>}
         </>
       )}
       <Tap style={s.ghost} onPress={leave}>
-        <Text style={s.ghostText}>Connect to a different server</Text>
+        <Text style={s.ghostText}>{say.common.connectToADifferentServer}</Text>
       </Tap>
     </Card>
-    <Card title="This app" hint={`Version ${VERSION}`}>
+    <Card title={say.settings.thisApp} hint={say.settings.version(VERSION)}>
       {updates.available ? (
         <>
-          <Text style={s.body}>Version {updates.available.replace(/^v/, "")} is out. Update your server first with npm run update, then the app.</Text>
+          <Text style={s.body}>{say.settings.versionIsOutUpdateYour(updates.available.replace(/^v/, ""))}</Text>
           <Tap style={s.button} onPress={() => Linking.openURL(RELEASES)}>
-            <Text style={s.buttonText}>See what is new</Text>
+            <Text style={s.buttonText}>{say.settings.seeWhatIsNew}</Text>
           </Tap>
         </>
       ) : (
-        <Text style={s.dim}>{updates.on ? "You will see a line here when a newer version is out. The app asks GitHub once a day and sends nothing about you." : "The app does not look for new versions."}</Text>
+        <Text style={s.dim}>{updates.on ? say.settings.youWillSeeALine : say.settings.theAppDoesNotLook}</Text>
       )}
       <Tap style={s.ghost} onPress={() => updates.setOn(!updates.on)}>
-        <Text style={s.ghostText}>{updates.on ? "Stop looking for updates" : "Look for updates"}</Text>
+        <Text style={s.ghostText}>{updates.on ? say.settings.stopLookingForUpdates : say.settings.lookForUpdates}</Text>
       </Tap>
     </Card>
     </>
   );
 }
 
+/** A weight as typed, or as it was if nobody changed it: pounds are shown rounded. */
+const kept = (text: string, was: number | null): number | null => (text === weightText(was) ? was : readWeight(text));
+
 function GoalCard({ data, save }: CardProps) {
   const [v, setV] = useState({
-    weight_kg: String(data.goal.weight_kg ?? ""),
+    weight_kg: weightText(data.goal.weight_kg),
     body_fat_pct: String(data.goal.body_fat_pct ?? ""),
-    weekly_loss_kg: String(data.goal.weekly_loss_kg),
+    weekly_loss_kg: weightText(data.goal.weekly_loss_kg),
     date: data.goal.date ?? "",
   });
   return (
     <Card
-      title="Goal"
-      hint="Body fat and the date can be left empty."
+      title={say.settings.goal}
+      hint={say.settings.bodyFatAndTheDate}
       onSave={() =>
         save(
           "goal",
-          { weight_kg: optional(v.weight_kg), body_fat_pct: optional(v.body_fat_pct), weekly_loss_kg: num(v.weekly_loss_kg), date: v.date.trim() || null },
-          "Goal saved. The coach uses it from the next brief.",
+          { weight_kg: kept(v.weight_kg, data.goal.weight_kg), body_fat_pct: optional(v.body_fat_pct), weekly_loss_kg: kept(v.weekly_loss_kg, data.goal.weekly_loss_kg) ?? 0, date: v.date.trim() || null },
+          say.settings.goalSavedTheCoachUses,
         )
       }
     >
       <View style={s.row}>
-        <Num label="Weight" value={v.weight_kg} onChange={(weight_kg) => setV({ ...v, weight_kg })} unit="kg" />
-        <Num label="Body fat" value={v.body_fat_pct} onChange={(body_fat_pct) => setV({ ...v, body_fat_pct })} unit="%" />
-        <Num label="Loss a week" value={v.weekly_loss_kg} onChange={(weekly_loss_kg) => setV({ ...v, weekly_loss_kg })} unit="kg" />
+        <Num label={say.common.weight} value={v.weight_kg} onChange={(weight_kg) => setV({ ...v, weight_kg })} unit={weightUnit()} />
+        <Num label={say.settings.bodyFat} value={v.body_fat_pct} onChange={(body_fat_pct) => setV({ ...v, body_fat_pct })} unit="%" />
+        <Num label={say.settings.lossAWeek} value={v.weekly_loss_kg} onChange={(weekly_loss_kg) => setV({ ...v, weekly_loss_kg })} unit={weightUnit()} />
       </View>
       <View style={s.field}>
-        <Text style={s.dim}>By (year-month-day), if you have a date in mind</Text>
+        <Text style={s.dim}>{say.settings.byYearMonthDayIf}</Text>
         <TextInput style={s.input} value={v.date} onChangeText={(date) => setV({ ...v, date })} placeholder="2027-04-30" placeholderTextColor={c.dim} />
       </View>
     </Card>
@@ -512,17 +567,17 @@ function EveningCard({ data, onChange }: { data: Settings; onChange: (on: boolea
   const t = data.evening_times;
   return (
     <Card
-      title="Evening training"
+      title={say.settings.eveningTraining}
       hint={
         on
-          ? `On since ${day(data.evening_since!)}. You wake at ${hhmm(data.reminders.wake)} and train at ${hhmm(data.reminders.session)}. Switching it off puts your morning times back.`
-          : `For when you are sleeping under seven hours. The wake-up moves to ${hhmm(t.wake)}, a reminder to train comes at ${hhmm(t.session)}, and your protein and supplements after training move to ${hhmm(t.after)}. The coach plans around it.`
+          ? say.settings.onSinceYouWakeAt({ since: day(data.evening_since!), wake: hhmm(data.reminders.wake), train: hhmm(data.reminders.session) })
+          : say.settings.forWhenYouAreSleeping({ wake: hhmm(t.wake), train: hhmm(t.session), protein: hhmm(t.after) })
       }
     >
       <Tap style={on ? s.ghost : s.button} disabled={busy} onPress={() => run(() => onChange(!on))}>
-        <Text style={on ? s.ghostText : s.buttonText}>{busy ? "Moving your reminders" : on ? "Go back to mornings" : "Train in the evening"}</Text>
+        <Text style={on ? s.ghostText : s.buttonText}>{busy ? say.settings.movingYourReminders : on ? say.settings.goBackToMornings : say.settings.trainInTheEvening}</Text>
       </Tap>
-      <Text style={s.dim}>An alarm you set in the Clock app does not move with it. Change that one there too.</Text>
+      <Text style={s.dim}>{say.settings.anAlarmYouSetIn}</Text>
     </Card>
   );
 }
@@ -530,7 +585,7 @@ function EveningCard({ data, onChange }: { data: Settings; onChange: (on: boolea
 /** "no equipment" or "dumbbells and a band", for a sentence. */
 const kitWords = (has: Equipment[]) => {
   const list = has.map((x) => EQUIPMENT_NAME[x].toLowerCase());
-  return list.length === 0 ? "no equipment" : list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+  return list.length === 0 ? say.settings.noEquipment : list.length === 1 ? list[0] : say.settings.lastTwoOfAList({ before: list.slice(0, -1).join(", "), last: list[list.length - 1] });
 };
 
 /** "Sun 3 Jan" */
@@ -567,8 +622,8 @@ function DaysOffCard({ today, onMark }: { today: string; onMark: (date: string, 
   const used = (month: string) => away.days_off.filter((d) => d.startsWith(month)).length;
   return (
     <Card
-      title="Days off"
-      hint="For a day you cannot do any of it, like a long drive. A day off expects nothing: no weigh-in, no food log, no training. It is not a miss, your streak waits where it was, and the phone stays quiet that day. Tap a day to mark it, and again to undo it."
+      title={say.settings.daysOff}
+      hint={say.settings.forADayYouCannot}
     >
       <View style={s.chips}>
         {days.map((d) => {
@@ -583,21 +638,21 @@ function DaysOffCard({ today, onMark }: { today: string; onMark: (date: string, 
               onPress={() => run(() => onMark(d, !off))}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: off, disabled: kept || full }}
-              accessibilityLabel={`${shortDate(d)}${off ? ", day off" : kept ? ", already kept" : ""}`}
+              accessibilityLabel={say.settings.dayAndWhatItIs({ day: shortDate(d), off, kept })}
             >
-              <Text style={[s.chipSmall, off && s.chipTextOn]}>{d === today ? "Today" : d === shift(today, -1) ? "Yesterday" : fromKey(d).toLocaleDateString(undefined, { weekday: "short" })}</Text>
-              <Text style={[s.chipText, off && s.chipTextOn]}>{kept ? "Kept" : fromKey(d).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</Text>
+              <Text style={[s.chipSmall, off && s.chipTextOn]}>{d === today ? say.common.today : d === shift(today, -1) ? say.settings.yesterday : fromKey(d).toLocaleDateString(undefined, { weekday: "short" })}</Text>
+              <Text style={[s.chipText, off && s.chipTextOn]}>{kept ? say.settings.kept : fromKey(d).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</Text>
             </Tap>
           );
         })}
       </View>
       {!all && (
         <Tap style={s.ghost} onPress={() => setAll(true)}>
-          <Text style={s.ghostText}>Show the next 30 days</Text>
+          <Text style={s.ghostText}>{say.settings.showTheNext30Days}</Text>
         </Tap>
       )}
       <Text style={s.dim}>
-        {months.map((m) => `${monthName(`${m}-01`)}: ${used(m)} of ${away.max_days_off_per_month} used`).join(". ")}. The number allowed each month is in Settings, Rules.
+        {say.settings.theNumberAllowedEachMonth(months.map((m) => `${monthName(`${m}-01`)}: ${used(m)} of ${away.max_days_off_per_month} used`).join(". "))}
       </Text>
     </Card>
   );
@@ -619,14 +674,14 @@ function KitNowCard({ data, onChange }: { data: Settings; onChange: (body: KitBo
   const lastDay = until ?? shift(data.today, 6);
   return (
     <Card
-      title="What you have with you"
+      title={say.settings.whatYouHaveWithYou}
       hint={
         now
-          ? `On${now.until ? ` until ${day(now.until)}` : ", until you switch it off"}: your sessions are fitted to ${kitWords(now.has)}, and the coach knows.${now.until ? " It ends by itself after that day." : ""}`
-          : "For days away when you can still train. Tick what you have with you, or nothing for bodyweight only. Each session then swaps what you cannot do for something you can, with the same number of sets, and the coach is told."
+          ? say.settings.onYourSessionsAreFitted({ kit: kitWords(now.has), until: now.until && day(now.until) })
+          : say.settings.forDaysAwayWhenYou
       }
     >
-      <Text style={s.label}>I have</Text>
+      <Text style={s.label}>{say.settings.iHave}</Text>
       <View style={s.chips}>
         {EQUIPMENT_LIST.filter((x) => x !== "other").map((x) => (
           <Tap key={x} style={[s.chip, has.includes(x) && s.chipOn]} onPress={() => toggle(x)} accessibilityRole="checkbox" accessibilityState={{ checked: has.includes(x) }}>
@@ -634,25 +689,25 @@ function KitNowCard({ data, onChange }: { data: Settings; onChange: (body: KitBo
           </Tap>
         ))}
       </View>
-      <Text style={s.dim}>{has.length ? `You have ${kitWords(has)}.` : "Nothing ticked: bodyweight only."}</Text>
-      <Text style={s.label}>Last day away</Text>
+      <Text style={s.dim}>{has.length ? say.settings.youHave(kitWords(has)) : say.settings.nothingTickedBodyweightOnly}</Text>
+      <Text style={s.label}>{say.settings.lastDayAway}</Text>
       <View style={s.stepper}>
-        <IconButton name="minus" label="A day earlier" disabled={until == null || until <= data.today} onPress={() => setUntil(shift(lastDay, -1))} />
-        <Text style={[s.stepperText, until == null && s.stepperOff]}>{until == null ? "No end date" : shortDate(until)}</Text>
-        <IconButton name="plus" label="A day later" disabled={until == null || until >= shift(data.today, 90)} onPress={() => setUntil(shift(lastDay, 1))} />
+        <IconButton name="minus" label={say.settings.aDayEarlier} disabled={until == null || until <= data.today} onPress={() => setUntil(shift(lastDay, -1))} />
+        <Text style={[s.stepperText, until == null && s.stepperOff]}>{until == null ? say.settings.noEndDate : shortDate(until)}</Text>
+        <IconButton name="plus" label={say.settings.aDayLater} disabled={until == null || until >= shift(data.today, 90)} onPress={() => setUntil(shift(lastDay, 1))} />
       </View>
       <Tap style={[s.chip, s.chipWide, until == null && s.chipOn]} onPress={() => setUntil(until == null ? shift(data.today, 6) : null)} accessibilityRole="checkbox" accessibilityState={{ checked: until == null }}>
-        <Text style={[s.chipText, until == null && s.chipTextOn]}>No end date: until I switch it off</Text>
+        <Text style={[s.chipText, until == null && s.chipTextOn]}>{say.settings.noEndDateUntilI}</Text>
       </Tap>
       <Tap style={[s.button, !changed && s.buttonOff]} disabled={busy || !changed} onPress={() => run(() => onChange({ on: true, has, until }))}>
-        <Text style={s.buttonText}>{busy ? "Fitting your sessions" : now ? (changed ? "Save changes" : "Saved") : until ? `Start, until ${shortDate(until)}` : "Start"}</Text>
+        <Text style={s.buttonText}>{busy ? say.settings.fittingYourSessions : now ? (changed ? say.settings.saveChanges : say.settings.saved2) : until ? say.settings.startUntil(shortDate(until)) : say.common.start}</Text>
       </Tap>
       {now && (
         <Tap style={s.ghost} disabled={busy} onPress={() => run(() => onChange({ on: false }))}>
-          <Text style={s.ghostText}>I am back: use my usual kit</Text>
+          <Text style={s.ghostText}>{say.settings.iAmBackUseMy}</Text>
         </Tap>
       )}
-      <Text style={s.dim}>A workout you have already started today stays as it is.</Text>
+      <Text style={s.dim}>{say.settings.aWorkoutYouHaveAlready}</Text>
     </Card>
   );
 }
@@ -673,35 +728,34 @@ function RemindersCard({ data, save }: CardProps) {
       const match = v[id].time.trim().match(/^(\d{1,2})[:.](\d{2})$/);
       out[id] = { enabled: v[id].enabled, hour: match ? Number(match[1]) : NaN, minute: match ? Number(match[2]) : NaN };
     }
-    save("reminders", out, "Reminders saved and rescheduled.");
+    save("reminders", out, say.settings.remindersSavedAndRescheduled);
   };
   return (
     <Card
-      title="Reminders"
-      hint="24-hour times. Each reminder comes once at its time. Whatever is still open is then gathered into one nudge every two hours until it is done, stopping at 23:00. The wake-up rings as an alarm for its first four hours."
+      title={say.settings.reminders}
+      hint={say.settings.n24HourTimesEachReminder}
       onSave={submit}
     >
       <View style={s.pending}>
-        <Text style={s.label}>Make the wake-up a real alarm</Text>
+        <Text style={s.label}>{say.settings.makeTheWakeUpA}</Text>
         <Text style={s.dim}>
-          For its first four hours the wake-up reminder plays on your alarm volume, so it sounds on silent and vibrate. Only a Clock alarm is
-          certain to ring through Do Not Disturb and keep ringing until you turn it off, so set one as well.
+          {say.settings.forItsFirstFourHours}
         </Text>
         <Tap
           style={s.ghost}
           onPress={async () => {
             const match = v.wake.time.trim().match(/^(\d{1,2})[:.](\d{2})$/);
             const ok = match && (await setPhoneAlarm(Number(match[1]), Number(match[2])));
-            if (!ok) Alert.alert("Could not open the Clock app", `Set an alarm for ${v.wake.time} in your Clock app by hand.`);
+            if (!ok) Alert.alert(say.settings.couldNotOpenTheClock, say.settings.setAnAlarmForIn(v.wake.time));
           }}
         >
-          <Text style={s.ghostText}>Set a Clock alarm for {v.wake.time}</Text>
+          <Text style={s.ghostText}>{say.settings.setAClockAlarmFor(v.wake.time)}</Text>
         </Tap>
         <Tap style={s.ghost} onPress={openAppSettings}>
-          <Text style={s.ghostText}>Allow it through Do Not Disturb</Text>
+          <Text style={s.ghostText}>{say.settings.allowItThroughDoNot}</Text>
         </Tap>
         <Text style={s.dim}>
-          In the settings that open: Notifications, then Wake-up alarm, then turn on Override Do Not Disturb.
+          {say.settings.inTheSettingsThatOpen}
         </Text>
       </View>
       {ids.map((id) => (
@@ -729,17 +783,17 @@ function RemindersCard({ data, save }: CardProps) {
 function ProfileCard({ data, save }: CardProps) {
   const [v, setV] = useState(data.profile);
   const fields: { key: keyof typeof v; label: string; hint: string }[] = [
-    { key: "notes", label: "Right now", hint: "Anything temporary: a sore knee, travel on Thursday, a heavy work week. Clear it when it passes." },
-    { key: "equipment", label: "Equipment", hint: "What you can train with, and where." },
-    { key: "diet", label: "Food", hint: "What you eat and where your protein comes from." },
-    { key: "schedule", label: "Your day", hint: "Wake time, training slot, work hours, lights-out target, eating window." },
-    { key: "about", label: "About you", hint: "Age, height, training background." },
+    { key: "notes", label: say.settings.rightNow, hint: say.settings.anythingTemporaryASoreKnee },
+    { key: "equipment", label: say.settings.equipment, hint: say.settings.whatYouCanTrainWith },
+    { key: "diet", label: say.settings.food, hint: say.settings.whatYouEatAndWhere },
+    { key: "schedule", label: say.settings.yourDay, hint: say.settings.wakeTimeTrainingSlotWork },
+    { key: "about", label: say.settings.aboutYou, hint: say.settings.ageHeightTrainingBackground },
   ];
   return (
     <Card
-      title="What the coach knows"
-      hint="The coach reads this before every brief, food estimate and review."
-      onSave={() => save("profile", v, "Saved. The coach uses it from the next thing it writes.")}
+      title={say.settings.whatTheCoachKnows}
+      hint={say.settings.theCoachReadsThisBefore}
+      onSave={() => save("profile", v, say.settings.savedTheCoachUsesIt)}
     >
       {fields.map((f) => (
         <View key={f.key} style={s.field}>
@@ -758,6 +812,48 @@ function ProfileCard({ data, save }: CardProps) {
   );
 }
 
+/** How the coach talks, in the person's own words. */
+function VoiceCard({ data, save }: CardProps) {
+  const voice = data.voice!;
+  const [v, setV] = useState(voiceShown(voice));
+  return (
+    <Card
+      title={say.settings.howTheCoachTalks}
+      hint={say.settings.writeItAsYouWould}
+      onSave={() => save("voice", { text: voiceToSave(v, voice.usual) }, voiceToSave(v, voice.usual) ? say.settings.savedYouWillHearIt : say.settings.theCoachIsBackTo)}
+    >
+      <TextInput style={[s.input, s.multiline]} value={v} onChangeText={setV} multiline maxLength={voice.max} accessibilityLabel={say.settings.howTheCoachTalks} />
+      {v.trim() !== voice.usual.trim() && (
+        <Tap
+          style={s.ghost}
+          onPress={() => {
+            setV(voice.usual);
+            void save("voice", { text: "" }, say.settings.theCoachIsBackTo);
+          }}
+        >
+          <Text style={s.ghostText}>{say.settings.putTheUsualVoiceBack}</Text>
+        </Tap>
+      )}
+    </Card>
+  );
+}
+
+/** Everything the coach is told, to read. */
+function ToldCard() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Card title={say.settings.everythingTheCoachIsTold} hint={say.settings.wordForWordApartFrom}>
+      {open ? (
+        <ToldList />
+      ) : (
+        <Tap style={s.ghost} onPress={() => setOpen(true)}>
+          <Text style={s.ghostText}>{say.settings.showIt}</Text>
+        </Tap>
+      )}
+    </Card>
+  );
+}
+
 function ChecklistCard({ data, save }: CardProps) {
   type Row = { key: string; label: string; quantity: string; protein_g: string; kcal: string };
   const toRow = (i: ChecklistDef): Row => ({ key: i.key, label: i.label, quantity: i.quantity, protein_g: String(i.protein_g), kcal: String(i.kcal) });
@@ -765,40 +861,40 @@ function ChecklistCard({ data, save }: CardProps) {
   const update = (n: number, patch: Partial<Row>) => setRows(rows.map((r, i) => (i === n ? { ...r, ...patch } : r)));
   return (
     <Card
-      title="Protein checklist"
+      title={say.settings.proteinChecklist}
       hint={
         data.checklist_pending
-          ? `The one-tap items on the Eat tab. This edited list starts on ${day(data.checklist_pending.from)}; today keeps the list it had.`
-          : "The one-tap items on the Eat tab. A change starts tomorrow, because ticks count towards closing today."
+          ? say.settings.theOneTapItemsOn(day(data.checklist_pending.from))
+          : say.settings.theOneTapItemsOnThe
       }
       onSave={() =>
         save(
           "checklist",
           rows.map((r) => ({ key: r.key, label: r.label, quantity: r.quantity, protein_g: num(r.protein_g), kcal: num(r.kcal) })),
-          `Checklist saved. It starts on ${day(data.next_day)}.`,
+          say.settings.checklistSavedItStartsOn(day(data.next_day)),
         )
       }
     >
       {rows.map((r, n) => (
         <View key={n} style={s.item}>
           <View style={s.row}>
-            <TextInput style={[s.input, s.flex]} value={r.label} onChangeText={(label) => update(n, { label })} placeholder="Name" placeholderTextColor={c.dim} />
-            <Tap hitSlop={8} onPress={() => setRows(rows.filter((_, i) => i !== n))} accessibilityLabel={`Remove ${r.label}`}>
+            <TextInput style={[s.input, s.flex]} value={r.label} onChangeText={(label) => update(n, { label })} placeholder={say.common.name} placeholderTextColor={c.dim} />
+            <Tap hitSlop={8} onPress={() => setRows(rows.filter((_, i) => i !== n))} accessibilityLabel={say.settings.remove(r.label)}>
               <Text style={s.remove}>×</Text>
             </Tap>
           </View>
           <View style={s.row}>
             <View style={s.flex2}>
-              <TextInput style={s.input} value={r.quantity} onChangeText={(quantity) => update(n, { quantity })} placeholder="Amount" placeholderTextColor={c.dim} />
+              <TextInput style={s.input} value={r.quantity} onChangeText={(quantity) => update(n, { quantity })} placeholder={say.settings.amount} placeholderTextColor={c.dim} />
             </View>
-            <Num label="" value={r.protein_g} onChange={(protein_g) => update(n, { protein_g })} unit="g protein" />
-            <Num label="" value={r.kcal} onChange={(kcal) => update(n, { kcal })} unit="kcal" />
+            <Num label="" value={r.protein_g} onChange={(protein_g) => update(n, { protein_g })} unit={say.settings.gProtein} />
+            <Num label="" value={r.kcal} onChange={(kcal) => update(n, { kcal })} unit={say.settings.kcal} />
           </View>
         </View>
       ))}
       {rows.length < 10 && (
         <Tap style={s.ghost} onPress={() => setRows([...rows, { key: "", label: "", quantity: "", protein_g: "", kcal: "" }])}>
-          <Text style={s.ghostText}>Add an item</Text>
+          <Text style={s.ghostText}>{say.settings.addAnItem}</Text>
         </Tap>
       )}
     </Card>
@@ -810,24 +906,24 @@ function HabitsCard({ data, save }: CardProps) {
   const update = (n: number, patch: Partial<(typeof rows)[number]>) => setRows(rows.map((r, i) => (i === n ? { ...r, ...patch } : r)));
   return (
     <Card
-      title="Daily habits"
-      hint="The one-tap list on Home: anything small you want to tick each day, such as stretching. Supplements have their own section. The coach sees how many you ticked; they do not decide whether a day counts."
-      onSave={() => save("habits", rows, "Habits saved.")}
+      title={say.settings.dailyHabits}
+      hint={say.settings.theOneTapListOn}
+      onSave={() => save("habits", rows, say.settings.habitsSaved)}
     >
       {rows.map((r, n) => (
         <View key={n} style={s.item}>
           <View style={s.row}>
-            <TextInput style={[s.input, s.flex]} value={r.label} onChangeText={(label) => update(n, { label })} placeholder="Name" placeholderTextColor={c.dim} />
-            <Tap hitSlop={8} onPress={() => setRows(rows.filter((_, i) => i !== n))} accessibilityLabel={`Remove ${r.label}`}>
+            <TextInput style={[s.input, s.flex]} value={r.label} onChangeText={(label) => update(n, { label })} placeholder={say.common.name} placeholderTextColor={c.dim} />
+            <Tap hitSlop={8} onPress={() => setRows(rows.filter((_, i) => i !== n))} accessibilityLabel={say.settings.remove(r.label)}>
               <Text style={s.remove}>×</Text>
             </Tap>
           </View>
-          <TextInput style={s.input} value={r.detail} onChangeText={(detail) => update(n, { detail })} placeholder="Detail, for example what to take" placeholderTextColor={c.dim} />
+          <TextInput style={s.input} value={r.detail} onChangeText={(detail) => update(n, { detail })} placeholder={say.settings.detailForExampleWhatTo} placeholderTextColor={c.dim} />
         </View>
       ))}
       {rows.length < 12 && (
         <Tap style={s.ghost} onPress={() => setRows([...rows, { key: "", label: "", detail: "" }])}>
-          <Text style={s.ghostText}>Add a habit</Text>
+          <Text style={s.ghostText}>{say.settings.addAHabit}</Text>
         </Tap>
       )}
     </Card>
@@ -843,17 +939,17 @@ function BackupCard() {
       if (file.exists) file.delete();
       file.create();
       await file.write(JSON.stringify(data));
-      await Sharing.shareAsync(file.uri, { mimeType: "application/json", dialogTitle: "Save your backup" });
+      await Sharing.shareAsync(file.uri, { mimeType: "application/json", dialogTitle: say.settings.saveYourBackup });
     });
   return (
     <Card
-      title="Backup"
-      hint="Everything on record as one file: days, food, sessions, measurements, reviews, settings and your imported workout history. Save it to Drive or email it to yourself. Progress photos are not included; copy those out from the Progress tab."
+      title={say.settings.backup}
+      hint={say.settings.everythingOnRecordAsOne}
     >
       <Tap style={s.ghost} onPress={run} disabled={busy}>
-        <Text style={s.ghostText}>{busy ? "Preparing the file" : "Export my data"}</Text>
+        <Text style={s.ghostText}>{busy ? say.settings.preparingTheFile : say.settings.exportMyData}</Text>
       </Tap>
-      {error && <Text style={s.errorText}>The export did not finish. Check your connection and try again.</Text>}
+      {error && <Text style={s.errorText}>{say.settings.theExportDidNotFinish}</Text>}
       <WeeklyCopies />
     </Card>
   );
@@ -869,15 +965,13 @@ function WeeklyCopies() {
   const late = age != null && age > COPY_LATE_DAYS;
   return (
     <View style={s.pending}>
-      <Text style={s.label}>Weekly copy</Text>
+      <Text style={s.label}>{say.settings.weeklyCopy}</Text>
       <LoadNotice state={state} onRetry={reload} />
-      {data && !data.on && <Text style={s.dim}>Weekly copies are not switched on, so export one yourself now and then.</Text>}
-      {data?.on && !data.last && <Text style={s.dim}>A copy of the same file is kept in your Cloudflare account every Monday. The first is made next Monday.</Text>}
+      {data && !data.on && <Text style={s.dim}>{say.settings.weeklyCopiesAreNotSwitched}</Text>}
+      {data?.on && !data.last && <Text style={s.dim}>{say.settings.aCopyOfTheSame}</Text>}
       {data?.last && (
         <Text style={late ? s.errorText : s.dim}>
-          {late ? "The last weekly copy was missed. " : "A copy of the same file is kept in your Cloudflare account every Monday. "}
-          Last one: {shortDay(toKey(new Date(data.last.saved_at)))}, {Math.max(1, Math.round(data.last.size / 1024)).toLocaleString()} KB. {data.count} kept.
-          {late ? " Export one yourself to be safe." : ""}
+          {say.settings.lastOneKbKept({ late, toKey: shortDay(toKey(new Date(data.last.saved_at))), value: Math.max(1, Math.round(data.last.size / 1024)), count: data.count })}
         </Text>
       )}
     </View>
@@ -900,12 +994,12 @@ function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void 
   const set = (k: keyof typeof v) => (value: string) => setV({ ...v, [k]: value });
   return (
     <Card
-      title="Rules"
-      hint={`These are the accountability, so a change never applies straight away. Anything saved now starts on ${day(data.rules_change_from)}.`}
-      saveLabel={`Save, starting ${fromKey(data.rules_change_from).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`}
+      title={say.settings.rules2}
+      hint={say.settings.theseAreTheAccountabilitySo(day(data.rules_change_from))}
+      saveLabel={say.settings.saveStarting(fromKey(data.rules_change_from).toLocaleDateString(undefined, { day: "numeric", month: "short" }))}
       onSave={() =>
         !(num(v.protein) >= 40 && num(v.protein) <= 200)
-          ? Alert.alert("Check the protein", "Protein to close a day needs to be a number of grams from 40 to 200, such as 80.")
+          ? Alert.alert(say.settings.checkTheProtein, say.settings.proteinToCloseADay)
           : save(
           "rules",
           {
@@ -919,42 +1013,42 @@ function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void 
             auto_light_steps: num(v.steps),
             max_days_off_per_month: num(v.off),
           },
-          `Rule change saved. It starts on ${day(data.rules_change_from)}.`,
+          say.settings.ruleChangeSavedItStarts(day(data.rules_change_from)),
         )
       }
     >
       {data.rules_pending && (
         <View style={s.pending}>
-          <Text style={s.body}>A change is waiting and starts on {day(data.rules_pending.from)}. The numbers below are the new ones.</Text>
+          <Text style={s.body}>{say.settings.aChangeIsWaitingAnd(day(data.rules_pending.from))}</Text>
           <Tap style={s.ghost} onPress={onCancel}>
-            <Text style={s.ghostText}>Cancel the change</Text>
+            <Text style={s.ghostText}>{say.settings.cancelTheChange}</Text>
           </Tap>
         </View>
       )}
-      <Text style={s.label}>To close a day</Text>
+      <Text style={s.label}>{say.settings.toCloseADay}</Text>
       <View style={s.row}>
-        <Num label="Protein, full or light" value={v.protein} onChange={set("protein")} unit="g" />
-        <Num label="Sets, full day" value={v.sets} onChange={set("sets")} unit="%" />
+        <Num label={say.settings.proteinFullOrLight} value={v.protein} onChange={set("protein")} unit={say.settings.g} />
+        <Num label={say.settings.setsFullDay} value={v.sets} onChange={set("sets")} unit="%" />
       </View>
       <View style={s.row}>
-        <Num label="Checklist ticks for a floor" value={v.ticks} onChange={set("ticks")} />
-        <Num label="Floors allowed a week" value={v.floors} onChange={set("floors")} />
+        <Num label={say.settings.checklistTicksForAFloor} value={v.ticks} onChange={set("ticks")} />
+        <Num label={say.settings.floorsAllowedAWeek} value={v.floors} onChange={set("floors")} />
       </View>
-      <Num label="Steps for a light day to close itself" value={v.steps} onChange={set("steps")} />
+      <Num label={say.settings.stepsForALightDay} value={v.steps} onChange={set("steps")} />
       <Text style={s.dim}>
-        A day left open closes itself as light only if something shows you moved: a ticked set, a watch session, or this many steps. Closing it yourself never needs that.
+        {say.settings.aDayLeftOpenCloses}
       </Text>
-      <Text style={s.label}>Days off</Text>
-      <Num label="Days off allowed a month" value={v.off} onChange={set("off")} />
+      <Text style={s.label}>{say.settings.daysOff}</Text>
+      <Num label={say.settings.daysOffAllowedAMonth} value={v.off} onChange={set("off")} />
       <Text style={s.dim}>
-        For a day spent travelling or away. A day off needs nothing, is neither kept nor missed, and costs nothing: your streak and the stake ladder wait where they were. Mark it on the day or the day after, under Close the day. 0 switches days off away.
+        {say.settings.forADaySpentTravelling}
       </Text>
-      <Text style={s.label}>Stake</Text>
+      <Text style={s.label}>{say.settings.stake}</Text>
       <View style={s.row}>
-        <Num label="Second miss in a row" value={v.stake} onChange={set("stake")} unit={data.person?.currency} />
-        <Num label="Most in one week" value={v.cap} onChange={set("cap")} unit={data.person?.currency} />
+        <Num label={say.settings.secondMissInARow} value={v.stake} onChange={set("stake")} unit={data.person?.currency} />
+        <Num label={say.settings.mostInOneWeek} value={v.cap} onChange={set("cap")} unit={data.person?.currency} />
       </View>
-      <Text style={s.dim}>Optional, and not for everyone: 0 switches fines off. The first miss is always free, and each further miss in a row costs double the one before. The app only keeps count; it never moves money.</Text>
+      <Text style={s.dim}>{say.settings.optionalAndNotForEveryone}</Text>
     </Card>
   );
 }
@@ -965,19 +1059,19 @@ function ProgramCard({ data, save, onRestart }: CardProps & { onRestart: (start:
     const tomorrow = shift(data.today, 1);
     const restart = () =>
       Alert.alert(
-        "Restart counting from tomorrow?",
-        `Every day before ${day(tomorrow)} becomes practice: its misses, and what they cost, stop counting. Your weigh-ins, food and workouts are kept.`,
+        say.settings.restartCountingFromTomorrow,
+        say.settings.everyDayBeforeBecomesPractice(day(tomorrow)),
         [
-          { text: "Keep counting", style: "cancel" },
-          { text: "Restart", style: "destructive", onPress: () => onRestart(tomorrow) },
+          { text: say.settings.keepCounting, style: "cancel" },
+          { text: say.settings.restart, style: "destructive", onPress: () => onRestart(tomorrow) },
         ],
       );
     return (
-      <Card title="Program">
-        <Text style={s.body}>Started on {day(data.program.start)}{data.program.start.slice(0, 4) === data.today.slice(0, 4) ? "" : `, ${data.program.start.slice(0, 4)}`}. Every day since then counts, so the start date can no longer be moved.</Text>
+      <Card title={say.settings.program}>
+        <Text style={s.body}>{say.settings.startedOnEveryDaySince({ start: day(data.program.start), start2: data.program.start.slice(0, 4), today: data.today.slice(0, 4) })}</Text>
         {!data.maintenance && (
           <Tap style={s.ghost} onPress={restart}>
-            <Text style={s.ghostText}>Restart counting from tomorrow</Text>
+            <Text style={s.ghostText}>{say.settings.restartCountingFromTomorrow2}</Text>
           </Tap>
         )}
       </Card>
@@ -985,12 +1079,12 @@ function ProgramCard({ data, save, onRestart }: CardProps & { onRestart: (start:
   }
   return (
     <Card
-      title="Program start"
-      hint="Days before this are practice and never count. From this date, every day you do not close is a miss. It cannot be moved once it arrives."
-      onSave={() => save("program", { start: start.trim() }, "Start date saved.")}
+      title={say.settings.programStart}
+      hint={say.settings.daysBeforeThisArePractice}
+      onSave={() => save("program", { start: start.trim() }, say.settings.startDateSaved)}
     >
       <View style={s.field}>
-        <Text style={s.dim}>Start date (year-month-day)</Text>
+        <Text style={s.dim}>{say.settings.startDateYearMonthDay}</Text>
         <TextInput style={s.input} value={start} onChangeText={setStart} placeholder="2027-01-04" placeholderTextColor={c.dim} />
       </View>
     </Card>
@@ -1007,16 +1101,21 @@ function TrainingCard({ data, save }: CardProps) {
   const toggle = (n: number) => setDays(days.includes(n) ? days.filter((d) => d !== n) : [...days, n].sort());
   const byKey = new Map(t.sessions.map((x) => [x.key, x]));
   const listed = [
-    ...t.order.map((key, i) => ({ key, heading: `${byKey.get(key)?.week ? `Week ${byKey.get(key)!.week}, ` : ""}session ${i + 1} of ${t.order.length}` })),
-    ...t.optional.map((key) => ({ key, heading: "Optional, any day" })),
-    { key: "rest", heading: "Every other day" },
+    // A session done several times in a block is shown once.
+    ...[...new Set(t.order)].map((key) => {
+      const at = t.order.flatMap((k, i) => (k === key ? [i + 1] : []));
+      const week = byKey.get(key)?.week;
+      return { key, heading: say.settings.sessionOf({ week, at: at.join(", "), order: t.order.length }) };
+    }),
+    ...t.optional.map((key) => ({ key, heading: say.settings.optionalAnyDay })),
+    { key: "rest", heading: say.settings.everyOtherDay },
   ];
   return (
     <>
       <Card
-        title="Training days"
-        hint={`Sessions are laid onto these days in order, so with ${Math.round(t.order.length / 2)} days a week the A and B weeks alternate. One time through all ${t.order.length} is a block; each block steps up. A skipped session moves to the next one of these days.`}
-        onSave={() => (days.length ? save("training", { ...t, days }, "Training days saved.") : Alert.alert("Pick at least one day."))}
+        title={say.settings.trainingDays}
+        hint={t.order.length ? say.settings.sessionsAreLaidOntoThese(t.order.length) : say.settings.nothingIsPlannedYetSo}
+        onSave={() => (days.length ? save("training", { ...t, days }, say.settings.trainingDaysSaved) : Alert.alert(say.settings.pickAtLeastOneDay))}
       >
         <View style={s.chips}>
           {[1, 2, 3, 4, 5, 6, 0].map((n) => (
@@ -1026,18 +1125,19 @@ function TrainingCard({ data, save }: CardProps) {
           ))}
         </View>
       </Card>
+      <OrderCard data={data} save={save} days={days} />
       {listed.map(({ key, heading }) => {
         const session = byKey.get(key);
         if (!session) return null;
         return (
-          <Card key={key} title={session.title} hint={`${heading}. About ${session.minutes} minutes.`}>
+          <Card key={key} title={session.title} hint={say.settings.aboutMinutes({ heading, minutes: session.minutes })}>
             {session.exercises.map((e, i) => (
               <Text key={i} style={s.body}>
                 {e.name}: {e.sets > 1 ? `${e.sets} x ` : ""}
                 {e.target}
                 {e.note ? <Text style={s.dim}>{`. ${e.note}`}</Text> : null}
-                {e.ramp?.sets ? <Text style={s.dim}>{`. Sets by block: ${e.ramp.sets.join(", ")}`}</Text> : null}
-                {e.ramp?.target ? <Text style={s.dim}>{`. By block: ${e.ramp.target.join("; ")}`}</Text> : null}
+                {e.ramp?.sets ? <Text style={s.dim}>{say.settings.setsByBlock(e.ramp.sets.join(", "))}</Text> : null}
+                {e.ramp?.target ? <Text style={s.dim}>{say.settings.eachBlock(e.ramp.target)}</Text> : null}
               </Text>
             ))}
           </Card>
@@ -1047,49 +1147,144 @@ function TrainingCard({ data, save }: CardProps) {
   );
 }
 
+/** Which routines the plan goes through, and in what order. */
+function OrderCard({ data, save, days }: CardProps & { days: number[] }) {
+  const t = data.training;
+  const [order, setOrder] = useState(t.order);
+  const [adding, setAdding] = useState(false);
+  const title = (key: string) => t.sessions.find((x) => x.key === key)?.title ?? key;
+  const routines = t.sessions.filter((x) => x.key !== "rest");
+  const move = (from: number, to: number) => {
+    const next = [...order];
+    next.splice(to, 0, ...next.splice(from, 1));
+    setOrder(next);
+  };
+  const changed = JSON.stringify(order) !== JSON.stringify(t.order);
+  const submit = () => {
+    if (order.length && !days.length) return Alert.alert(say.settings.pickAtLeastOneTraining);
+    // One that can be done on any day is not also in the order.
+    return save("training", { ...t, days, order, optional: t.optional.filter((k) => !order.includes(k)) }, order.length ? say.settings.orderSavedThePlanGoes : say.settings.nothingIsPlannedNowEvery);
+  };
+  return (
+    <Card title={say.settings.theOrder} hint={say.settings.thePlanGoesThroughThese} onSave={changed ? submit : undefined} saveLabel={say.settings.saveTheOrder}>
+      {!order.length && <Text style={s.body}>{routines.length ? say.settings.nothingYetAddARoutine : say.settings.youHaveNoRoutinesYet}</Text>}
+      {order.map((key, n) => (
+        <View key={`${n}-${key}`} style={[s.row, { alignItems: "center" }]}>
+          <Text style={[s.body, s.flex]}>{`${n + 1}. ${title(key)}`}</Text>
+          <IconButton name="arrow-up" label={say.settings.moveUp(title(key))} disabled={n === 0} onPress={() => move(n, n - 1)} />
+          <IconButton name="arrow-down" label={say.settings.moveDown(title(key))} disabled={n === order.length - 1} onPress={() => move(n, n + 1)} />
+          <IconButton name="close" label={say.settings.takeOut(title(key))} onPress={() => setOrder(order.filter((_, i) => i !== n))} />
+        </View>
+      ))}
+      {routines.length > 0 && (
+        <Tap style={s.ghost} onPress={() => setAdding(!adding)} accessibilityState={{ expanded: adding }}>
+          <Text style={s.ghostText}>{adding ? say.settings.doneAdding : say.settings.addARoutine}</Text>
+        </Tap>
+      )}
+      {adding && (
+        <View style={s.chips}>
+          {routines.map((x) => (
+            <Tap key={x.key} style={s.chip} onPress={() => setOrder([...order, x.key])} accessibilityLabel={say.settings.addToTheEnd(x.title)}>
+              <Text style={s.chipText}>{x.title}</Text>
+            </Tap>
+          ))}
+        </View>
+      )}
+    </Card>
+  );
+}
+
+/** The plans to start from, each to read in full before switching to it. */
+function StarterCard({ onChoose }: { onChoose: (plan: StarterId, title: string) => Promise<void> }) {
+  const { state, data, reload } = useLoad(api.starters);
+  const [open, setOpen] = useState<StarterId | null>(null);
+  const choosing = useAction();
+  const ask = (id: StarterId, title: string) =>
+    Alert.alert(say.settings.switchTo(title), say.settings.itBeginsWithYourNext, [
+      { text: say.common.cancel, style: "cancel" },
+      { text: say.settings.switchText, onPress: () => void choosing.run(() => onChoose(id, title)) },
+    ]);
+  return (
+    <Card title={say.settings.otherPlans} hint={say.settings.readOneThroughAndSwitch}>
+      {!data && <LoadNotice state={state} onRetry={reload} compact />}
+      {data?.starters.map((plan) => {
+        const about = STARTER_LIST.find((x) => x.id === plan.id);
+        if (!about) return null;
+        const shown = open === plan.id;
+        return (
+          <View key={plan.id} style={s.item}>
+            <Tap onPress={() => setOpen(shown ? null : plan.id)} accessibilityState={{ expanded: shown }}>
+              <Text style={s.sectionTitle}>{plan.current ? say.settings.yourPlanNow(about.title) : about.title}</Text>
+              <Text style={s.dim}>{about.detail}</Text>
+            </Tap>
+            {shown &&
+              [...new Set(plan.order)].map((key) => {
+                const x = plan.sessions.find((y) => y.key === key);
+                return (
+                  x && (
+                    <View key={key}>
+                      <Text style={s.label}>{say.settings.aboutMinutes2({ title: x.title, minutes: x.minutes })}</Text>
+                      {x.exercises.map((e, i) => (
+                        <Text key={i} style={s.dim}>{say.settings.exerciseSteps({ name: e.name, how: e.ramp?.target ? say.settings.eachBlock(e.ramp.target) : say.settings.setsInTurn({ sets: e.ramp?.sets ? [...new Set(e.ramp.sets)] : [e.sets], target: e.target }) })}</Text>
+                      ))}
+                    </View>
+                  )
+                );
+              })}
+            {shown && !plan.current && (
+              <Tap style={[s.ghost, choosing.busy && s.buttonOff]} disabled={choosing.busy} onPress={() => ask(plan.id, about.title)}>
+                <Text style={s.ghostText}>{say.settings.switchToThisPlan}</Text>
+              </Tap>
+            )}
+          </View>
+        );
+      })}
+    </Card>
+  );
+}
+
 /** Starts or ends the maintenance phase. Both ask first, because calories change with it. */
 function MaintenanceCard({ data, onChange }: { data: Settings; onChange: (on: boolean) => Promise<void> }) {
   const m = data.maintenance;
   const estimate = data.maintenance_kcal_estimate;
   const ask = (on: boolean) =>
     Alert.alert(
-      on ? "Start maintenance?" : "Go back to losing weight?",
+      on ? say.settings.startMaintenance : say.settings.goBackToLosingWeight,
       on
-        ? `From tomorrow calories go to about ${estimate?.toLocaleString()} kcal, and the aim becomes holding your weight within a kilogram either side of today's 7-day average. The day rules, streak and stake do not change.`
-        : "From tomorrow calories return to what they were before maintenance began, and the coach goes back to judging your rate of loss.",
+        ? say.settings.fromTomorrowCaloriesGoTo({ estimate: estimate?.toLocaleString(), value: weightWords(1) })
+        : say.settings.fromTomorrowCaloriesReturnTo,
       [
-        { text: "Cancel", style: "cancel" },
-        { text: on ? "Start maintenance" : "Go back", onPress: () => onChange(on) },
+        { text: say.common.cancel, style: "cancel" },
+        { text: on ? say.settings.startMaintenance2 : say.settings.goBack, onPress: () => onChange(on) },
       ],
     );
   if (m) {
     return (
-      <Card title="Maintenance">
+      <Card title={say.settings.maintenance}>
         <Text style={s.body}>
-          Maintaining since {day(m.since)}. The aim is to keep your 7-day average between {m.low_kg.toFixed(1)} and {m.high_kg.toFixed(1)} kg. The coach
-          adjusts calories on Sundays to keep it there.
+          {say.settings.maintainingSinceTheAimIs({ since: day(m.since), low: bodyNumber(m.low_kg), high: bodyWeight(m.high_kg) })}
         </Text>
-        <Text style={s.dim}>Days still have to be closed, and misses still cost what they did.</Text>
+        <Text style={s.dim}>{say.settings.daysStillHaveToBe}</Text>
         <Tap style={s.ghost} onPress={() => ask(false)}>
-          <Text style={s.ghostText}>Go back to losing weight</Text>
+          <Text style={s.ghostText}>{say.settings.goBackToLosingWeight2}</Text>
         </Tap>
       </Card>
     );
   }
   return (
     <Card
-      title="Maintenance"
+      title={say.settings.maintenance}
       hint={
         data.goal_reached
-          ? `Your 7-day average has reached ${data.goal.weight_kg} kg. When your waist and photos agree, start holding here.`
-          : `For when you reach ${data.goal.weight_kg} kg. Calories rise to maintenance and the aim becomes holding your weight, with the same daily rules.`
+          ? say.settings.your7DayAverageHas(weightWords(data.goal.weight_kg ?? 0))
+          : say.settings.forWhenYouReachCalories(weightWords(data.goal.weight_kg ?? 0))
       }
     >
       {estimate == null ? (
-        <Text style={s.dim}>Weigh in first: maintenance holds the weight you are at.</Text>
+        <Text style={s.dim}>{say.settings.weighInFirstMaintenanceHolds}</Text>
       ) : (
         <Tap style={data.goal_reached ? s.button : s.ghost} onPress={() => ask(true)}>
-          <Text style={data.goal_reached ? s.buttonText : s.ghostText}>Start maintenance</Text>
+          <Text style={data.goal_reached ? s.buttonText : s.ghostText}>{say.settings.startMaintenance2}</Text>
         </Tap>
       )}
     </Card>

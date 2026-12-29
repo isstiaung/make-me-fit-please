@@ -9,9 +9,7 @@ export type DayType = KeptType | "off";
 export const DAY_TYPES: DayType[] = [...KEPT_TYPES, "off"];
 
 export function addDays(date: string, n: number): string {
-  const d = new Date(`${date}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
+  return new Date(Date.parse(date) + n * 86_400_000).toISOString().slice(0, 10);
 }
 
 /** The first and last day of the calendar month containing `date`. Days off are counted by month. */
@@ -24,8 +22,9 @@ export function monthBounds(date: string): { first: string; last: string } {
 
 /** Monday of the week containing `date`. */
 export function weekStart(date: string): string {
-  const dow = new Date(`${date}T00:00:00Z`).getUTCDay(); // 0 = Sunday
-  return addDays(date, -((dow + 6) % 7));
+  const at = Date.parse(date);
+  // 1 January 1970 was a Thursday, the fourth day of its week.
+  return new Date(at - ((((at / 86_400_000 + 3) % 7) + 7) % 7) * 86_400_000).toISOString().slice(0, 10);
 }
 
 export type Standing = {

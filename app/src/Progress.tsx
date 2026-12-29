@@ -20,23 +20,26 @@ import { c, f } from "./theme";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
 import { LoadNotice, Tap, WeekStrip } from "./ui";
+import { bodyNumber, bodyWeight, distance, distanceUnit, lengthText, lengthUnit, lengthWords, readDistance, readLength, weightUnit, weightWords } from "./units";
+import { say } from "./text";
 
 const short = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const toNum = (v: string) => (v.trim() && !Number.isNaN(Number(v.replace(",", "."))) ? Number(v.replace(",", ".")) : null);
+const toKm = (v: string) => { const m = readDistance(v); return m == null ? null : m / 1000; };
 
 const VERDICT = {
-  on_track: "On track",
-  too_slow: "Slower than planned",
-  too_fast: "Faster than planned",
-  stalled: "Stalled",
-  not_enough_data: "Not enough data yet",
-  holding: "Holding",
-  drifting_up: "Drifting up",
-  drifting_down: "Drifting down",
+  on_track: say.progress.onTrack,
+  too_slow: say.progress.slowerThanPlanned,
+  too_fast: say.progress.fasterThanPlanned,
+  stalled: say.progress.stalled,
+  not_enough_data: say.progress.notEnoughDataYet,
+  holding: say.progress.holding,
+  drifting_up: say.progress.driftingUp,
+  drifting_down: say.progress.driftingDown,
 } as const;
 /** Verdicts that are shown in the warning colour. */
 const OFF_COURSE: Data["reviews"][number]["verdict"][] = ["too_slow", "too_fast", "stalled", "drifting_up", "drifting_down"];
-const BAND = { inside: "inside the band", above: "above the band", below: "below the band", unknown: "no weigh-ins this week" } as const;
+const BAND = { inside: say.progress.insideTheBand, above: say.progress.aboveTheBand, below: say.progress.belowTheBand, unknown: say.progress.noWeighInsThisWeek } as const;
 
 export function ProgressScreen() {
   const { state, data, reload: load, run: save, refresh, refreshing } = useLoad(api.progress);
@@ -60,7 +63,7 @@ export function ProgressScreen() {
         />
       }
     >
-      <Text style={s.h1}>Progress</Text>
+      <Text style={s.h1}>{say.progress.progress}</Text>
       <LoadNotice state={state} onRetry={load} />
       {data && (
         <>
@@ -86,13 +89,12 @@ function Week({ data }: { data: Data }) {
   const late = data.week.some((d) => d.status === "late");
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>This week</Text>
+      <Text style={s.cardTitle}>{say.progress.thisWeek}</Text>
       <WeekStrip week={data.week} selected={data.today} onSelect={() => {}} />
       <Text style={s.body}>
-        {kept} kept{missed ? `, ${missed} missed` : ""}{off ? `, ${off} off` : ""}
-        {data.standing.streak ? ` · ${data.standing.streak} in a row` : ""}
+        {say.progress.kept({ kept, missed, off, streak: data.standing.streak })}
       </Text>
-      {late && <Text style={[s.dim, s.warn]}>Yesterday is still open. Close it today or it becomes a miss.</Text>}
+      {late && <Text style={[s.dim, s.warn]}>{say.progress.yesterdayIsStillOpenClose}</Text>}
     </View>
   );
 }
@@ -102,8 +104,8 @@ function Weight({ data }: { data: Data }) {
   if (!w.length) {
     return (
       <View style={s.card}>
-        <Text style={s.cardTitle}>Weight</Text>
-        <Text style={s.body}>No weigh-ins yet.</Text>
+        <Text style={s.cardTitle}>{say.common.weight}</Text>
+        <Text style={s.body}>{say.progress.noWeighInsYet}</Text>
       </View>
     );
   }
@@ -116,18 +118,18 @@ function Weight({ data }: { data: Data }) {
   const change = last.avg_7d - first.avg_7d;
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Weight, 7-day average</Text>
+      <Text style={s.cardTitle}>{say.progress.weight7DayAverage}</Text>
       <View style={s.rowBetween}>
         <Text style={s.big}>
-          {last.avg_7d.toFixed(1)}
-          <Text style={s.unit}> kg</Text>
+          {bodyNumber(last.avg_7d)}
+          <Text style={s.unit}> {weightUnit()}</Text>
         </Text>
         <View style={s.right}>
           <Text style={[s.strong, change > 0 && s.warn]}>
             {change > 0 ? "+" : ""}
-            {change.toFixed(1)} kg
+            {bodyWeight(change)}
           </Text>
-          <Text style={s.dim}>since {short(first.date)}</Text>
+          <Text style={s.dim}>{say.progress.since(short(first.date))}</Text>
         </View>
       </View>
       {recent.length > 1 && (
@@ -141,12 +143,11 @@ function Weight({ data }: { data: Data }) {
       )}
       {data.maintenance ? (
         <Text style={[s.dim, (data.maintenance.position === "above" || data.maintenance.position === "below") && s.warn]}>
-          Maintaining since {short(data.maintenance.since)}: holding {data.maintenance.low_kg.toFixed(1)} to {data.maintenance.high_kg.toFixed(1)} kg. Your
-          average is {BAND[data.maintenance.position]}.
+          {say.progress.maintainingSinceHoldingToYour({ since: short(data.maintenance.since), low: bodyNumber(data.maintenance.low_kg), high: bodyWeight(data.maintenance.high_kg), band: BAND[data.maintenance.position] })}
         </Text>
       ) : (
         <Text style={s.dim}>
-          {recent.length} weigh-in{recent.length === 1 ? "" : "s"} shown{data.goal.weight_kg != null ? `, goal ${data.goal.weight_kg} kg` : ""}
+          {say.progress.weighInShown({ recent: recent.length, goal: data.goal.weight_kg == null ? null : weightWords(data.goal.weight_kg) })}
         </Text>
       )}
     </View>
@@ -156,15 +157,15 @@ function Weight({ data }: { data: Data }) {
 /** Shown once the 7-day average reaches the goal weight: the moment to stop losing and start holding. */
 function GoalReached({ data, onStarted }: { data: Data; onStarted: () => void }) {
   const { reload: reloadDay } = useDay();
-  const { busy, run: runAction } = useAction((message) => Alert.alert("Could not start maintenance", message));
+  const { busy, run: runAction } = useAction((message) => Alert.alert(say.progress.couldNotStartMaintenance, message));
   const start = () =>
     Alert.alert(
-      "Start maintenance?",
-      "From tomorrow your calories go up to an estimate of maintenance, and the coach tunes them each Sunday. The aim becomes holding your weight within a kilogram either side of today's average. The day rules, streak and stake stay exactly as they are. You can go back in Settings.",
+      say.progress.startMaintenance,
+      say.progress.fromTomorrowYourCaloriesGo(weightWords(1)),
       [
-        { text: "Not yet", style: "cancel" },
+        { text: say.progress.notYet, style: "cancel" },
         {
-          text: "Start maintenance",
+          text: say.progress.startMaintenance2,
           onPress: () =>
             runAction(async () => {
               await api.setMaintenance(true);
@@ -176,12 +177,12 @@ function GoalReached({ data, onStarted }: { data: Data; onStarted: () => void })
     );
   return (
     <View style={[s.card, s.reached]}>
-      <Text style={s.reachedTitle}>You are at {data.goal.weight_kg} kg</Text>
+      <Text style={s.reachedTitle}>{say.progress.youAreAt(weightWords(data.goal.weight_kg ?? 0))}</Text>
       <Text style={s.body}>
-        Your 7-day average has reached your goal weight. If your waist and photos agree, this is where losing stops and holding starts.
+        {say.progress.your7DayAverageHas}
       </Text>
       <Tap style={[s.button, busy && s.busy]} disabled={busy} onPress={start}>
-        <Text style={s.buttonText}>Start maintenance</Text>
+        <Text style={s.buttonText}>{say.progress.startMaintenance2}</Text>
       </Tap>
     </View>
   );
@@ -210,24 +211,24 @@ function Measurements(props: {
   const latest = props.data.measurements[0];
   const first = props.data.measurements[props.data.measurements.length - 1];
   const [waist, setWaist] = useState("");
-  const [neck, setNeck] = useState(latest?.neck_cm ? String(latest.neck_cm) : "");
+  const [neck, setNeck] = useState(lengthText(latest?.neck_cm));
   // The body-fat formula for women needs the hips too.
   const hips = props.data.person?.sex === "female";
-  const [hip, setHip] = useState(latest?.hip_cm ? String(latest.hip_cm) : "");
+  const [hip, setHip] = useState(lengthText(latest?.hip_cm));
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Waist and body fat</Text>
+      <Text style={s.cardTitle}>{say.progress.waistAndBodyFat}</Text>
       {latest ? (
         <View style={s.rowBetween}>
           <View>
             <Text style={s.mid}>
-              {latest.waist_cm ?? "–"}
-              <Text style={s.unit}> cm waist</Text>
+              {lengthText(latest.waist_cm) || "–"}
+              <Text style={s.unit}>{say.progress.waist(lengthUnit())}</Text>
             </Text>
             <Text style={s.dim}>
               {short(latest.date)}
               {first && first !== latest && first.waist_cm && latest.waist_cm
-                ? ` · ${(latest.waist_cm - first.waist_cm).toFixed(1)} cm since ${short(first.date)}`
+                ? say.progress.since2({ lengthWords: lengthWords(latest.waist_cm - first.waist_cm), date: short(first.date) })
                 : ""}
             </Text>
           </View>
@@ -237,25 +238,25 @@ function Measurements(props: {
                 {latest.body_fat_pct}
                 <Text style={s.unit}>%</Text>
               </Text>
-              <Text style={s.dim}>estimated body fat{props.data.goal.body_fat_pct != null ? ` · goal ${props.data.goal.body_fat_pct}%` : ""}</Text>
+              <Text style={s.dim}>{say.progress.estimatedBodyFat(props.data.goal.body_fat_pct)}</Text>
             </View>
           )}
         </View>
       ) : (
-        <Text style={s.body}>Measure at the navel, relaxed, once a week.</Text>
+        <Text style={s.body}>{say.progress.measureAtTheNavelRelaxed}</Text>
       )}
       <View style={s.fields}>
-        <Field label="Waist" value={waist} onChange={setWaist} unit="cm" />
-        <Field label="Neck" value={neck} onChange={setNeck} unit="cm" />
-        {hips && <Field label="Hips" value={hip} onChange={setHip} unit="cm" />}
+        <Field label={say.progress.waist2} value={waist} onChange={setWaist} unit={lengthUnit()} />
+        <Field label={say.progress.neck} value={neck} onChange={setNeck} unit={lengthUnit()} />
+        {hips && <Field label={say.progress.hips} value={hip} onChange={setHip} unit={lengthUnit()} />}
         <Tap
           style={[s.button, !toNum(waist) && s.off]}
           disabled={!toNum(waist)}
           onPress={async () => {
-            if (await props.onSave({ waist_cm: toNum(waist), neck_cm: toNum(neck), ...(hips ? { hip_cm: toNum(hip) } : {}) })) setWaist("");
+            if (await props.onSave({ waist_cm: readLength(waist), neck_cm: readLength(neck), ...(hips ? { hip_cm: readLength(hip) } : {}) })) setWaist("");
           }}
         >
-          <Text style={[s.buttonText, !toNum(waist) && s.offText]}>Save</Text>
+          <Text style={[s.buttonText, !toNum(waist) && s.offText]}>{say.common.save}</Text>
         </Tap>
       </View>
     </View>
@@ -269,34 +270,34 @@ function Benchmarks(props: { data: Data; onSave: (b: Omit<Benchmark, "date">) =>
   const set = (k: keyof typeof v) => (value: string) => setV((old) => ({ ...old, [k]: value }));
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Strength benchmarks</Text>
+      <Text style={s.cardTitle}>{say.progress.strengthBenchmarks}</Text>
       {latest ? (
         <>
           <Text style={s.body}>
             {[
-              latest.pushups != null && `${latest.pushups} push-ups`,
-              latest.pullups != null && `${latest.pullups} pull-ups`,
-              latest.plank_sec != null && `${latest.plank_sec}s plank`,
-              latest.run_km != null && latest.run_min != null && `${latest.run_km} km in ${latest.run_min} min`,
+              latest.pushups != null && say.progress.pushUps(latest.pushups),
+              latest.pullups != null && say.progress.pullUps(latest.pullups),
+              latest.plank_sec != null && say.progress.sPlank(latest.plank_sec),
+              latest.run_km != null && latest.run_min != null && say.progress.inMin({ run: distance(latest.run_km * 1000), runMin: latest.run_min }),
             ]
               .filter(Boolean)
               .join(" · ")}
           </Text>
-          <Text style={s.dim}>Tested {short(latest.date)}. Retest every 4 weeks.</Text>
+          <Text style={s.dim}>{say.progress.testedRetestEvery4Weeks(short(latest.date))}</Text>
         </>
       ) : (
-        <Text style={s.body}>Max push-ups, max pull-ups, longest plank and a timed run. Test every 4 weeks.</Text>
+        <Text style={s.body}>{say.progress.maxPushUpsMaxPull}</Text>
       )}
       {open ? (
         <>
           <View style={s.fields}>
-            <Field label="Push-ups" value={v.pushups} onChange={set("pushups")} unit="max" />
-            <Field label="Pull-ups" value={v.pullups} onChange={set("pullups")} unit="max" />
-            <Field label="Plank" value={v.plank_sec} onChange={set("plank_sec")} unit="sec" />
+            <Field label={say.progress.pushUps2} value={v.pushups} onChange={set("pushups")} unit={say.progress.max} />
+            <Field label={say.progress.pullUps2} value={v.pullups} onChange={set("pullups")} unit={say.progress.max} />
+            <Field label={say.progress.plank} value={v.plank_sec} onChange={set("plank_sec")} unit={say.progress.sec} />
           </View>
           <View style={s.fields}>
-            <Field label="Run distance" value={v.run_km} onChange={set("run_km")} unit="km" />
-            <Field label="Run time" value={v.run_min} onChange={set("run_min")} unit="min" />
+            <Field label={say.progress.runDistance} value={v.run_km} onChange={set("run_km")} unit={distanceUnit()} />
+            <Field label={say.progress.runTime} value={v.run_min} onChange={set("run_min")} unit={say.progress.min} />
             <Tap
               style={s.button}
               onPress={async () => {
@@ -304,19 +305,19 @@ function Benchmarks(props: { data: Data; onSave: (b: Omit<Benchmark, "date">) =>
                   pushups: toNum(v.pushups),
                   pullups: toNum(v.pullups),
                   plank_sec: toNum(v.plank_sec),
-                  run_km: toNum(v.run_km),
+                  run_km: toKm(v.run_km),
                   run_min: toNum(v.run_min),
                 });
                 if (ok) setOpen(false);
               }}
             >
-              <Text style={s.buttonText}>Save</Text>
+              <Text style={s.buttonText}>{say.common.save}</Text>
             </Tap>
           </View>
         </>
       ) : (
         <Tap style={s.ghost} onPress={() => setOpen(true)}>
-          <Text style={s.ghostText}>Log today's test</Text>
+          <Text style={s.ghostText}>{say.progress.logTodaysTest}</Text>
         </Tap>
       )}
     </View>
@@ -331,29 +332,28 @@ function Stake({ data, onSettle }: { data: Data; onSettle: (week: string, paid: 
   const settle = (week: string, paid: boolean) => runAction(() => onSettle(week, paid), week);
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Stake</Text>
+      <Text style={s.cardTitle}>{say.progress.stake}</Text>
       <Text style={[s.mid, data.stake.owed_inr > 0 && s.warn]}>
         {inr(data.stake.owed_inr)}
-        <Text style={s.unit}> owed</Text>
+        <Text style={s.unit}>{say.progress.owed}</Text>
       </Text>
-      {!!data.person?.paid_to && <Text style={s.dim}>Paid to {data.person.paid_to}</Text>}
+      {!!data.person?.paid_to && <Text style={s.dim}>{say.progress.paidTo(data.person.paid_to)}</Text>}
       {weeks.map((w) => (
         <View key={w.week_start} style={s.stakeRow}>
           <View style={s.flex}>
             <Text style={s.strong}>
-              Week of {short(w.week_start)}: {inr(w.owed_inr)}
+              {say.progress.weekOf({ weekStart: short(w.week_start), inr: inr(w.owed_inr) })}
             </Text>
             <Text style={s.dim}>
-              {w.misses} missed,{" "}
-              {w.settled ? "paid" : w.paid_inr > 0 ? `${inr(w.paid_inr)} paid, ${inr(w.remaining_inr)} added since` : "not paid"}
+              {say.progress.missed({ misses: w.misses, settled: w.settled, paidInr: w.paid_inr, inr: inr(w.paid_inr), inr2: inr(w.remaining_inr) })}
             </Text>
           </View>
           <Tap style={[s.ghost, busy === w.week_start && s.busy]} disabled={busy !== null} onPress={() => settle(w.week_start, !w.settled)}>
-            <Text style={s.ghostText}>{w.settled ? "Undo" : "Mark paid"}</Text>
+            <Text style={s.ghostText}>{w.settled ? say.progress.undo : say.progress.markPaid}</Text>
           </Tap>
         </View>
       ))}
-      {!weeks.length && <Text style={s.dim}>First miss is free. The second in a row costs {inr(data.second_miss ?? 0)}.</Text>}
+      {!weeks.length && <Text style={s.dim}>{say.progress.firstMissIsFreeThe(inr(data.second_miss ?? 0))}</Text>}
     </View>
   );
 }
@@ -368,29 +368,27 @@ function ReviewCard({ data, onWrite }: { data: Data; onWrite: () => Promise<bool
   const lastDone = review?.week_start === shift(data.week_start, -7);
   return (
     <View style={s.card}>
-      <Text style={s.cardTitle}>Sunday review</Text>
+      <Text style={s.cardTitle}>{say.common.sundayReview}</Text>
       {review && (
         <>
           <Text style={s.dim}>
-            Week of {short(review.week_start)}
-            {review.auto ? ". It wrote itself on Sunday night" : ""}
+            {say.progress.weekOf2({ weekStart: short(review.week_start), auto: review.auto })}
           </Text>
           <Text style={[s.mid, OFF_COURSE.includes(review.verdict) && s.warn]}>
             {VERDICT[review.verdict]}
           </Text>
           <Text style={s.body}>{review.summary}</Text>
           {!!review.evidence && <Text style={s.body}>{review.evidence}</Text>}
-          <Text style={s.label}>Next week</Text>
+          <Text style={s.label}>{say.progress.nextWeek}</Text>
           <Text style={s.body}>
-            {review.targets.kcal.toLocaleString()} kcal · {review.targets.protein_g}g protein · {review.targets.steps.toLocaleString()} steps
-            {review.diet_break ? " · maintenance week" : ""}
+            {say.progress.kcalGProteinSteps({ kcal: review.targets.kcal, proteinG: review.targets.protein_g, steps: review.targets.steps, dietBreak: review.diet_break })}
           </Text>
           <Text style={s.body}>{review.change}</Text>
-          <Text style={s.label}>Focus</Text>
+          <Text style={s.label}>{say.progress.focus}</Text>
           <Text style={s.focus}>{review.next_week_focus}</Text>
           {!!review.message_for_partner && !!data.person?.partner && (
             <Tap style={s.ghost} onPress={() => sendOnWhatsApp(review.message_for_partner)}>
-              <Text style={s.ghostText}>Send summary to {data.person.partner}</Text>
+              <Text style={s.ghostText}>{say.progress.sendSummaryTo(data.person.partner)}</Text>
             </Tap>
           )}
         </>
@@ -399,10 +397,10 @@ function ReviewCard({ data, onWrite }: { data: Data; onWrite: () => Promise<bool
         {busy ? (
           <ActivityIndicator color={c.accentInk} />
         ) : (
-          <Text style={s.buttonText}>{isMonday ? `${lastDone ? "Rewrite" : "Write"} last week's review` : isThisWeek ? "Rewrite this week's review" : "Write this week's review"}</Text>
+          <Text style={s.buttonText}>{isMonday ? say.progress.lastWeeksReview(lastDone) : isThisWeek ? say.progress.rewriteThisWeeksReview : say.progress.writeThisWeeksReview}</Text>
         )}
       </Tap>
-      {!review && <Text style={s.dim}>{data.coach === false ? "A plain summary of your week: days kept, weight and protein. Your targets stay as you set them." : "The coach reads the week, sets next week's targets and says what it changed."} If you do not ask, it writes itself on Sunday night.</Text>}
+      {!review && <Text style={s.dim}>{say.progress.ifYouDoNotAsk(data.coach)}</Text>}
     </View>
   );
 }

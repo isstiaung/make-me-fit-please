@@ -41,6 +41,7 @@ import { nextStep } from "./next";
 import { c, f } from "./theme";
 import { useReducedMotion } from "./motion";
 import { Icon, IconButton, Meter, WeekStrip, Tap } from "./ui";
+import { say } from "./text";
 
 export type { Tab } from "./nav";
 
@@ -117,14 +118,14 @@ function DayScreen(props: { title?: string; right?: ReactNode; children: (day: D
             <Text style={h.title}>{props.title ?? label(date)}</Text>
             <Text style={h.date}>{props.title ? `${label(date)}, ${longDate(date)}` : longDate(date)}</Text>
           </View>
-          <IconButton name="chevron-left" label="Previous day" onPress={() => setDate(shift(date, -1))} />
-          <IconButton name="chevron-right" label="Next day" disabled={isToday} onPress={() => setDate(shift(date, 1))} />
+          <IconButton name="chevron-left" label={say.screens.previousDay} onPress={() => setDate(shift(date, -1))} />
+          <IconButton name="chevron-right" label={say.screens.nextDay} disabled={isToday} onPress={() => setDate(shift(date, 1))} />
           {props.right}
         </View>
         {error && !day && (
           <Tap style={s.error} onPress={reload}>
             <Text style={s.errorText}>{error}</Text>
-            <Text style={s.errorHint}>Tap to retry</Text>
+            <Text style={s.errorHint}>{say.screens.tapToRetry}</Text>
           </Tap>
         )}
         {day ? props.children(day) : !error && <ActivityIndicator color={c.dim} style={s.loading} />}
@@ -136,7 +137,7 @@ function DayScreen(props: { title?: string; right?: ReactNode; children: (day: D
 export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => void; openSettings: () => void; openAway: () => void }) {
   const { date, setDate, isToday, run, health, connectHealth, reminders, watch, connectWatchWorkouts, focusOn } = useDay();
   return (
-    <DayScreen right={<IconButton name="cog-outline" label="Settings" onPress={openSettings} />}>
+    <DayScreen right={<IconButton name="cog-outline" label={say.screens.settings} onPress={openSettings} />}>
       {(day) => {
         const next = nextStep(day, new Date());
         const p = day.session_progress;
@@ -149,8 +150,8 @@ export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => v
           !isToday || Math.abs(carried) < 50
             ? ""
             : carried < 0
-              ? ` ${(-carried).toLocaleString()} over earlier this week, spread across ${day.week_budget.days_left} days.`
-              : ` ${carried.toLocaleString()} spare from earlier this week.`;
+              ? say.screens.overEarlierThisWeekSpread({ carried: (-carried), daysLeft: day.week_budget.days_left })
+              : say.screens.spareFromEarlierThisWeek(carried);
         return (
           <>
             <View style={h.strip}>
@@ -166,10 +167,9 @@ export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => v
               <Tap style={[s.card, h.sunday]} onPress={openAppSettings}>
                 <Icon name="bell-off-outline" size={22} color={c.warn} />
                 <View style={s.flex}>
-                  <Text style={h.connectTitle}>Reminders are switched off</Text>
+                  <Text style={h.connectTitle}>{say.screens.remindersAreSwitchedOff}</Text>
                   <Text style={s.dim}>
-                    Notifications are not allowed for Make Me Fit, so the wake-up and every other reminder stay silent. Tap to
-                    allow them in settings.
+                    {say.screens.notificationsAreNotAllowedFor}
                   </Text>
                 </View>
               </Tap>
@@ -178,18 +178,17 @@ export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => v
             {isToday && day.due.is_sunday && (day.due.measurements || day.due.review || day.due.benchmarks) && (
               <Tap style={[s.card, h.sunday]} onPress={() => go("progress")}>
                 <View style={s.flex}>
-                  <Text style={h.connectTitle}>Sunday review</Text>
+                  <Text style={h.connectTitle}>{say.common.sundayReview}</Text>
                   <Text style={s.dim}>
-                    {[
-                      day.due.measurements && "waist and neck",
-                      "front and side photos",
-                      day.due.benchmarks && "strength benchmarks",
-                      day.due.review && "the coach's review",
+                    {say.screens.itAllLivesInProgress([
+                      day.due.measurements && say.screens.waistAndNeck,
+                      say.screens.frontAndSidePhotos,
+                      day.due.benchmarks && say.screens.strengthBenchmarks,
+                      day.due.review && say.screens.theCoachsReview,
                     ]
                       .filter(Boolean)
                       .join(", ")
-                      .replace(/^./, (ch) => ch.toUpperCase())}
-                    . It all lives in Progress.
+                      .replace(/^./, (ch) => ch.toUpperCase()))}
                   </Text>
                 </View>
                 <Icon name="chevron-right" size={22} color={c.accent} />
@@ -203,7 +202,7 @@ export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => v
                 disabled={next.go === "home" && !next.focus}
               >
                 <View style={s.flex}>
-                  <Text style={h.heroLabel}>{day.day_type ? "Today" : "Next"}</Text>
+                  <Text style={h.heroLabel}>{day.day_type ? say.common.today : say.common.next}</Text>
                   <Text style={h.heroText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
                     {next.text}
                   </Text>
@@ -212,7 +211,7 @@ export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => v
                   </Text>
                 </View>
                 {next.go !== "home" && (
-                  <IconButton filled name="arrow-right" label={`Go to ${next.go}`} onPress={() => go(next.go)} />
+                  <IconButton filled name="arrow-right" label={say.screens.goTo(next.go)} onPress={() => go(next.go)} />
                 )}
               </Tap>
             )}
@@ -242,31 +241,31 @@ export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => v
             <View style={[s.card, h.sheet]}>
               <Meter
                 icon="food-drumstick-outline"
-                label="Protein"
+                label={say.common.protein}
                 value={day.totals.protein_g}
                 target={day.targets.protein_g}
                 display={`${day.totals.protein_g} / ${day.targets.protein_g}g`}
-                caption={proteinLeft > 0 ? `${proteinLeft}g to go` : "Target hit"}
+                caption={proteinLeft > 0 ? say.screens.gToGo(proteinLeft) : say.screens.targetHit}
                 onPress={() => go("eat")}
               />
               <View style={h.rule} />
               <Meter
                 icon="fire"
-                label="Calories"
+                label={say.common.calories}
                 value={day.totals.kcal}
                 target={kcalTarget}
                 display={`${day.totals.kcal.toLocaleString()} / ${kcalTarget.toLocaleString()}`}
-                caption={`${kcalLeft >= 0 ? `${kcalLeft.toLocaleString()} left today.` : `${(-kcalLeft).toLocaleString()} over today; the rest of the week absorbs it.`}${weekNote}`}
+                caption={say.screens.leftTodayAndWeek({ kcalLeft, kcalLeft2: (-kcalLeft), weekNote })}
                 capIsLimit
                 onPress={() => go("eat")}
               />
               <View style={h.rule} />
               <Meter
                 icon="dumbbell"
-                label="Session"
+                label={say.screens.session}
                 value={day.brief ? p.done : null}
                 target={Math.max(p.planned, 1)}
-                display={day.brief ? `${p.done} / ${p.planned} sets` : "No plan"}
+                display={day.brief ? say.screens.sets({ done: p.done, planned: p.planned }) : say.screens.noPlan}
                 caption={day.brief ? day.brief.session.title : undefined}
                 onPress={() => go("train")}
               />
@@ -275,8 +274,8 @@ export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => v
                 <Tap style={h.connect} onPress={connectHealth}>
                   <Icon name="watch-variant" size={20} color={c.accent} />
                   <View style={s.flex}>
-                    <Text style={h.connectTitle}>Connect your watch</Text>
-                    <Text style={s.dim}>Brings in sleep and steps from your watch, so you never type them.</Text>
+                    <Text style={h.connectTitle}>{say.screens.connectYourWatch}</Text>
+                    <Text style={s.dim}>{say.screens.bringsInSleepAndSteps}</Text>
                   </View>
                   <Icon name="chevron-right" size={20} color={c.dim} />
                 </Tap>
@@ -284,20 +283,20 @@ export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => v
                 <>
                   <Meter
                     icon="shoe-print"
-                    label="Steps"
+                    label={say.common.steps}
                     value={day.steps}
                     target={day.targets.steps}
-                    display={day.steps != null ? `${day.steps.toLocaleString()} / ${day.targets.steps.toLocaleString()}` : "No data"}
+                    display={day.steps != null ? `${day.steps.toLocaleString()} / ${day.targets.steps.toLocaleString()}` : say.screens.noData}
                   />
                   <View style={h.rule} />
                   <Meter
                     icon="weather-night"
-                    label="Sleep"
+                    label={say.screens.sleep}
                     value={day.sleep_hours}
                     target={7}
-                    display={day.sleep_hours != null ? `${day.sleep_hours.toFixed(1)} h` : "No data"}
+                    display={day.sleep_hours != null ? `${day.sleep_hours.toFixed(1)} h` : say.screens.noData}
                     // No sleep is not a sync problem: the watch only knows about a night it was worn for.
-                    caption={day.lights_out ? `Lights out ${day.lights_out}` : day.sleep_hours != null ? undefined : "Nothing recorded for last night. It fills in when the watch is worn to bed."}
+                    caption={day.lights_out ? say.screens.lightsOut(day.lights_out) : day.sleep_hours != null ? undefined : say.screens.nothingRecordedForLastNight}
                   />
                 </>
               )}
@@ -337,7 +336,7 @@ export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => v
 export function TrainScreen(links: TrainLinks) {
   const { isToday, setDay } = useDay();
   return (
-    <DayScreen title="Train">
+    <DayScreen title={say.common.train}>
       {(day) => <TrainDay day={day} isToday={isToday} setDay={setDay} links={links} />}
     </DayScreen>
   );
@@ -351,7 +350,7 @@ function TrainDay({ day, isToday, setDay, links }: { day: Day; isToday: boolean;
       <BriefCard day={day} isToday={isToday} onLoaded={setDay} links={links} />
       {!day.brief && !isToday && (
         <View style={s.card}>
-          <Text style={s.body}>No session was planned on this day.</Text>
+          <Text style={s.body}>{say.screens.noSessionWasPlannedOn}</Text>
         </View>
       )}
       <Extras day={day} links={links} />
@@ -366,7 +365,7 @@ function TrainDay({ day, isToday, setDay, links }: { day: Day; isToday: boolean;
 export function EatScreen() {
   const { date, isToday, run, setDay, setError, reload } = useDay();
   return (
-    <DayScreen title="Eat">
+    <DayScreen title={say.screens.eat}>
       {(day) => (
         <>
           <Progress day={day} kcalTarget={isToday ? day.week_budget.suggested_today_kcal : day.targets.kcal} />

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Make Me Fit",
     "slug": "make-me-fit-please",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -30,7 +30,7 @@
         "android.permission.health.READ_DISTANCE",
         "com.android.alarm.permission.SET_ALARM"
       ],
-      "versionCode": 2
+      "versionCode": 3
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -40,9 +40,17 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "The camera is used to log food from a photo and to take progress photos.",
+          "cameraPermission": "The camera is used to log food from a photo, to take progress photos and to scan the code that connects the app to your server.",
           "photosPermission": false,
           "microphonePermission": false
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "The camera is used to log food from a photo, to take progress photos and to scan the code that connects the app to your server.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
         }
       ],
       [

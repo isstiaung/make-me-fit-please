@@ -12,9 +12,9 @@ group: Start here
 
 | Step | Why |
 |---|---|
-| **You** | All optional. Height, birth year and sex make the calorie and body-fat sums closer |
+| **You** | All optional, except kilograms or pounds. Height, birth year and sex make the calorie and body-fat sums closer |
 | **Goal** | Lose weight to a goal, or hold where you are. Gaining is not supported |
-| **Training** | What you have to train with, and on which days. Nothing at all is fine |
+| **Training** | A [plan to start from](../how-it-works.md#the-plan), what you have to train with, and on which days. Nothing at all is fine, and you can switch plans later |
 | **Food** | 3 to 10 protein foods you eat often. They become a one-tap list on **Eat** |
 | **Your day** | When you wake and when you train. The reminders are placed around them |
 | **Your numbers** | Calories, protein and steps, worked out from the above. Change them if you like; **How is this worked out?** shows the sum |
