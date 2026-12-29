@@ -82,7 +82,7 @@ export function ExerciseThumb({ exercise, size = 52 }: { exercise: { picture: st
   return <Image source={exerciseImage(picture, 0)} style={[b.thumb, { width: size, height: size }]} contentFit="contain" cachePolicy="disk" recyclingKey={picture} onError={() => setFailed(picture)} />;
 }
 
-/** The numbered steps, then the mistake to avoid. */
+/** The numbered steps, the mistake to avoid, and who wrote them. */
 export function HowTo({ steps, tip, style }: { steps: string[]; tip?: string; style: StyleProp<TextStyle> }) {
   return (
     <>
@@ -92,6 +92,7 @@ export function HowTo({ steps, tip, style }: { steps: string[]; tip?: string; st
         </Text>
       ))}
       {!!tip && <Text style={style}>Watch out: {tip}</Text>}
+      <Text style={[style, b.dim]}>Written with AI and not checked by a coach. Stop if something hurts.</Text>
     </>
   );
 }

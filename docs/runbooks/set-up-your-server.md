@@ -30,7 +30,7 @@ An AI key is optional. See [Add the AI coach](./add-the-ai-coach.md).
    npm ci
    ```
 
-   The third line picks the latest release. If your terminal does not understand it, type `git checkout` and the newest version from the [releases page](https://github.com/isstiaung/make-me-fit-please/releases), such as `git checkout v1.0`. Git prints a note about a "detached HEAD"; that is expected.
+   The third line picks the latest release. If your terminal does not understand it, type `git checkout` and the newest version from the [releases page](https://github.com/isstiaung/make-me-fit-please/releases), such as `git checkout v1.1`. Git prints a note about a "detached HEAD"; that is expected.
 
 2. Run setup:
 

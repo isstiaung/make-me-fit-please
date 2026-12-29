@@ -46,7 +46,7 @@ function worst() {
   const days = [], sets = [], food = [], hevy = [], briefs = [], fasts = [];
   for (let n = 1100; n >= 1; n--) {
     const date = add(-n);
-    days.push({ date, weight_kg: n % 9 ? Math.round((104.8 - (1100 - n) * 0.02 + (n % 5) * 0.3) * 10) / 10 : null, day_type: n % 97 ? (n % 6 ? "full" : "light") : null, steps: n % 11 ? 9000 + ((n * 137) % 31000) : 0, sleep_hours: 6 + (n % 4) });
+    days.push({ date, weight_kg: n % 9 ? Math.round((112.4 - (1100 - n) * 0.02 + (n % 5) * 0.3) * 10) / 10 : null, day_type: n % 97 ? (n % 6 ? "full" : "light") : null, steps: n % 11 ? 9000 + ((n * 137) % 31000) : 0, sleep_hours: 6 + (n % 4) });
     food.push({ date, description: "Day of meals", quantity: null, kcal: 1700 + (n % 300), protein_g: 150, source: "manual" });
     if (n % 3 === 0) hevy.push({ id: `sample-${n}`, date, title: n % 2 ? "Antagonist superset upper body and Bulgarian split squats" : "A", exercises: JSON.stringify(LONG.map((e) => ({ name: e.name, sets: Array.from({ length: Math.min(e.sets, 5) }, (_, i) => ({ weight_kg: 142.5 + ((1100 - n) % 60), reps: 12 - i, seconds: null, distance_m: null })) }))) });
     if (n < 30) fasts.push({ started_at: `${add(-n - 1)}T14:00:00.000Z`, ended_at: `${date}T07:59:00.000Z`, goal_hours: 16 });
