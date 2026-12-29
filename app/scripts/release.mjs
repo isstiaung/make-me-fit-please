@@ -8,7 +8,7 @@
 // finished file is searched for its values before anything is signed.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,14 +47,26 @@ run("npm", ["run", "check"]);
 // A fresh temporary folder, so Metro has no cache of a build that did have an address in it.
 const temp = mkdtempSync(join(tmpdir(), "mmf-release-"));
 const env = { ...process.env, EXPO_NO_DOTENV: "1", TMPDIR: temp, NODE_ENV: "production" };
-// Compiled parts remember where their source was. This keeps the builder's home folder, and the
-// name in it, out of the file.
-const hide = `-ffile-prefix-map=${homedir()}=/build`;
-env.CFLAGS = [env.CFLAGS, hide].filter(Boolean).join(" ");
-env.CXXFLAGS = [env.CXXFLAGS, hide].filter(Boolean).join(" ");
 for (const key of Object.keys(env)) if (key.startsWith("EXPO_PUBLIC_")) delete env[key];
 run("npx", ["expo", "prebuild", "-p", "android", "--clean", "--no-install"], { env });
-run("./gradlew", ["assembleRelease", "-q", "-PreactNativeArchitectures=arm64-v8a,armeabi-v7a"], { cwd: join(APP, "android"), env });
+// Compiled parts remember where their source was. This keeps the builder's home folder, and the
+// name in it, out of the file. Android's build tools only take such a setting from Gradle.
+const hide = join(temp, "hide-paths.gradle");
+writeFileSync(
+  hide,
+  `allprojects {
+  ["com.android.application", "com.android.library"].each { id ->
+    plugins.withId(id) {
+      android.defaultConfig.externalNativeBuild.cmake {
+        cFlags "-ffile-prefix-map=${homedir()}=/build"
+        cppFlags "-ffile-prefix-map=${homedir()}=/build"
+      }
+    }
+  }
+}
+`,
+);
+run("./gradlew", ["assembleRelease", "-q", "--init-script", hide, "-PreactNativeArchitectures=arm64-v8a,armeabi-v7a"], { cwd: join(APP, "android"), env });
 rmSync(temp, { recursive: true, force: true });
 
 const built = join(APP, "android/app/build/outputs/apk/release/app-release.apk");
