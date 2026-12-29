@@ -80,7 +80,7 @@ export function TodayWorkout({ day, links, onError }: { day: Day; links: TrainLi
       <Text style={t.title}>{session.title}</Text>
       <Text style={t.dim}>
         {PLACE_NAME[session.place]}, about {session.minutes} minutes
-        {p.planned ? `, ${p.planned} sets` : ""}
+        {p.planned ? `, ${p.planned} ${p.planned === 1 ? "set" : "sets"}` : ""}
       </Text>
       {day.kit_now && !day.plan?.is_rest && (
         <Text style={t.dim}>
@@ -163,7 +163,7 @@ function useStartRoutine(day: Day, links: TrainLinks, onError: (m: string) => vo
       planDone || day.locked
         ? "It is logged as an extra workout. Extras don't count toward closing the day."
         : `Instead of today's plan, it counts toward the day and ${day.plan.is_rest ? "today's walk is dropped" : `${day.brief?.session.title ?? "today's session"} stays next in line`}.${
-            day.session_progress.done > 0 ? ` The ${day.session_progress.done} sets you have ticked off today will be cleared.` : ""
+            day.session_progress.done > 0 ? ` What you have ticked off today will be cleared.` : ""
           } As an extra, it is logged but doesn't count toward closing the day.`,
       buttons,
     );
