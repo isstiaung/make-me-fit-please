@@ -9,6 +9,7 @@ import { fromKey, shift, todayKey, toKey } from "./dates";
 import { EQUIPMENT_LIST, EQUIPMENT_NAME, loadLibrary } from "./exerciseLibrary";
 import { c, f } from "./theme";
 import { readPaste } from "./address";
+import { Scanner } from "./Scanner";
 import { ToldList, voiceShown, voiceToSave } from "./CoachSettings";
 import { STARTER_LIST } from "./starters";
 import { connect, connection } from "./connection";
@@ -445,9 +446,11 @@ function ServerCard({ settings, onNewKey }: { settings: Settings | null; onNewKe
   const [key, setKey] = useState<string | null>(null);
   const { busy, error, run } = useAction();
   // Same server, so the changes still waiting on this phone are kept and sent with the new key.
-  const saveKey = () =>
+  const [scanning, setScanning] = useState(false);
+  // The address stays the one in use: a code may name the same server another way.
+  const saveKey = (fresh = key!.trim()) =>
     run(async () => {
-      const to = { url: connection()!.url, key: key!.trim() };
+      const to = { url: connection()!.url, key: fresh };
       const problem = await tryConnection(to);
       if (problem) throw new Error(problem);
       connect(to);
@@ -465,6 +468,19 @@ function ServerCard({ settings, onNewKey }: { settings: Settings | null; onNewKe
         </Tap>
       ) : (
         <>
+          <Tap style={s.ghost} onPress={() => setScanning(true)} disabled={busy}>
+            <Text style={s.ghostText}>Scan the code</Text>
+          </Tap>
+          {scanning && (
+            <Scanner
+              onClose={() => setScanning(false)}
+              onRead={(found) => {
+                setScanning(false);
+                setKey(found.key);
+                void saveKey(found.key);
+              }}
+            />
+          )}
           <TextInput
             style={s.input}
             value={key}
@@ -475,7 +491,7 @@ function ServerCard({ settings, onNewKey }: { settings: Settings | null; onNewKe
             autoCorrect={false}
             accessibilityLabel="New app key"
           />
-          <Tap style={[s.button, (busy || key.trim().length < 8) && s.buttonOff]} onPress={saveKey} disabled={busy || key.trim().length < 8}>
+          <Tap style={[s.button, (busy || key.trim().length < 8) && s.buttonOff]} onPress={() => saveKey()} disabled={busy || key.trim().length < 8}>
             <Text style={s.buttonText}>{busy ? "Checking the key" : "Use this key"}</Text>
           </Tap>
           <Tap style={s.ghost} onPress={() => setKey(null)} disabled={busy}>
