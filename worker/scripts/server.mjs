@@ -12,7 +12,7 @@
 // Every command can be run again safely. Nothing is ever deleted.
 import { spawnSync } from "node:child_process";
 import { randomBytes, randomInt } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -52,12 +52,17 @@ const yes = async (question, fallback = "y") => /^y/i.test(await ask(`${question
 // --- Cloudflare -------------------------------------------------------------------------------
 
 const wranglerFile = join(ROOT, "node_modules", "wrangler", "bin", "wrangler.js");
-const account = () => (existsSync(OWN) ? own().account_id : undefined) ?? chosenAccount;
+const account = () => (existsSync(OWN) ? readOwn().account_id : undefined) ?? chosenAccount;
 let chosenAccount;
 /** Runs wrangler. `quiet` returns what it printed; otherwise it talks to the person directly. */
 function wrangler(args, { quiet = false, input, env = {}, allowFailure = false } = {}) {
   if (!existsSync(wranglerFile)) stop("Run `npm install` in this folder first.");
   const id = account();
+  // A waiting question holds the keyboard, and Ctrl-C with it. Closed, it reaches wrangler.
+  if (process.stdin.isTTY) {
+    questions?.close();
+    questions = null;
+  }
   const r = spawnSync(process.execPath, [wranglerFile, ...args], {
     cwd: ROOT,
     encoding: "utf8",
@@ -65,6 +70,8 @@ function wrangler(args, { quiet = false, input, env = {}, allowFailure = false }
     stdio: quiet ? ["pipe", "pipe", "pipe"] : input === undefined ? "inherit" : ["pipe", "inherit", "inherit"],
     env: { ...process.env, ...(id ? { CLOUDFLARE_ACCOUNT_ID: id } : {}), ...env },
   });
+  // Stopped by the person. Unwinding from here clears away anything half done on this computer.
+  if (r.signal) stop("Stopped. Run the same command again to carry on.");
   if (r.status !== 0 && !allowFailure) stop(quiet ? `Cloudflare's tool said:\n${(r.stderr || r.stdout || "").trim()}` : "That step did not finish. What went wrong is printed above; nothing after it was done.");
   return { ok: r.status === 0, out: r.stdout ?? "", err: r.stderr ?? "" };
 }
@@ -74,7 +81,8 @@ const json = (text) => {
   return JSON.parse(text.slice(Math.min(...starts)));
 };
 
-async function signIn() {
+/** Makes sure this computer is signed in to Cloudflare, asking for it if not. Returns who as. */
+function signedIn() {
   const who = () => {
     const r = wrangler(["whoami", "--json"], { quiet: true, allowFailure: true });
     try {
@@ -90,6 +98,19 @@ async function signIn() {
     wrangler(["login"]);
     info = who() ?? stop("Still not signed in to Cloudflare. Run this again when you are.");
   }
+  return info;
+}
+
+/** For a server already known here: signed in, and to the account it is in. */
+function reachAccount() {
+  const accounts = signedIn().accounts ?? [];
+  if (accounts.length && !accounts.some((a) => a.id === readOwn().account_id)) {
+    stop("This computer is signed in to a different Cloudflare account from the one your server is in. Run `npx wrangler logout`, then this again, and sign in to the right one.");
+  }
+}
+
+async function signIn() {
+  const info = signedIn();
   const accounts = info.accounts ?? [];
   if (!accounts.length) stop("Your Cloudflare sign-in has no account. Open dash.cloudflare.com once, then run this again.");
   if (accounts.length === 1) return accounts[0].id;
@@ -163,6 +184,19 @@ function send(secrets = null) {
     rmSync(work, { recursive: true, force: true });
   }
 }
+const LEFT_BEHIND = /^fit-[0-9a-f]{12}(\.ndjson)?$/;
+/** Clears what a run that was cut off (a power cut, a closed terminal) may have left: it can hold a key. */
+function clearLeftBehind() {
+  for (const name of readdirSync(tmpdir()).filter((n) => LEFT_BEHIND.test(n))) {
+    const path = join(tmpdir(), name);
+    try {
+      // An hour old, so that nothing still running loses its files.
+      if (Date.now() - statSync(path).mtimeMs > 3_600_000) rmSync(path, { recursive: true, force: true });
+    } catch {
+      // Someone else's, or gone already.
+    }
+  }
+}
 const migrate = () => patiently(["d1", "migrations", "apply", own().database_name, "--remote", "-c", BUILT], { CI: "1" });
 
 const newKey = () => randomBytes(24).toString("base64url");
@@ -217,6 +251,7 @@ async function setup() {
   say("This makes your own server on Cloudflare: a database, and the program the app talks to.");
   say();
   const known = existsSync(OWN) ? readOwn() : {};
+  if (known.account_id) reachAccount();
   chosenAccount = known.account_id ?? (await signIn());
 
   const name = known.name ?? (await ask("Name for your server (small letters, digits and dashes):", "make-me-fit"));
@@ -229,16 +264,42 @@ async function setup() {
     stop("Nothing was changed. Run this again and pick another name.");
   }
 
-  const database = known.database_name ?? name;
-  const find = () => json(wrangler(["d1", "list", "--json"], { quiet: true }).out).find((d) => d.name === database);
+  // This copy has lost its server.json. The names can be found again; what was only in that file cannot.
+  const recovered = {};
+  if (exists && !known.name) {
+    const bucket = `${name}-backups`;
+    const buckets = wrangler(["r2", "bucket", "list"], { quiet: true, allowFailure: true });
+    if (buckets.ok && new RegExp(`(^|\\s)${bucket}\\s*$`, "m").test(buckets.out)) {
+      if (await yes(`Your weekly backups are in "${bucket}". Keep them switched on?`)) recovered.backups_bucket = bucket;
+    } else say("No storage for weekly backups was found. If you had them on, run `npm run backups` after this.");
+    if (!["domain", "workers_dev", "vars"].some((k) => k in known)) {
+      say("\nThe server.json that was here may have held settings that cannot be read back from Cloudflare: your");
+      say("own domain, the workers.dev address switched off, or anything under \"vars\". Setup would undo them.");
+      if (!(await yes("Were there none of those, so it can carry on?", "n"))) {
+        stop("Nothing was changed. Put those lines in a new server.json first, then run this again. The guide \"Set up your server\" shows how, under \"If server.json is lost\".");
+      }
+    }
+  }
+
+  const databases = () => json(wrangler(["d1", "list", "--json"], { quiet: true }).out);
+  let database = known.database_name ?? name;
+  if (exists && !known.name && !known.database_name) {
+    // Usually it has the server's name, but not after going back to a saved copy.
+    const names = databases().map((d) => d.name);
+    say(`\nDatabases in this account: ${names.join(", ") || "none"}.`);
+    database = await ask("Which one holds your data? If you ever went back to a saved copy, it is the one you made then:", names.includes(name) ? name : "");
+  }
+  const find = () => databases().find((d) => d.name === database);
   let found = find();
+  // Never a new, empty one behind a server that is already in use.
+  if (!found && exists) stop(`There is no database called "${database}" in this account, and your server needs the one it had. Nothing was changed.`);
   if (found && !known.database_id && !exists && !(await yes(`There is already a database called "${database}". Use it, with whatever is in it?`, "n"))) stop("Nothing was changed. Run this again and pick another name.");
   if (!found) {
     say(`Making the database "${database}"...`);
     wrangler(["d1", "create", database], { quiet: true });
     found = find() ?? stop("The database was made but cannot be found yet. Run this again in a minute.");
   }
-  keep({ ...known, account_id: chosenAccount, name, database_name: database, database_id: found.uuid });
+  keep({ ...recovered, ...known, account_id: chosenAccount, name, database_name: database, database_id: found.uuid });
 
   build();
   say("Preparing the database...");
@@ -263,7 +324,7 @@ async function setup() {
 
   if (!key) {
     say();
-    say(`Your server is up to date at ${address}. Its app key is unchanged. To connect another phone, run \`npm run new-key\`.`);
+    say(`Your server is up to date at ${address}. Its app key is unchanged. If you never saw the key, or want to connect another phone, run \`npm run new-key\`.`);
     return;
   }
   showConnection(address, key);
@@ -286,13 +347,18 @@ async function update() {
   const values = own();
   const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
   if (git("rev-parse", "--is-inside-work-tree").status !== 0) stop("This folder was not made with `git clone`, so it cannot update itself. Clone the project again and copy your server.json into its worker folder.");
-  if (git("status", "--porcelain", "--untracked-files=no").stdout.trim()) stop("Some of the project's files have been changed here, and an update would mix with them. Nothing was done. Commit or undo your changes first.");
+  if (git("status", "--porcelain", "--untracked-files=no").stdout.trim()) stop("Some of the project's files have been changed here, and an update would mix with them. Nothing was done. Undo your changes first. To keep them, see \"It did not work\" in the guide \"Update to a new version\".");
   say("Looking for a new release...");
   if (git("fetch", "--tags", "--quiet", "origin").status !== 0) stop("Could not reach GitHub. Nothing was done.");
   const latest = git("tag", "--list", "v*", "--sort=-v:refname").stdout.split("\n").find((t) => /^v\d+\.\d+(\.\d+)?$/.test(t));
   if (!latest) stop("There is no release yet.");
   const now = git("rev-parse", "HEAD").stdout.trim();
   if (git("rev-list", "-n", "1", latest).stdout.trim() === now) return say(`You already have the latest release, ${latest}.`);
+  if (git("merge-base", "--is-ancestor", latest, "HEAD").status === 0) return say(`This copy is newer than the latest release, ${latest}. To send it to your server, run \`npm run deploy\`.`);
+  // The new version is checked out in place of this one, which would leave the person's own commits behind.
+  if (git("rev-list", "-n", "1", "HEAD", "--not", "--tags=v*").stdout.trim()) {
+    stop(`This copy has commits of its own, and an update would leave them behind. Nothing was done. To keep them, run \`git merge ${latest}\`, \`npm ci\` and \`npm run deploy\`.`);
+  }
   if (!(await yes(`Update to ${latest}?`))) return;
 
   const folder = join(ROOT, "backups");
@@ -300,7 +366,13 @@ async function update() {
   const file = join(folder, `before-${latest}-${new Date().toISOString().slice(0, 16).replace(":", "")}.sql`);
   build();
   say("Saving a copy of your data first...");
-  wrangler(["d1", "export", values.database_name, "--remote", "--output", file, "-c", BUILT]);
+  // Only this user of the computer can read it, from the moment it is made.
+  const mask = process.umask(0o077);
+  try {
+    wrangler(["d1", "export", values.database_name, "--remote", "--output", file, "-c", BUILT]);
+  } finally {
+    process.umask(mask);
+  }
   chmodSync(file, 0o600);
   say(`Saved to ${file}`);
 
@@ -308,7 +380,7 @@ async function update() {
   const install = spawnSync("npm", ["ci"], { cwd: ROOT, stdio: "inherit", shell: process.platform === "win32" });
   if (install.status !== 0) {
     git("checkout", "--quiet", now);
-    stop("Installing the new version failed, so this copy went back to the old one. Your server was not touched.");
+    stop("Installing the new version failed, so this copy went back to the old one. Your server was not touched. Run `npm ci` before anything else here, and try again when it works.");
   }
   // The new version's own deploy, in case how it is done has changed.
   const done = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "deploy"], { cwd: ROOT, stdio: "inherit" });
@@ -327,8 +399,10 @@ async function newKeyCommand() {
   const key = newKey();
   setSecret("APP_TOKEN", key);
   if (address) {
-    await prove(address, key);
+    // Shown first: it is in force already, and is kept nowhere else.
     showConnection(address, key);
+    say("\nChecking that it works. This can take a minute or two...");
+    say((await prove(address, key)) ? "It does." : "It has not answered yet.");
     say("\nFor a minute or two Cloudflare may still refuse the new key now and then. If the app says it is not");
     say("right, wait a moment and try again.");
   } else say(`\n  App key   ${key}\n`);
@@ -364,7 +438,7 @@ async function partner() {
 
 async function backups() {
   const values = own();
-  if (values.backups_bucket) return say("Weekly backups are already on.");
+  if (values.backups_bucket) return say("Weekly backups are already on. Settings, Backup in the app shows when the last copy was made.");
   say("Every Monday a full copy of your data is saved to Cloudflare's file storage, R2. It has a free");
   say("allowance far larger than this needs, but Cloudflare asks for a payment card to switch R2 on.");
   if (!(await yes("Switch weekly backups on?"))) return;
@@ -372,7 +446,13 @@ async function backups() {
   const made = wrangler(["r2", "bucket", "create", bucket], { quiet: true, allowFailure: true });
   if (!made.ok && !/already exists|10004/i.test(made.err + made.out)) stop(`Could not make the storage. If R2 is not switched on yet, do that at dash.cloudflare.com under R2, then run this again.\n${made.err.trim()}`);
   keep({ ...values, backups_bucket: bucket });
-  send();
+  try {
+    send();
+  } catch (error) {
+    // Not on until the server has it, so running this again does the whole of it again.
+    keep(values);
+    throw error;
+  }
   say("Done. The first copy is made next Monday; Settings, Backup in the app shows the date.");
 }
 
@@ -436,13 +516,27 @@ async function hevy() {
 }
 
 const COMMANDS = { setup, deploy, update, "new-key": newKeyCommand, "ai-key": aiKey, partner, backups, restore, hevy };
+/** These talk to Cloudflare for a server already known here. Setup signs in by itself; a restore needs only the app key. */
+const NEED_CLOUDFLARE = ["deploy", "update", "new-key", "ai-key", "partner", "backups", "hevy"];
 const command = COMMANDS[process.argv[2]];
+// Without a listener these end the program on the spot, leaving the file with the keys in it. With
+// one, wrangler is stopped by the same signal, the step under way unwinds, and then this runs.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(130));
+// Opened now: opened for the first time once the terminal has closed, it would wait for ever.
+void process.stderr;
 try {
   if (!command) stop(`Use one of: ${Object.keys(COMMANDS).join(", ")}.`);
+  clearLeftBehind();
+  if (NEED_CLOUDFLARE.includes(process.argv[2])) {
+    own();
+    reachAccount();
+  }
   await command();
 } catch (error) {
-  if (!(error instanceof Stop)) throw error;
-  console.error(`\n${error.message}`);
+  // Ctrl-C or Ctrl-D at a question is an answer too.
+  const left = error?.code === "ABORT_ERR";
+  if (!(error instanceof Stop) && !left) throw error;
+  console.error(`\n${left ? "Stopped." : error.message}`);
   process.exitCode = 1;
 } finally {
   questions?.close();

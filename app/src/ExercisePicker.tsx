@@ -1,7 +1,8 @@
 // The exercise library as a list to search and filter: by name, by the muscle it mainly works,
 // and by whether it fits the kit at a place. The same list browses the library and picks an
 // exercise to add or swap in, and makes a custom exercise when nothing fits.
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { newId } from "./outbox";
 import { FlatList, Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, type Equipment, type ExerciseKind, type LibraryExercise, type Muscle, type Place } from "./api";
 import { ExerciseThumb } from "./ExerciseBits";
@@ -132,10 +133,12 @@ function CustomExercise({ initialName, onMade, onCancel }: { initialName: string
   const [equipment, setEquipment] = useState<Equipment[]>([]);
   const [primary, setPrimary] = useState<Muscle[]>([]);
   const save = useAction();
+  /** The same for every try, so adding it again after a lost answer does not make a second one. */
+  const id = useRef(newId()).current;
   const toggle = <T,>(list: T[], x: T) => (list.includes(x) ? list.filter((y) => y !== x) : [...list, x]);
   const make = () =>
     save.run(async () => {
-      const { exercise } = await api.addCustomExercise({ name: name.trim(), kind, equipment, primary, secondary: [] });
+      const { exercise } = await api.addCustomExercise({ id, name: name.trim(), kind, equipment, primary, secondary: [] });
       addToLibrary(exercise);
       onMade(exercise);
     });

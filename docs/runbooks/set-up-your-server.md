@@ -50,8 +50,20 @@ The key is long and capital letters matter, so copy it to your phone instead of 
 
 - **The app key is shown once and saved nowhere.** Lost it? [Make a new one](./new-phone-or-lost-key.md).
 - **Setup can be run again.** It finds what it made before, keeps your data and leaves your key alone.
-- It writes `server.json` in the `worker` folder: your server's name and address, its database id and your Cloudflare account id. Git ignores it. It holds no passwords, but don't paste it into a public issue. Keep it, because every other command needs it. If it is lost, running setup again writes it back.
+- It writes `server.json` in the `worker` folder: your server's name and address, its database id and your Cloudflare account id. Git ignores it. It holds no passwords, but don't paste it into a public issue. Keep it, because every other command needs it. If it is lost, see below.
 - **Never run `wrangler deploy` yourself.** It would make a second server with an empty database. Use `npm run deploy`.
+
+## If server.json is lost
+
+Run `npm run setup` again and give the same name as before. It finds your server, asks which database is yours and whether to keep your weekly backups, and leaves your key alone. The database has the same name as your server, unless you once went [back to a saved copy](./update.md): then it is the one you made for that.
+
+It cannot find what was only written in that file: your own domain, the `workers.dev` address switched off, and anything under `vars`. If you had any of those, put them in a new `server.json` before you run setup, for example:
+
+```
+{
+  "domain": "fit.example.com"
+}
+```
 
 ## It did not work
 

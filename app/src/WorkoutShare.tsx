@@ -42,7 +42,7 @@ function ShareSheet({ workout, elapsedMinutes, onClose }: { workout: Workout; el
       if (from === "camera") {
         const permission = await ImagePicker.requestCameraPermissionsAsync();
         if (!permission.granted) {
-          Alert.alert("Camera is off", "Allow the camera for Fit in Android settings to take a photo.");
+          Alert.alert("Camera is off", "Allow the camera for Make Me Fit in Android settings to take a photo.");
           return;
         }
       }
@@ -127,7 +127,7 @@ function Picture({ workout, photo, elapsedMinutes, scale }: { workout: Workout; 
       )}
       <View style={[s.pictureInner, { padding: z(20) }]}>
         <View style={s.brandRow}>
-          <Text style={[s.brand, { fontSize: z(22) }]}>FIT</Text>
+          <Text style={[s.brand, { fontSize: z(22) }]}>MAKE ME FIT</Text>
           <Text style={[s.when, { fontSize: z(12) }]}>{longDate(workout.date)}</Text>
         </View>
         <View style={s.flex} />

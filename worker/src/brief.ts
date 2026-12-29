@@ -1,6 +1,6 @@
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
-import { RefusedError, type Credentials, makeClient } from "./claude";
+import { RefusedError, UnreadableError, type Credentials, makeClient } from "./claude";
 import type { SessionExercise } from "./workouts";
 
 /** What the coach writes each morning. The session itself comes from the plan (plan.ts), never from the coach. */
@@ -152,7 +152,7 @@ export async function writeNote(creds: Credentials, ctx: BriefContext): Promise<
     output_config: { effort: "medium", format: zodOutputFormat(NoteSchema) },
   });
   if (response.stop_reason === "refusal") throw new RefusedError("The coach declined to write the note.");
-  if (!response.parsed_output) throw new Error(`No note (stop_reason: ${response.stop_reason})`);
+  if (!response.parsed_output) throw new UnreadableError(`No note (stop_reason: ${response.stop_reason})`);
   return response.parsed_output;
 }
 

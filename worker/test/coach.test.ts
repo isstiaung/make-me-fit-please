@@ -4,7 +4,7 @@ import type { BriefContext } from "../src/brief";
 import { at, evidence, startBackend, type Backend } from "./backend";
 
 // The coach is never called: these stand in for it and keep what it was given.
-const coach = vi.hoisted(() => ({ notes: [] as unknown[], reviews: [] as unknown[], fail: false }));
+const coach = vi.hoisted(() => ({ notes: [] as unknown[], reviews: [] as unknown[], fail: false, kcal: 1700, diet_break: false }));
 vi.mock("../src/brief", async (original) => ({
   ...(await original<typeof import("../src/brief")>()),
   writeNote: async (_: unknown, ctx: unknown) => {
@@ -17,7 +17,7 @@ vi.mock("../src/review", async (original) => ({
   writeReview: async (_: unknown, data: unknown, profile: string) => {
     if (coach.fail) throw new Error("down");
     coach.reviews.push({ data, profile });
-    return { verdict: "on_track", summary: "s", evidence: "", targets: { kcal: 1700, protein_g: 150, steps: 8000 }, change: "c", diet_break: false, next_week_focus: "f", message_for_partner: "m" };
+    return { verdict: "on_track", summary: "s", evidence: "", targets: { kcal: coach.kcal, protein_g: 150, steps: 8000 }, change: "c", diet_break: coach.diet_break, next_week_focus: "f", message_for_partner: "m" };
   },
 }));
 
@@ -35,6 +35,8 @@ afterAll(async () => {
 beforeEach(async () => {
   coach.notes.length = coach.reviews.length = 0;
   coach.fail = false;
+  coach.kcal = 1700;
+  coach.diet_break = false;
   await b.reset();
 });
 
@@ -141,6 +143,82 @@ describe("the review writing itself", () => {
     at("2026-12-26", "23:30");
     await b.cron();
     expect(await review()).toEqual([]);
+  });
+});
+
+describe("asking for the same review again", () => {
+  const next = (date: string) => b.DB.prepare("SELECT kcal FROM target_set WHERE effective_from = ?").bind(date).first<{ kcal: number }>().then((r) => r?.kcal);
+  const ask = async (kcal: number, diet_break = false) => {
+    Object.assign(coach, { kcal, diet_break });
+    expect((await b.send("POST", "/v1/review", {})).status).toBe(200);
+  };
+  beforeEach(async () => {
+    await on.weigh("2026-12-22");
+    at("2026-12-27", "18:00");
+  });
+
+  it("starts from the same targets each time", async () => {
+    await ask(1000);
+    expect(await next("2026-12-28")).toBe(1700);
+    await ask(1000);
+    expect(await next("2026-12-28")).toBe(1700);
+  });
+
+  it("does not take its own first answer, a maintenance week, for the week that ended", async () => {
+    await b.run("INSERT INTO target_set (effective_from, kcal, protein_g, steps, source) VALUES ('2026-12-21', 2400, 150, 8000, 'hand')");
+    await ask(2600, true);
+    expect(await next("2026-12-28")).toBe(2600);
+    await ask(1500);
+    expect(await next("2026-12-28")).toBe(2200);
+  });
+
+  it("leaves a maintenance week in one step, both times, and no further than one step below the deficit", async () => {
+    await ask(2500, true);
+    await on.weigh("2026-12-30");
+    at("2027-01-03", "18:00");
+    await ask(1900);
+    expect(await next("2027-01-04")).toBe(1900);
+    await ask(1900);
+    expect(await next("2027-01-04")).toBe(1900);
+    // Written for them on Sunday night, then asked for on Monday.
+    await b.run("DELETE FROM review WHERE week_start = '2026-12-28'");
+    await b.run("DELETE FROM target_set WHERE effective_from = '2027-01-04'");
+    at("2027-01-03", "23:30");
+    await b.cron();
+    at("2027-01-04", "08:00");
+    await ask(1000);
+    expect(await next("2027-01-04")).toBe(1700);
+  });
+
+  it("on a Monday is always for the week that ended, and leaves the next Sunday's to be written", async () => {
+    at("2026-12-27", "23:30");
+    await b.cron();
+    at("2026-12-28", "08:00");
+    await ask(1700);
+    await ask(1700);
+    expect((await b.DB.prepare("SELECT week_start FROM review").all()).results).toEqual([{ week_start: "2026-12-21" }]);
+    expect(await next("2027-01-04")).toBeUndefined();
+    await on.weigh("2026-12-30");
+    at("2027-01-03", "23:30");
+    await b.cron();
+    expect(await b.DB.prepare("SELECT COUNT(*) AS n FROM review").first()).toEqual({ n: 2 });
+  });
+
+  it("goes back to the deficit in one step after two maintenance weeks as well", async () => {
+    await b.run("INSERT INTO target_set (effective_from, kcal, protein_g, steps, source) VALUES ('2026-12-21', 1900, 150, 8000, 'hand')");
+    for (const [sunday, kcal, breaking] of [["2026-12-27", 2500, true], ["2027-01-03", 2500, true], ["2027-01-10", 1900, false]] as const) {
+      await on.weigh(sunday);
+      at(sunday, "18:00");
+      await ask(kcal, breaking);
+    }
+    expect(await next("2027-01-11")).toBe(1900);
+  });
+
+  it("still follows a change the person makes between the two", async () => {
+    await ask(1700);
+    await b.send("PUT", "/v1/settings/targets", { kcal: 2300, protein_g: 150, steps: 8000 });
+    await ask(2300);
+    expect(await next("2026-12-28")).toBe(2300);
   });
 });
 

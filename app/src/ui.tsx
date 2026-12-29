@@ -30,6 +30,7 @@ export function Tap({ style, flat, onPressIn, onPressOut, ...rest }: Omit<Pressa
   useEffect(() => () => scale.setValue(1), [scale]);
   return (
     <AnimatedPressable
+      accessibilityRole="button"
       {...rest}
       onPressIn={(e) => {
         setHeld(true);

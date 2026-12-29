@@ -80,6 +80,11 @@ is one).
   database. One new file in `worker/migrations` per change.
 - **Changes to a workout** go through `workoutSync.ts`, never straight to the API, so they keep their
   order and survive no signal.
+- **A request that adds something** carries an id, and one that ticks something says what it should be, so
+  sending it again after a lost answer changes nothing. The server still takes both without, from an older app.
+- **Today** is `todayKey()` from `dates.ts`, never the phone's own date. Small files are saved through
+  `savedFile.ts`, and leaving a server goes through `leave.ts`: anything new kept for a server is cleared there.
+- **A new column that holds JSON** goes in `BACKUP_JSON`, so a damaged backup is refused.
 - **Reminders** are rebuilt only through `syncReminders`. Android allows about 500 alarms an app, and a
   test adds up the schedule.
 - **Names ending in `_inr`** are amounts in the owner's own currency. The name is older than the

@@ -139,8 +139,16 @@ async function saveStored(db: D1Database, w: Stored, next: WorkoutState, op: Op,
 }
 
 /** The id the phone gives a change, so one sent twice is made once. */
-const opId = (v: unknown): string | null => (typeof v === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v) ? v : null);
-const wasApplied = async (db: D1Database, id: string) => !!(await db.prepare("SELECT 1 AS x FROM applied_op WHERE id = ?").bind(id).first());
+export const opId = (v: unknown): string | null => (typeof v === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v) ? v : null);
+/** The end of a key for something new: from the request's id, so the same request makes the same key. */
+const keyEnd = (id: string | null) => id?.replace(/[^A-Za-z0-9]/g, "").toLowerCase().slice(-12) || Date.now().toString(36);
+export const wasApplied = async (db: D1Database, id: string) => !!(await db.prepare("SELECT 1 AS x FROM applied_op WHERE id = ?").bind(id).first());
+/** Notes that a change was made, in the same batch as the change itself. */
+export const markApplied = (db: D1Database, id: string) => [
+  db.prepare("INSERT INTO applied_op (id) VALUES (?)").bind(id),
+  // A change is only ever sent again within a day or so.
+  db.prepare("DELETE FROM applied_op WHERE at < datetime('now', '-14 days')"),
+];
 
 /**
  * When something the phone is only now able to send happened. The phone says how many seconds
@@ -269,13 +277,7 @@ export function workoutRoutes(deps: Deps) {
     const withIds = { ...stored.state, exercises: stored.state.exercises.map((e) => (e.id ? e : { ...e, id: resolveId(e.name, null, customs) })) };
     const next = applyOp(withIds, op, (e: NewExercise) => kindFor(e, customs));
     if (typeof next === "string") return c.json({ error: next }, 400);
-    const mark = id
-      ? [
-          c.env.DB.prepare("INSERT INTO applied_op (id) VALUES (?)").bind(id),
-          // A change is only ever sent again within a day or so.
-          c.env.DB.prepare("DELETE FROM applied_op WHERE at < datetime('now', '-14 days')"),
-        ]
-      : [];
+    const mark = id ? markApplied(c.env.DB, id) : [];
     try {
       await saveStored(c.env.DB, stored, { ...next, exercises: next.exercises.map((e) => (e.id ? e : { ...e, id: resolveId(e.name, null, customs) })) }, op, mark);
     } catch (error) {
@@ -348,12 +350,16 @@ export function workoutRoutes(deps: Deps) {
     const today = deps.todayKey();
     if (isLocked(date, today)) return c.json({ error: LOCKED }, 409);
     if (date > today) return c.json({ error: "That day has not happened yet." }, 409);
-    const body = await c.req.json<{ key?: unknown }>().catch(() => null);
+    const body = await c.req.json<{ key?: unknown; id?: unknown }>().catch(() => null);
+    // The phone names the workout, so one asked for again after a lost answer is not a second one.
+    const named = opId(body?.id);
+    const made = async () => !!named && !!(await c.env.DB.prepare("SELECT 1 AS x FROM extra_workout WHERE id = ? AND date = ?").bind(named, date).first());
+    if (await made()) return c.json(await respond(c.env.DB, date, named, false));
     const cfg = await Config.load(c.env.DB);
     const routine = typeof body?.key === "string" ? sessionByKey(cfg.get("training", today), body.key) : null;
     if (body?.key != null && !routine) return c.json({ error: "No such routine." }, 404);
     const day = await deps.loadDay(c.env.DB, date);
-    const id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+    const id = named ?? crypto.randomUUID().replace(/-/g, "").slice(0, 16);
     // A routine done as an extra is fitted to what the person has on that day, as the plan's sessions are.
     const now = kitNow(cfg, date);
     const exercises = routine ? fitExercises(sessionAt(routine, day.plan.round).exercises, now?.has ?? null, now ? await loadCustoms(c.env.DB) : undefined) : [];
@@ -361,7 +367,11 @@ export function workoutRoutes(deps: Deps) {
       "INSERT INTO extra_workout (id, date, routine_key, title, place, exercises, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
       .bind(id, date, routine?.key ?? null, routine?.title ?? "Workout", routine?.place ?? "anywhere", JSON.stringify(exercises), new Date().toISOString())
-      .run();
+      .run()
+      .catch(async (error) => {
+        // Both copies arrived at once: the other one made it.
+        if (!(await made())) throw error;
+      });
     return c.json(await respond(c.env.DB, date, id, false));
   });
 
@@ -369,7 +379,7 @@ export function workoutRoutes(deps: Deps) {
   app.post("/day/:date/workouts/:wid/routine", async (c) => {
     const { date, wid } = c.req.param();
     if (!validDate(date)) return c.json({ error: "bad date" }, 400);
-    const body = await c.req.json<{ mode?: unknown; title?: unknown }>().catch(() => null);
+    const body = await c.req.json<{ mode?: unknown; title?: unknown; id?: unknown }>().catch(() => null);
     const stored = await loadStored(c.env.DB, date, wid);
     if (!stored) return c.json({ error: "No such workout." }, 404);
     if (!stored.state.exercises.length) return c.json({ error: "Add an exercise first." }, 409);
@@ -389,7 +399,10 @@ export function workoutRoutes(deps: Deps) {
     } else if (body?.mode === "new") {
       const title = typeof body.title === "string" ? body.title.trim() : "";
       if (!title || title.length > 60) return c.json({ error: "Give the routine a name of up to 60 characters." }, 400);
-      key = `r_${slug(title)}_${Date.now().toString(36)}`;
+      const named = opId(body.id);
+      key = `r_${slug(title)}_${keyEnd(named)}`;
+      // Asked for again because the answer was lost: it is there already.
+      if (named && training.sessions.some((s) => s.key === key)) return c.json({ key, ...(await respond(c.env.DB, date, wid, false)) });
       // How long it takes is the routine it came from, else about two and a half minutes a set;
       // never this session's clock, which a workout cut short would set far too low.
       const source = stored.routine_key ? sessionByKey(training, stored.routine_key) : null;
@@ -460,15 +473,15 @@ export function workoutRoutes(deps: Deps) {
   });
 
   app.post("/library/custom", async (c) => {
-    const v = await c.req.json<{ name?: unknown; kind?: unknown; equipment?: unknown; primary?: unknown; secondary?: unknown }>().catch(() => null);
+    const v = await c.req.json<{ id?: unknown; name?: unknown; kind?: unknown; equipment?: unknown; primary?: unknown; secondary?: unknown }>().catch(() => null);
     const name = typeof v?.name === "string" ? v.name.trim() : "";
     const list = <T extends string>(x: unknown, allowed: readonly T[]): x is T[] => Array.isArray(x) && x.length <= allowed.length && x.every((y) => allowed.includes(y));
     if (!name || name.length > 60) return c.json({ error: "Give the exercise a name of up to 60 characters." }, 400);
     if (!KINDS.includes(v!.kind as ExerciseKind)) return c.json({ error: "Say how it is logged." }, 400);
     if (!list(v!.equipment, EQUIPMENT) || !list(v!.primary, MUSCLES) || !list(v!.secondary ?? [], MUSCLES)) return c.json({ error: "Pick equipment and muscles from the lists." }, 400);
     if (!(v!.primary as string[]).length) return c.json({ error: "Pick at least one muscle it mainly works." }, 400);
-    const id = `c_${slug(name)}_${Date.now().toString(36)}`;
-    await c.env.DB.prepare("INSERT INTO custom_exercise (id, name, kind, equipment, primary_muscles, secondary_muscles) VALUES (?, ?, ?, ?, ?, ?)")
+    const id = `c_${slug(name)}_${keyEnd(opId(v!.id))}`;
+    await c.env.DB.prepare("INSERT INTO custom_exercise (id, name, kind, equipment, primary_muscles, secondary_muscles) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING")
       .bind(id, name, v!.kind, JSON.stringify(v!.equipment), JSON.stringify(v!.primary), JSON.stringify(v!.secondary ?? []))
       .run();
     return c.json({ exercise: (await loadCustoms(c.env.DB)).get(id) });

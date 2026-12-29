@@ -235,7 +235,7 @@ export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => v
             <MinimumDay
               day={day}
               isToday={isToday}
-              onTick={(key) => run(() => api.toggleChecklist(date, key), (d) => guessChecklist(d, key))}
+              onTick={(key) => run(() => api.tickChecklist(date, key, !day.checklist.find((i) => i.key === key)?.done), (d) => guessChecklist(d, key))}
               onClose={() => run(() => closeDay(date, "floor"))}
             />
 
@@ -320,7 +320,7 @@ export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => v
 
             <Habits
               day={day}
-              onToggle={(key) => run(() => api.toggleHabit(date, key), (d) => guessHabit(d, key))}
+              onToggle={(key) => run(() => api.tickHabit(date, key, !day.habits.find((h) => h.key === key)?.done), (d) => guessHabit(d, key))}
               onSkip={(key, skipped) => run(() => api.setSkip(date, `habit:${key}`, skipped), (d) => guessSkip(d, `habit:${key}`, skipped))}
             />
 
@@ -371,7 +371,7 @@ export function EatScreen() {
         <>
           <Progress day={day} kcalTarget={isToday ? day.week_budget.suggested_today_kcal : day.targets.kcal} />
           <FocusPoint id="checklist">
-            <Checklist day={day} onToggle={(key) => run(() => api.toggleChecklist(date, key), (d) => guessChecklist(d, key))} />
+            <Checklist day={day} onToggle={(key) => run(() => api.tickChecklist(date, key, !day.checklist.find((i) => i.key === key)?.done), (d) => guessChecklist(d, key))} />
           </FocusPoint>
           {!day.locked && (
             <FocusPoint id="log">

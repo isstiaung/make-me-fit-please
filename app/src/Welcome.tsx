@@ -2,12 +2,13 @@
 // a phone that connects to a server already set up goes straight in.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ActivityIndicator, BackHandler, Linking, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { api, tryConnection, type Equipment, type Pace, type Person, type Proposal } from "./api";
+import { api, ApiError, tryConnection, type Equipment, type Pace, type Person, type Proposal } from "./api";
 import { cleanAddress, readPaste } from "./address";
-import { connect, disconnect, markReady, serverReady } from "./connection";
+import { connect, markReady, serverReady } from "./connection";
 import { EQUIPMENT_LIST, EQUIPMENT_NAME } from "./exerciseLibrary";
 import { FOOD_GROUPS, type Food } from "./foods";
 import { currencyFor } from "./money";
+import { leaveServer } from "./leave";
 import { c, f } from "./theme";
 import { Tap } from "./ui";
 import { useAction } from "./useAction";
@@ -112,7 +113,10 @@ export function SetupGate({ children }: { children: ReactNode }) {
       .settings()
       // A server from before setup existed has no person, and is in use already.
       .then((s) => (s.person && !s.person.set_up ? setGate({ status: "setup" }) : ready()))
-      .catch((e) => setGate({ status: "failed", error: (e as Error).message }));
+      .catch((e) =>
+        // Settings cannot be reached from here, so its advice to go there would lead nowhere.
+        setGate({ status: "failed", error: e instanceof ApiError && e.status === 401 ? "Your server does not accept this app key. A new one can take a minute or two to work, so wait a moment and try again. If it still fails, connect again with the right key." : (e as Error).message }),
+      );
   }, [gate.status]);
   if (gate.status === "ready") return children;
   if (gate.status === "setup") return <Setup onDone={ready} />;
@@ -122,7 +126,7 @@ export function SetupGate({ children }: { children: ReactNode }) {
         <>
           <Text style={w.warn}>{gate.error}</Text>
           <Button label="Try again" onPress={() => setGate({ status: "checking" })} />
-          <Button label="Connect to a different server" ghost onPress={() => disconnect()} />
+          <Button label="Connect to a different server" ghost onPress={() => void leaveServer()} />
         </>
       ) : (
         <ActivityIndicator color={c.dim} />
@@ -200,6 +204,9 @@ function Setup({ onDone }: { onDone: () => void }) {
       const now = toNum(weight);
       if (now == null || now < 35 || now > 250) return "Enter your weight now in kilograms.";
       if (losing && !(toNum(goal) != null && toNum(goal)! < now)) return "Enter a goal below your weight now, or choose to hold your weight.";
+      // The same limit as the server's, said here and not four steps later.
+      const tall = toNum(height);
+      if (losing && tall && toNum(goal)! / (tall / 100) ** 2 < 18.5) return "That goal is below a healthy weight for your height. Pick a higher one.";
     }
     if (step === 2 && !days.length) return "Pick at least one training day.";
     if (step === 3 && foods.length < 3) return `Pick ${3 - foods.length} more. On a bad day, ticking three of these still counts.`;
@@ -230,6 +237,9 @@ function Setup({ onDone }: { onDone: () => void }) {
         wake: { hour: Number(time![1]), minute: Number(time![2]) },
         evening,
         targets: { kcal: toNum(numbers.kcal) ?? 0, protein_g: toNum(numbers.protein) ?? 0, steps: toNum(numbers.steps) ?? 0 },
+      }).catch((e) => {
+        // Set up already: the answer to an earlier press was lost on the way.
+        if (!(e instanceof ApiError && e.status === 409)) throw e;
       });
       onDone();
     });

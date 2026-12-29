@@ -11,6 +11,9 @@ const set = (next: Partial<Store>) => {
   listeners.forEach((l) => l());
 };
 
+/** Empties it, for when the phone leaves its server: the next one has its own. */
+export const forgetLibrary = () => set({ status: "idle", error: null, exercises: [], byId: new Map(), kit: null });
+
 export async function loadLibrary(force = false) {
   if (!force && (store.status === "loading" || store.status === "ready")) return;
   set({ status: "loading", error: null });

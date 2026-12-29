@@ -14,9 +14,9 @@ import { BackHandler, Keyboard, KeyboardAvoidingView, StyleSheet, Text, View } f
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useConnection } from "./src/connection";
 import { ConnectScreen, SetupGate } from "./src/Welcome";
-import { DayProvider } from "./src/DayContext";
-import { useDay } from "./src/DayContext";
-import { toKey } from "./src/dates";
+import { DayProvider, useDay } from "./src/DayContext";
+import { ErrorScreen } from "./src/ErrorScreen";
+import { todayKey } from "./src/dates";
 import { readTap } from "./src/links";
 import { ExerciseScreen, ExercisesScreen, WorkoutScreen, WorkoutsScreen } from "./src/History";
 import { ProfileScreen } from "./src/Profile";
@@ -75,11 +75,13 @@ export default function App() {
         <KeyboardAvoidingView style={s.flex} behavior="padding">
           {connected ? (
             // Keyed by server, so nothing of one is ever shown for another.
-            <SetupGate key={connected.url}>
-              <DayProvider>
-                <Tabs />
-              </DayProvider>
-            </SetupGate>
+            <ErrorScreen key={connected.url}>
+              <SetupGate>
+                <DayProvider>
+                  <Tabs />
+                </DayProvider>
+              </SetupGate>
+            </ErrorScreen>
           ) : (
             <ConnectScreen />
           )}
@@ -109,7 +111,7 @@ function Tabs() {
     const key = tap && `${tap.id}@${tap.at}`;
     if (!tap || followed.current === key) return;
     followed.current = key;
-    setDate(toKey(new Date()));
+    setDate(todayKey());
     setScreen(openTab(tap.link.tab));
     if (tap.link.focus) focusOn(tap.link.focus);
   }, [response, setDate, focusOn]);

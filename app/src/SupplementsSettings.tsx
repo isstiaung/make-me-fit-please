@@ -40,7 +40,7 @@ export function SupplementsSettings({ data, onSave }: { data: Settings; onSave: 
     <>
       <View style={s.card}>
         <Text style={s.cardTitle}>Moments of the day</Text>
-        <Text style={s.dim}>One reminder is sent at each, listing what is due then, with a Taken button. If it is still not taken, it joins the "still to do" nudge that comes every 30 minutes.</Text>
+        <Text style={s.dim}>One reminder is sent at each, listing what is due then, with a Taken button. If it is still not taken, it joins the "still to do" nudge that comes every two hours.</Text>
         {moments.map((m, n) => (
           <View key={m.key} style={s.row}>
             <TextInput style={[s.input, s.flex]} value={m.label} onChangeText={(label) => setMoment(n, { label })} placeholder="Name" placeholderTextColor={c.dim} accessibilityLabel="Moment name" />

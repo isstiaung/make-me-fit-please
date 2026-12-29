@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { nightTime, setZone, todayKey, validZone } from "../src/clock";
 import { DEFAULT_TRAINING } from "../src/config";
 import { plainReview, type WeekFacts } from "../src/summary";
-import { propose, weeklyLoss } from "../src/targets";
+import { propose, proteinRange, targetsProblem, weeklyLoss } from "../src/targets";
 import { evidence, startBackend, type Backend } from "./backend";
 
 let b: Backend;
@@ -140,7 +140,7 @@ describe("a new server", () => {
     expect(await bad({ goal_kg: 48 })).toMatch(/below a healthy weight/);
     expect(await bad({ goal_kg: 80 })).toMatch(/below your weight now/);
     expect(await bad({ foods: FOODS.slice(0, 2) })).toMatch(/at least three/);
-    expect(await bad({ targets: { kcal: 900, protein_g: 135, steps: 8000 } })).toMatch(/at least 1200/);
+    expect(await bad({ targets: { kcal: 900, protein_g: 135, steps: 8000 } })).toMatch(/must be 1,200 to 5,000/);
     expect(await bad({ person: { ...ANSWERS.person, time_zone: "Moon/Base" } })).toMatch(/time zone/);
     expect(await bad({ weight_kg: 7 })).toMatch(/35 to 250/);
     expect(await bad({ days: [] })).toMatch(/training day/);
@@ -153,6 +153,91 @@ describe("a new server", () => {
     const saved = (await b.send("PUT", "/v1/settings/person", { ...ANSWERS.person, partner: "Leo", currency: "EUR", set_up: null })).body.person;
     expect(saved).toMatchObject({ partner: "Leo", currency: "EUR", set_up: "2027-01-11" });
     expect((await b.send("PUT", "/v1/settings/person", { ...ANSWERS.person, currency: "euros" })).status).toBe(400);
+  });
+});
+
+describe("targets and goals set by hand", () => {
+  const SMALL = { ...ANSWERS, person: { ...ANSWERS.person, height_cm: 158 }, weight_kg: 48, goal_kg: 47, targets: undefined };
+  const put = (key: string, body: unknown) => b.send("PUT", `/v1/settings/${key}`, body);
+  beforeEach(async () => {
+    utc("2027-01-11T13:00:00Z");
+    expect((await b.send("POST", "/v1/setup", SMALL)).status).toBe(200);
+  });
+
+  it("go by the person's own weight, so what setup gave can be saved again", async () => {
+    const { targets, limits } = await b.get("/v1/settings");
+    expect(targets.protein_g).toBeLessThan(100);
+    expect((await put("targets", { kcal: targets.kcal, protein_g: targets.protein_g, steps: 9000 })).status).toBe(200);
+    const high = await put("targets", { kcal: targets.kcal, protein_g: 220, steps: 9000 });
+    expect([high.status, high.body.error]).toEqual([400, expect.stringContaining(`${limits.protein.low} to ${limits.protein.high}g`)]);
+    expect((await put("targets", { kcal: 1190, protein_g: targets.protein_g, steps: 9000 })).status).toBe(400);
+  });
+
+  it("let through a number already in force when the weight has moved since", async () => {
+    const { targets } = await b.get("/v1/settings");
+    await evidence(b).weigh("2027-02-20", 70);
+    utc("2027-02-20T13:00:00Z");
+    expect((await put("targets", { ...targets, steps: 7000 })).status).toBe(200);
+    expect((await put("targets", { ...targets, protein_g: targets.protein_g + 1, steps: 7000 })).status).toBe(400);
+  });
+
+  it("refuse a goal under a healthy weight, or a loss too fast for the person, as setup does", async () => {
+    const goal = { weight_kg: 47, body_fat_pct: null, date: null, weekly_loss_kg: 0.3 };
+    expect((await put("goal", goal)).status).toBe(200);
+    expect((await put("goal", { ...goal, weight_kg: 40 })).body.error).toMatch(/below a healthy weight/);
+    expect((await put("goal", { ...goal, weekly_loss_kg: 1 })).body.error).toMatch(/at most 0.48kg a week/);
+  });
+});
+
+describe("any weight setup takes", () => {
+  it("has targets that can be set, and the proposal is one of them", () => {
+    const people = [{ height_cm: null, birth_year: null, sex: null }, { height_cm: 200, birth_year: 1996, sex: "male" }, { height_cm: 150, birth_year: 1950, sex: "female" }] as const;
+    for (let kg = 35; kg <= 250; kg += 0.5) {
+      const { low, high } = proteinRange(kg);
+      expect(low, `${kg} kg`).toBeLessThan(high);
+      for (const person of people) for (const pace of [null, "gentle", "steady", "fast"] as const) expect(targetsProblem(propose(kg, person, pace, 2027).targets, person.sex, kg), `${kg} kg, ${pace}`).toBeNull();
+    }
+  });
+});
+
+describe("moving to another time zone", () => {
+  const LATER = { ...ANSWERS.person, time_zone: "Asia/Tokyo" };
+  const settings = () => b.get("/v1/settings");
+
+  it("keeps the last thing changed before and after, when it is yesterday again", async () => {
+    utc("2027-01-11T13:00:00Z");
+    await b.send("POST", "/v1/setup", { ...ANSWERS, person: LATER });
+    const goal = (weight_kg: number) => b.send("PUT", "/v1/settings/goal", { weight_kg, body_fat_pct: null, date: null, weekly_loss_kg: 0.3 });
+    utc("2027-01-23T22:00:00Z");
+    expect((await goal(70)).status).toBe(200);
+    await b.send("PUT", "/v1/settings/person", { ...LATER, time_zone: "America/Los_Angeles" });
+    expect((await settings()).goal.weight_kg).toBe(70);
+    expect((await goal(71)).status).toBe(200);
+    utc("2027-01-25T20:00:00Z");
+    expect((await settings()).goal.weight_kg).toBe(71);
+  });
+
+  it("keeps everything from setup, when that was the same day", async () => {
+    utc("2027-01-11T22:00:00Z");
+    await b.send("POST", "/v1/setup", { ...ANSWERS, person: LATER });
+    const { today: was, ...before } = await settings();
+    await b.send("PUT", "/v1/settings/person", { ...LATER, time_zone: "America/Los_Angeles" });
+    const { today, ...after } = await settings();
+    expect([was, today, after.person.set_up, after.program.start]).toEqual(["2027-01-12", "2027-01-11", "2027-01-11", "2027-01-11"]);
+    expect(after.targets).toEqual({ ...before.targets, effective_from: today });
+    for (const part of ["goal", "checklist", "training", "kit", "reminders"]) expect(after[part], part).toEqual(before[part]);
+  });
+
+  it("is in force at once, also when it is yesterday again there", async () => {
+    const move = async (time_zone: string) => (await b.send("PUT", "/v1/settings/person", { ...ANSWERS.person, time_zone })).body.person.time_zone;
+    utc("2027-01-11T13:00:00Z");
+    await b.send("POST", "/v1/setup", { ...ANSWERS, person: { ...ANSWERS.person, time_zone: "Asia/Tokyo" } });
+    // Seven in the morning on the 24th in Tokyo; the evening of the 23rd in New York.
+    utc("2027-01-23T22:00:00Z");
+    expect(await move("America/New_York")).toBe("America/New_York");
+    expect((await b.get("/v1/progress")).today).toBe("2027-01-23");
+    expect(await move("Europe/London")).toBe("Europe/London");
+    expect((await b.get("/v1/settings")).person.time_zone).toBe("Europe/London");
   });
 });
 
@@ -185,6 +270,17 @@ describe("without an AI key", () => {
     expect(p.reviews[0]).toMatchObject({ week_start: "2027-01-11", verdict: "not_enough_data", message_for_partner: "" });
     expect(p.reviews[0].summary).toMatch(/You kept 3 days/);
     expect(p.targets[0]).toMatchObject({ effective_from: "2027-01-18", kcal: 1740, protein_g: 135 });
+  });
+  it("keeps targets set by hand, however often the review is asked for", async () => {
+    await evidence(b).weigh("2027-01-16", 73.8);
+    // Sunday morning in New York: the change starts on Monday, the day the review sets.
+    utc("2027-01-17T15:00:00Z");
+    expect((await b.send("PUT", "/v1/settings/targets", { kcal: 2300, protein_g: 140, steps: 9000 })).status).toBe(200);
+    const monday = () => b.DB.prepare("SELECT kcal, protein_g, steps FROM target_set WHERE effective_from = '2027-01-18'").first();
+    for (let n = 0; n < 3; n++) {
+      expect((await b.send("POST", "/v1/review", {})).status).toBe(200);
+      expect(await monday()).toEqual({ kcal: 2300, protein_g: 140, steps: 9000 });
+    }
   });
   it("says what the week shows", () => {
     const week: WeekFacts = { kept: 6, missed: 1, off: 0, weight_change_kg: -0.5, weigh_ins: 6, protein_avg_g: 130, sets: 40, weekly_loss_kg: 0.5, maintaining: false, owed: null, partner: "" };

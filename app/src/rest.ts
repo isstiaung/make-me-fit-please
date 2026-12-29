@@ -26,7 +26,9 @@ function arm(next: Timer) {
   if (next.kind !== "rest") return;
   const ms = next.endsAt - Date.now();
   alarm = setTimeout(() => {
-    Vibration.vibrate([0, 400, 200, 400]);
+    // Android holds this back while the app is away. By then the notification has said it, and a
+    // buzz on coming back would mark nothing.
+    if (Date.now() - next.endsAt < 2000) Vibration.vibrate([0, 400, 200, 400]);
     send({ type: "restEnded" });
   }, Math.max(0, ms));
   // A notification as well, so the end of the rest is noticed with the screen off.

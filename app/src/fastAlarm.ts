@@ -7,6 +7,8 @@ import { FAST_LINK } from "./links";
 
 const PREFIX = "fast-goal:";
 let armed: string | null = null;
+/** For when the phone leaves its server; the alarm itself is cancelled with all the others. */
+export const forgetFastAlarm = () => void (armed = null);
 
 /** When a running fast reaches its goal, or null. */
 export const goalAt = (fast: Pick<NonNullable<Day["fast"]>, "started_at" | "goal_hours">) =>

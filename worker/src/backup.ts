@@ -2,6 +2,8 @@
 // the copy kept every week in Cloudflare R2. Photos are never part of it: they
 // do not leave the phone.
 import { Hono } from "hono";
+import { validZone } from "./clock";
+import { DEFAULTS } from "./config";
 
 /** Every table that holds their data. Export writes them all; restore replaces them all. */
 export const BACKUP_TABLES = [
@@ -26,6 +28,45 @@ export const BACKUP_TABLES = [
   "custom_exercise",
   "fast",
 ];
+
+type Row = Record<string, unknown>;
+const read = (v: unknown): unknown => {
+  try {
+    return typeof v === "string" ? JSON.parse(v) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const isObject = (v: unknown): v is Row => !!v && typeof v === "object" && !Array.isArray(v);
+const list = (v: unknown) => Array.isArray(read(v));
+const object = (v: unknown) => isObject(read(v));
+/** A plan for a day, which every screen reads the exercises of. */
+const plan = (v: unknown) => {
+  const session = (read(v) as { session?: Row } | null | undefined)?.session;
+  return isObject(session) && Array.isArray(session.exercises);
+};
+/** A setting has to be the same kind of thing as its default: a list, or an object whose parts match. */
+const setting = (v: unknown, row: Row) => {
+  const value = read(v);
+  const usual = (DEFAULTS as Record<string, unknown>)[String(row.key)];
+  // One from a version that knew more is kept and never read.
+  if (usual === undefined) return value !== undefined;
+  if (Array.isArray(usual)) return Array.isArray(value);
+  if (!isObject(value)) return false;
+  if (row.key === "person" && value.time_zone !== undefined && !validZone(value.time_zone)) return false;
+  return Object.entries(usual as Row).every(([k, d]) => value[k] === undefined || d === null || value[k] === null || (typeof value[k] === typeof d && Array.isArray(value[k]) === Array.isArray(d)));
+};
+
+/** The columns that hold JSON, and whether a value in one can be read. */
+export const BACKUP_JSON: Record<string, Record<string, (value: unknown, row: Row) => boolean>> = {
+  brief: { body: plan },
+  review: { body: object },
+  config: { body: setting },
+  summary: { body: (v) => read(v) !== undefined },
+  hevy_workout: { exercises: list },
+  extra_workout: { exercises: list },
+  custom_exercise: { equipment: list, primary_muscles: list, secondary_muscles: list },
+};
 
 /** Where weekly copies live: one file per Monday, never overwritten by another week and never deleted by the app. */
 const PREFIX = "weekly/";

@@ -2,7 +2,7 @@ import { requestWidgetUpdate, type WidgetTaskHandlerProps } from "react-native-a
 import { Platform } from "react-native";
 import { api, type Day } from "../api";
 import { connection } from "../connection";
-import { toKey } from "../dates";
+import { todayKey } from "../dates";
 import { FitWidget } from "./FitWidget";
 
 export const WIDGET_NAME = "Fit";
@@ -15,7 +15,7 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
     return;
   }
   try {
-    props.renderWidget(<FitWidget day={await api.day(toKey(new Date()))} />);
+    props.renderWidget(<FitWidget day={await api.day(todayKey())} />);
   } catch {
     props.renderWidget(<FitWidget day={null} error="No connection. Tap to open" />);
   }
@@ -23,10 +23,16 @@ export async function widgetTaskHandler(props: WidgetTaskHandlerProps) {
 
 /** Redraws the widget from data the app already has, so it never lags behind the screen. */
 export function refreshWidget(day: Day) {
-  if (Platform.OS !== "android" || day.date !== toKey(new Date())) return;
+  if (Platform.OS !== "android" || day.date !== todayKey()) return;
   requestWidgetUpdate({
     widgetName: WIDGET_NAME,
     renderWidget: () => <FitWidget day={day} />,
     widgetNotFound: () => {},
   }).catch(() => {});
+}
+
+/** Takes the last server's day off the home screen. */
+export function clearWidget() {
+  if (Platform.OS !== "android") return;
+  requestWidgetUpdate({ widgetName: WIDGET_NAME, renderWidget: () => <FitWidget day={null} error="Not set up" />, widgetNotFound: () => {} }).catch(() => {});
 }
