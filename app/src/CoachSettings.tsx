@@ -24,7 +24,7 @@ export function ToldList() {
       {PARTS.map((p) => (
         <View key={p.id} style={t.part}>
           <Tap onPress={() => setOpen(open === p.id ? null : p.id)} accessibilityState={{ expanded: open === p.id }}>
-            <Text style={t.title}>{say.coachSettings.openAndIdAndTitle({ open, id: p.id, title: p.title })}</Text>
+            <Text style={t.title}>{say.coachSettings.hideOrRead({ open, id: p.id, title: p.title })}</Text>
           </Tap>
           {open === p.id && (
             <Text style={t.text} selectable>

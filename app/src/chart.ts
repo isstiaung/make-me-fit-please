@@ -42,7 +42,7 @@ const clock = (seconds: number) =>
 export function describeSet(s: SetLike): string {
   if (s.weight_kg && s.reps) return `${load(s.weight_kg)} × ${s.reps}`;
   if (s.reps) return say.chart.reps(s.reps);
-  if (s.distance_m && s.seconds) return say.chart.inText({ distanceM: distance(s.distance_m), seconds: clock(s.seconds) });
+  if (s.distance_m && s.seconds) return say.chart.distanceInTime({ distance: distance(s.distance_m), time: clock(s.seconds) });
   if (s.distance_m) return distance(s.distance_m);
   if (s.seconds) return clock(s.seconds);
   return say.common.done;

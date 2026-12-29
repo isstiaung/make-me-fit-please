@@ -255,7 +255,7 @@ export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => v
                 value={day.totals.kcal}
                 target={kcalTarget}
                 display={`${day.totals.kcal.toLocaleString()} / ${kcalTarget.toLocaleString()}`}
-                caption={say.screens.kcalLeftAndKcalLeft2AndWeekNote({ kcalLeft, kcalLeft2: (-kcalLeft), weekNote })}
+                caption={say.screens.leftTodayAndWeek({ kcalLeft, kcalLeft2: (-kcalLeft), weekNote })}
                 capIsLimit
                 onPress={() => go("eat")}
               />

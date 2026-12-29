@@ -65,7 +65,7 @@ export const say = {
     session: "Session",
     min: (seconds: number) => `${seconds} min`,
     sec: (seconds: number) => `${seconds} sec`,
-    titleAndNAndLines: ({ title, n, lines }: { title: string; n: number; lines: string }) => `${title}, ${n} ${n === 1 ? "set" : "sets"}. ${lines}`,
+    sessionAndItsSets: ({ title, n, lines }: { title: string; n: number; lines: string }) => `${title}, ${n} ${n === 1 ? "set" : "sets"}. ${lines}`,
     run: "Run",
     treadmillRun: "Treadmill run",
     walk: "Walk",

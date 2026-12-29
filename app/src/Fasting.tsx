@@ -91,7 +91,7 @@ function Running({ fast, compact, onEnd, onEdit, busy }: { fast: RunningFast; co
         {!compact && (
           <>
             <Text style={s.dim}>
-              {say.fasting.startedGoalAt({ clockTime: clockTime(fast.started_at), startedAt: dayName(fast.started_at), clockTime2: clockTime(goalAt(fast).toISOString()), toISOString: dayName(goalAt(fast).toISOString()) })}
+              {say.fasting.startedGoalAt({ startTime: clockTime(fast.started_at), startDay: dayName(fast.started_at), goalTime: clockTime(goalAt(fast).toISOString()), goalDay: dayName(goalAt(fast).toISOString()) })}
             </Text>
             <View style={s.adjustRow}>
               <Text style={[s.dim, s.flex]}>{say.fasting.startedEarlierOrLater}</Text>
@@ -229,7 +229,7 @@ export function FastingCard({ compact }: { compact?: boolean }) {
             >
               <Icon name={r.reached ? "check-circle" : "circle-outline"} size={18} color={r.reached ? c.accent : c.dim} />
               <Text style={[s.historyText, s.flex]}>
-                {say.fasting.to({ startedAt: dayName(r.started_at)[0].toUpperCase() + dayName(r.started_at).slice(1), clockTime: clockTime(r.started_at), clockTime2: clockTime(r.ended_at!) })}
+                {say.fasting.fastFromTo({ day: dayName(r.started_at)[0].toUpperCase() + dayName(r.started_at).slice(1), from: clockTime(r.started_at), until: clockTime(r.ended_at!) })}
               </Text>
               <Text style={s.historyHours}>
                 {hours(r.hours)}

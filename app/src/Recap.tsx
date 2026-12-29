@@ -99,7 +99,7 @@ function Picture({ data }: { data: Data }) {
         <View key={r.exercise} style={s.record}>
           <Icon name="trophy" size={18} color={c.accent} />
           <Text style={s.recordText} numberOfLines={2}>
-            {say.recap.aBestEver({ exercise: r.exercise, describeSet: describeSet(r.set) })}
+            {say.recap.aBestEver({ exercise: r.exercise, set: describeSet(r.set) })}
           </Text>
         </View>
       ))}

@@ -257,7 +257,7 @@ function LatestRecords({ openWorkout }: Pick<Links, "openWorkout">) {
           <View style={s.flex}>
             <Text style={s.strong}>{r.exercise}</Text>
             <Text style={s.dim}>
-              {say.profile.upFrom({ date: shortDate(r.date), describeSet: describeSet(r.previous) })}
+              {say.profile.upFrom({ date: shortDate(r.date), before: describeSet(r.previous) })}
             </Text>
           </View>
           <Text style={s.best}>{describeSet(r.set)}</Text>

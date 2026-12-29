@@ -183,7 +183,7 @@ function LineChart({ series, bestAt }: { series: ExerciseSeries; bestAt: number 
   return (
     <View
       accessible
-      accessibilityLabel={say.history.toLowestHighestLatest({ title: TITLE[series.measure], date: shortDate(first.date), date2: shortDate(last.date), describeMeasure: describeMeasure(series.measure, drawn.min), describeMeasure2: describeMeasure(series.measure, drawn.max), describeMeasure3: describeMeasure(series.measure, values[lastAt]) })}
+      accessibilityLabel={say.history.toLowestHighestLatest({ title: TITLE[series.measure], from: shortDate(first.date), until: shortDate(last.date), lowest: describeMeasure(series.measure, drawn.min), highest: describeMeasure(series.measure, drawn.max), latest: describeMeasure(series.measure, values[lastAt]) })}
     >
       <View style={s.axisRow}>
         <Text style={s.axis}>{describeMeasure(series.measure, drawn.max)}</Text>
@@ -265,7 +265,7 @@ export function ExerciseScreen({ exercise, id, onBack, openWorkout }: { exercise
             </Text>
             <Text style={s.leadLine}>{say.history.bestSet(shortDate(best.date))}</Text>
             <Text style={s.dim}>
-              {say.history.lastDone({ points: points.length, date: shortDate(last.date), describeSet: describeSet(last) })}
+              {say.history.lastDone({ points: points.length, date: shortDate(last.date), set: describeSet(last) })}
             </Text>
           </View>
           <View style={s.card}>

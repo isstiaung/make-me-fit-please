@@ -65,7 +65,7 @@ export function SupplementsCard(props: {
                   disabled={day.locked}
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: i.taken }}
-                  accessibilityLabel={say.supplementsCard.nameAndDoseAndSkipped({ name: i.name, dose: i.dose, skipped: i.skipped })}
+                  accessibilityLabel={say.supplementsCard.supplementAndDose({ name: i.name, dose: i.dose, skipped: i.skipped })}
                 >
                   <Icon
                     name={i.taken ? "check-circle" : i.skipped ? "minus-circle-outline" : "checkbox-blank-circle-outline"}

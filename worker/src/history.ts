@@ -223,7 +223,7 @@ export function trainingByDay(workouts: HistoryWorkout[], from: string, to: stri
     if (w.source === "app") day.logged.push(...lines.map((l) => l.text));
     else {
       const n = lines.reduce((sum, l) => sum + l.n, 0);
-      day.extra.push(say.history.titleAndNAndLines({ title: w.title, n, lines: lines.map((l) => l.text).join("; ") }));
+      day.extra.push(say.history.sessionAndItsSets({ title: w.title, n, lines: lines.map((l) => l.text).join("; ") }));
     }
     out.set(w.date, day);
   }

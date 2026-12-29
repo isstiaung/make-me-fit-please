@@ -570,8 +570,8 @@ function EveningCard({ data, onChange }: { data: Settings; onChange: (on: boolea
       title={say.settings.eveningTraining}
       hint={
         on
-          ? say.settings.onSinceYouWakeAt({ eveningSince: day(data.evening_since!), hhmm: hhmm(data.reminders.wake), hhmm2: hhmm(data.reminders.session) })
-          : say.settings.forWhenYouAreSleeping({ hhmm: hhmm(t.wake), hhmm2: hhmm(t.session), hhmm3: hhmm(t.after) })
+          ? say.settings.onSinceYouWakeAt({ since: day(data.evening_since!), wake: hhmm(data.reminders.wake), train: hhmm(data.reminders.session) })
+          : say.settings.forWhenYouAreSleeping({ wake: hhmm(t.wake), train: hhmm(t.session), protein: hhmm(t.after) })
       }
     >
       <Tap style={on ? s.ghost : s.button} disabled={busy} onPress={() => run(() => onChange(!on))}>
@@ -585,7 +585,7 @@ function EveningCard({ data, onChange }: { data: Settings; onChange: (on: boolea
 /** "no equipment" or "dumbbells and a band", for a sentence. */
 const kitWords = (has: Equipment[]) => {
   const list = has.map((x) => EQUIPMENT_NAME[x].toLowerCase());
-  return list.length === 0 ? say.settings.noEquipment : list.length === 1 ? list[0] : say.settings.and({ list: list.slice(0, -1).join(", "), list2: list[list.length - 1] });
+  return list.length === 0 ? say.settings.noEquipment : list.length === 1 ? list[0] : say.settings.lastTwoOfAList({ before: list.slice(0, -1).join(", "), last: list[list.length - 1] });
 };
 
 /** "Sun 3 Jan" */
@@ -638,7 +638,7 @@ function DaysOffCard({ today, onMark }: { today: string; onMark: (date: string, 
               onPress={() => run(() => onMark(d, !off))}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: off, disabled: kept || full }}
-              accessibilityLabel={say.settings.dAndOffAndKept({ d: shortDate(d), off, kept })}
+              accessibilityLabel={say.settings.dayAndWhatItIs({ day: shortDate(d), off, kept })}
             >
               <Text style={[s.chipSmall, off && s.chipTextOn]}>{d === today ? say.common.today : d === shift(today, -1) ? say.settings.yesterday : fromKey(d).toLocaleDateString(undefined, { weekday: "short" })}</Text>
               <Text style={[s.chipText, off && s.chipTextOn]}>{kept ? say.settings.kept : fromKey(d).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</Text>
