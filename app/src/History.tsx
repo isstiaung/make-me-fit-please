@@ -18,7 +18,6 @@ const longDate = (key: string) => fromKey(key).toLocaleDateString(undefined, { w
 const dayDate = (key: string) => fromKey(key).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 const shortDate = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const monthTitle = (key: string) => fromKey(`${key}-01`).toLocaleDateString(undefined, { month: "long", year: "numeric" });
-const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 const volume = (kg: number) => (kg > 0 ? volumeWords(kg) : "");
 
 type Nav = { onBack: () => void; openWorkout: (id: string) => void; openExercise: (name: string, id?: string | null) => void };
@@ -45,7 +44,7 @@ function WorkoutRow({ workout, onPress }: { workout: WorkoutSummary; onPress: ()
           {workout.title}
         </Text>
         <Text style={s.dim}>
-          {dayDate(workout.date)}, {plural(workout.exercises, "exercise")}, {plural(workout.sets, "set")}
+          {dayDate(workout.date)}, {workout.exercises.toLocaleString()} {workout.exercises === 1 ? "exercise" : "exercises"}, {workout.sets.toLocaleString()} {workout.sets === 1 ? "set" : "sets"}
         </Text>
       </View>
       <Text style={s.rowValue}>{volume(workout.volume_kg)}</Text>
@@ -62,6 +61,7 @@ export function WorkoutsScreen({ onBack, openWorkout }: Pick<Nav, "onBack" | "op
     for (const w of data?.workouts ?? []) byMonth.set(w.date.slice(0, 7), [...(byMonth.get(w.date.slice(0, 7)) ?? []), w]);
     return [...byMonth].map(([month, rows]) => ({ month, data: rows }));
   }, [data]);
+  const days = new Set(data?.workouts.map((w) => w.date)).size;
   return (
     <SectionList
       sections={sections}
@@ -74,7 +74,7 @@ export function WorkoutsScreen({ onBack, openWorkout }: Pick<Nav, "onBack" | "op
           <LoadNotice state={state} onRetry={reload} />
           {data && data.total > 0 && (
             <Text style={s.dim}>
-              {plural(data.total, "workout")} on {plural(new Set(data.workouts.map((w) => w.date)).size, "day")}, newest first.
+              {data.total.toLocaleString()} {data.total === 1 ? "workout" : "workouts"} on {days.toLocaleString()} {days === 1 ? "day" : "days"}, newest first.
             </Text>
           )}
           {data?.total === 0 && <Text style={s.body}>Nothing yet. Your first session will appear here once you tick a set.</Text>}
@@ -264,7 +264,7 @@ export function ExerciseScreen({ exercise, id, onBack, openWorkout }: { exercise
             </Text>
             <Text style={s.leadLine}>Best set, {shortDate(best.date)}</Text>
             <Text style={s.dim}>
-              {plural(points.length, "session")}. Last done {shortDate(last.date)}: {describeSet(last)}.
+              {points.length.toLocaleString()} {points.length === 1 ? "session" : "sessions"}. Last done {shortDate(last.date)}: {describeSet(last)}.
             </Text>
           </View>
           <View style={s.card}>
@@ -297,7 +297,7 @@ export function ExerciseScreen({ exercise, id, onBack, openWorkout }: { exercise
                 <View style={s.flex}>
                   <Text style={s.strong}>{describeSet(p)}</Text>
                   <Text style={s.dim}>
-                    {shortDate(p.date)}, {plural(p.sets, "set")}
+                    {shortDate(p.date)}, {p.sets.toLocaleString()} {p.sets === 1 ? "set" : "sets"}
                     {p.volume_kg > 0 ? `, ${volume(p.volume_kg)} lifted` : ""}
                   </Text>
                 </View>
