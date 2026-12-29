@@ -59,6 +59,10 @@ two together (`scripts/config.mjs`).
 | `notifications.ts`, `supplementReminders.ts`, `cadence.ts` | What rings, and when |
 | `nav.ts`, `links.ts` | Moving between screens, and where a tapped reminder leads |
 | `theme.ts`, `ui.tsx` | Colours, fonts and shared parts |
+| `motion.ts` | How things move: speeds, curves, less motion, and the light buzz |
+
+`app/android` is generated and not kept, so a change to it goes in `app/plugins` (the launch screen's colour
+is one).
 
 ## Rules worth knowing before you change something
 
@@ -86,11 +90,14 @@ two together (`scripts/config.mjs`).
   the component.
 - **Nothing on screen moves by itself.** What arrives late has its space kept, or goes at the bottom
   (`Notice`, `RestBar`), so a button is never pushed from under a finger.
+- **Movement** takes its speed and curve from `motion.ts`, changes only `transform` and `opacity`, and
+  asks `useReducedMotion` first: with animations removed on the phone, things fade or change at once.
+  Tabs and days switch without any, because that happens all day long.
 - **`useLoad` with `keep`** shows a page's last version at once and refreshes behind it. Only for pages
   that are read, never for a form: it would save old values over new ones.
 - **Tabs sleep under a page** (`Activity` in `App.tsx`): their state is kept and their effects stop, then
   run again. An effect in a tab must be safe to run twice.
-- In the app: `Tap` for anything pressable, `useAction` for a button that waits, `useLoad` for a screen
+- In the app: `Tap` for anything pressable (`flat` when it runs from edge to edge), `useAction` for a button that waits, `useLoad` for a screen
   that loads, and a font family from `theme.ts`, never `fontWeight`.
 
 ## Seeing how screens cope

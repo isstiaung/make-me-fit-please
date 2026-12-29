@@ -1,17 +1,48 @@
 // Shared pieces of the visual language: icons, the week strip and meters.
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import { useEffect, useRef, useState, type ComponentProps } from "react";
-import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, Text, View, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import type { Day } from "./api";
 import { fromKey } from "./dates";
 import type { Load } from "./load";
+import { ease, ms, tick, useReducedMotion } from "./motion";
 import { c, f } from "./theme";
 
-/** Every tappable thing: dims the instant it is pressed, so a tap is always acknowledged. */
-export function Tap({ style, ...rest }: Omit<PressableProps, "style"> & { style?: StyleProp<ViewStyle> }) {
-  return <Pressable {...rest} style={({ pressed }) => [style, pressed && !rest.disabled && tapPressed]} />;
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+/**
+ * Every tappable thing: dims the instant it is pressed and gives a little under the finger, so a tap
+ * is always acknowledged. `flat` is for what runs from edge to edge, which would show gaps at its sides.
+ */
+export function Tap({ style, flat, onPressIn, onPressOut, ...rest }: Omit<PressableProps, "style"> & { style?: StyleProp<ViewStyle>; flat?: boolean }) {
+  const still = useReducedMotion() || !!flat;
+  const [held, setHeld] = useState(false);
+  const pressed = held && !rest.disabled;
+  const scale = useRef(new Animated.Value(1)).current;
+  const moved = useRef(false);
+  useEffect(() => {
+    // Most of what is on screen is never pressed, and costs nothing until it is.
+    if (!moved.current && (!pressed || still)) return;
+    moved.current = true;
+    Animated.timing(scale, { toValue: pressed && !still ? 0.97 : 1, duration: ms.press, easing: ease.out, useNativeDriver: true }).start();
+  }, [pressed, still, scale]);
+  // A tab put away by the tap itself comes back at rest, not still pressed in.
+  useEffect(() => () => scale.setValue(1), [scale]);
+  return (
+    <AnimatedPressable
+      {...rest}
+      onPressIn={(e) => {
+        setHeld(true);
+        onPressIn?.(e);
+      }}
+      onPressOut={(e) => {
+        setHeld(false);
+        onPressOut?.(e);
+      }}
+      style={[style, pressed && (still ? u.pressedStill : u.pressed), { transform: [{ scale }] }]}
+    />
+  );
 }
-const tapPressed: ViewStyle = { opacity: 0.55 };
 
 /**
  * What every screen shows around its data: a spinner while there is nothing yet, and the
@@ -35,7 +66,7 @@ export function LoadNotice<T>({ state, onRetry, compact }: { state: Load<T>; onR
 /** Something that went wrong, said at the bottom of the screen so it never pushes what is above it. */
 export function Notice({ text, hint, onPress }: { text: string; hint: string; onPress: () => void }) {
   return (
-    <Tap style={u.bottomNotice} onPress={onPress} accessibilityRole="button" accessibilityLiveRegion="polite">
+    <Tap flat style={u.bottomNotice} onPress={onPress} accessibilityRole="button" accessibilityLiveRegion="polite">
       <Text style={u.noticeText}>{text}</Text>
       <Text style={u.noticeHint}>{hint}</Text>
     </Tap>
@@ -108,6 +139,34 @@ export function WeekStrip(props: { week: Day["week"]; selected: string; onSelect
   );
 }
 
+/**
+ * A mark that pops in, with a light buzz, when `on` becomes true in front of the person, and is simply
+ * there when the screen opens with it already on. Give it a key for the thing it marks, so moving to another is not a pop.
+ */
+export function Pop({ on, style, children }: { on: boolean; style?: StyleProp<ViewStyle>; children: ReactNode }) {
+  const still = useReducedMotion();
+  const scale = useRef(new Animated.Value(1)).current;
+  const was = useRef(on);
+  useLayoutEffect(() => {
+    const now = on && !was.current;
+    was.current = on;
+    if (!now) return;
+    tick();
+    if (still) return;
+    scale.setValue(0.8);
+    const pop = Animated.sequence([
+      Animated.timing(scale, { toValue: 1.25, duration: ms.press, easing: ease.out, useNativeDriver: true }),
+      Animated.timing(scale, { toValue: 1, duration: ms.bar, easing: ease.inOut, useNativeDriver: true }),
+    ]);
+    pop.start();
+    return () => {
+      pop.stop();
+      scale.setValue(1);
+    };
+  }, [on, still, scale]);
+  return on ? <Animated.View style={[style, { transform: [{ scale }] }]}>{children}</Animated.View> : null;
+}
+
 /** One row of the day's log: a name, the number against its target, and a bar that fills. */
 export function Meter(props: {
   icon: IconName;
@@ -127,9 +186,10 @@ export function Meter(props: {
   // however busy the app is. That needs the track's width, so until then it is drawn in place.
   const [width, setWidth] = useState(0);
   const filled = useRef(new Animated.Value(share)).current;
+  const still = useReducedMotion();
   useEffect(() => {
-    Animated.timing(filled, { toValue: share, duration: 250, easing: Easing.bezier(0.23, 1, 0.32, 1), useNativeDriver: true }).start();
-  }, [share, filled]);
+    Animated.timing(filled, { toValue: share, duration: still ? 0 : ms.fill, easing: ease.out, useNativeDriver: true }).start();
+  }, [share, still, filled]);
   return (
     <Tap style={u.meter} onPress={props.onPress} disabled={!props.onPress}>
       <View style={u.meterTop}>
@@ -153,6 +213,9 @@ export function Meter(props: {
 }
 
 const u = StyleSheet.create({
+  pressed: { opacity: 0.8 },
+  /** With no movement to show the press, the dimming has to say it alone. */
+  pressedStill: { opacity: 0.55 },
   loading: { marginTop: 48 },
   notice: { backgroundColor: c.warnBg, borderRadius: 12, padding: 14, gap: 2 },
   bottomNotice: { backgroundColor: c.warnBg, paddingHorizontal: 16, paddingVertical: 12, gap: 2 },

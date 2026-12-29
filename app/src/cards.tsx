@@ -25,7 +25,7 @@ import type { Focus } from "./links";
 import type { Tab } from "./nav";
 import { skippable } from "./notifications";
 import { useAction } from "./useAction";
-import { Icon, Meter, Tap } from "./ui";
+import { Icon, Meter, Pop, Tap } from "./ui";
 import { TodayWorkout, type TrainLinks } from "./TrainTab";
 
 export function Restart({ day }: { day: Day }) {
@@ -418,11 +418,14 @@ export function CloseDay({ day, isToday, onPick, onAway }: { day: Day; isToday: 
         const blocked = !on && rule != null && !rule.allowed;
         return (
           <Tap
-            key={o.type}
+            key={`${day.date} ${o.type}`}
             style={[s.option, on && s.optionOn, blocked && s.optionBlocked]}
             disabled={blocked || day.locked}
             onPress={() => onPick(on ? null : o.type)}
           >
+            <Pop on={on} style={s.optionMark}>
+              <Icon name="check-bold" size={22} color={c.accentInk} />
+            </Pop>
             <Text style={[s.optionTitle, on && s.chipTextOn, blocked && s.optionTitleBlocked]}>{o.title}</Text>
             <Text style={[s.dim, on && s.chipTextOn]}>
               {blocked && !day.locked
@@ -448,6 +451,9 @@ export function CloseDay({ day, isToday, onPick, onAway }: { day: Day; isToday: 
       )}
       {day.closed_by === "auto" && !day.locked && (
         <Text style={s.dim}>Closed for you at midnight, as the best this day qualified for. You can change it until midnight tonight, when it locks.</Text>
+      )}
+      {day.status === "kept" && day.closed_by !== "auto" && !day.locked && (
+        <Text style={s.dim}>Closed. Tap it again to undo. You can change it until midnight {isToday ? "tomorrow" : "tonight"}, when it locks.</Text>
       )}
       {day.status === "open" && (
         <Text style={s.dim}>At midnight it closes itself as the best it qualifies for. {day.auto_close?.held_back ?? "If it qualifies for nothing, it is a miss."}</Text>
@@ -1046,6 +1052,7 @@ export const s = StyleSheet.create({
     paddingVertical: 12,
     gap: 2,
   },
+  optionMark: { position: "absolute", top: 12, right: 14 },
   optionOn: { backgroundColor: c.accent, borderColor: c.accent },
   optionBlocked: { borderStyle: "dashed" },
   optionTitleBlocked: { color: c.dim },

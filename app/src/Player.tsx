@@ -4,7 +4,7 @@
 // remove; anything can be changed while the workout runs.
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Alert, Modal, ScrollView, StyleSheet, Text, TextInput, Vibration, View } from "react-native";
+import { Alert, Animated, Modal, ScrollView, StyleSheet, Text, TextInput, Vibration, View } from "react-native";
 import { api, type LibraryExercise, type LiveWorkout, type Muscle, type PastSet, type SetType, type WorkoutExercise } from "./api";
 import { describeSet } from "./chart";
 import { fromKey } from "./dates";
@@ -21,6 +21,7 @@ import { routinesChanged } from "./TrainTab";
 import { Icon, IconButton, Tap } from "./ui";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
+import { ease, ms, tick, useReducedMotion } from "./motion";
 import { RestBar } from "./Workout";
 import { ShareWorkoutButton } from "./WorkoutShare";
 
@@ -296,7 +297,7 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
       <OutboxNote />
       {/* Offline with the workout on screen, the note above says all there is to say. */}
       {live.error && !live.waiting && (
-        <Tap style={s.error} onPress={live.clearError}>
+        <Tap flat style={s.error} onPress={live.clearError}>
           <Text style={s.errorText}>{live.error}</Text>
         </Tap>
       )}
@@ -327,14 +328,14 @@ export function OutboxNote() {
   const { entries, stuck, refused } = outbox.use();
   if (refused) {
     return (
-      <Tap style={s.error} onPress={clearRefused} accessibilityRole="button" accessibilityHint="Dismisses this message">
+      <Tap flat style={s.error} onPress={clearRefused} accessibilityRole="button" accessibilityHint="Dismisses this message">
         <Text style={s.errorText}>{refused}</Text>
       </Tap>
     );
   }
   if (!stuck || !entries.length) return null;
   return (
-    <Tap style={s.waiting} onPress={() => flush()} accessibilityRole="button" accessibilityHint="Tries to send them now">
+    <Tap flat style={s.waiting} onPress={() => flush()} accessibilityRole="button" accessibilityHint="Tries to send them now">
       <Icon name="cloud-upload-outline" size={20} color={c.dim} />
       <Text style={[s.dim, s.flex]}>{waitingText(entries.length)} Tap to try now.</Text>
     </Tap>
@@ -347,7 +348,7 @@ export function WorkoutBar({ onOpen }: { onOpen: (date: string, wid: string) => 
   const since = useSecondsSince(now?.startedAt ?? null);
   if (!now) return null;
   return (
-    <Tap style={s.bar} onPress={() => onOpen(now.date, now.wid)} accessibilityRole="button" accessibilityLabel={`${now.title}, ${clock(since)}. Back to the workout`}>
+    <Tap flat style={s.bar} onPress={() => onOpen(now.date, now.wid)} accessibilityRole="button" accessibilityLabel={`${now.title}, ${clock(since)}. Back to the workout`}>
       <Icon name="dumbbell" size={22} color={c.accent} />
       <View style={s.flex}>
         <Text style={s.barTitle} numberOfLines={1}>
@@ -584,6 +585,7 @@ function SetCard(props: {
             ? { seconds: took ?? num(sec) }
             : { seconds: took ?? num(sec), distance_m: num(km) != null ? Math.round(num(km)! * 1000) : null };
     endSet();
+    tick();
     change({ op: "set", exercise: i, set, done: true, took_seconds: took, ...values });
     props.onLogged();
     // What comes next: the next set here, or the next exercise with sets to do.
@@ -862,18 +864,48 @@ function Stat({ value, label }: { value: string; label: string }) {
   );
 }
 
-/** A panel that rises from the bottom with a list of actions. */
+/** A panel that rises from the bottom with a list of actions, and goes back down when it closes. */
 function Sheet({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title: string; children: ReactNode }) {
+  const still = useReducedMotion();
+  const open = useRef(new Animated.Value(0)).current;
+  // The window outlives `visible` while the panel goes down. The panel's height is known once it is drawn.
+  const [mounted, setMounted] = useState(visible);
+  const [height, setHeight] = useState(0);
+  if (visible && !mounted) setMounted(true);
+  // On its way down it keeps what it said, though the caller has already let go of it.
+  const last = useRef({ title, children });
+  if (visible) last.current = { title, children };
+  useEffect(() => {
+    if (!mounted) return;
+    const gone = () => {
+      setMounted(false);
+      setHeight(0);
+    };
+    if (!height) {
+      if (!visible) gone();
+      return;
+    }
+    const run = Animated.timing(open, { toValue: visible ? 1 : 0, duration: visible ? ms.sheetIn : ms.sheetOut, easing: ease.sheet, useNativeDriver: true });
+    run.start(({ finished }) => {
+      if (finished && !visible) gone();
+    });
+    return () => run.stop();
+  }, [visible, mounted, height, open]);
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <Tap style={s.scrim} onPress={onClose} accessibilityLabel="Close">
-        <View />
-      </Tap>
-      <View style={s.sheet}>
-        <Text style={s.sheetTitle} numberOfLines={1}>
-          {title}
-        </Text>
-        {children}
+    <Modal visible={mounted} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
+      <View style={s.sheetRoom} pointerEvents={visible ? "auto" : "none"}>
+        <Animated.View style={[StyleSheet.absoluteFill, { opacity: open }]}>
+          <Tap flat style={s.scrim} onPress={onClose} accessibilityLabel="Close" />
+        </Animated.View>
+        <Animated.View
+          style={[s.sheet, still || !height ? { opacity: open } : { transform: [{ translateY: open.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) }] }]}
+          onLayout={(e) => setHeight(e.nativeEvent.layout.height)}
+        >
+          <Text style={s.sheetTitle} numberOfLines={1}>
+            {last.current.title}
+          </Text>
+          {last.current.children}
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -983,6 +1015,7 @@ const s = StyleSheet.create({
   recordTitle: { color: c.text, fontSize: 16, fontFamily: f.semi },
   nameInput: { backgroundColor: c.bg, borderColor: c.line, borderWidth: 1, borderRadius: 14, color: c.text, fontSize: 17, paddingHorizontal: 14, minHeight: 52, fontFamily: f.regular },
   scrim: { flex: 1, backgroundColor: c.scrim },
+  sheetRoom: { flex: 1, justifyContent: "flex-end" },
   sheet: { backgroundColor: c.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, paddingBottom: 40, gap: 4 },
   sheetTitle: { color: c.text, fontSize: 22, fontFamily: f.display, marginBottom: 6 },
   sheetLabel: { color: c.dim, fontSize: 13, fontFamily: f.semi, marginTop: 8 },

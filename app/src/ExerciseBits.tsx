@@ -6,29 +6,34 @@ import { Animated, StyleSheet, Text, View } from "react-native";
 import Body, { type ExtendedBodyPart, type Slug } from "react-native-body-highlighter";
 import { exerciseImage, type Muscle } from "./api";
 import { MUSCLE_NAME } from "./exerciseLibrary";
+import { ease, ms, useReducedMotion } from "./motion";
 import { c, f } from "./theme";
 import { Icon } from "./ui";
 
 /**
  * The start and end photos, crossfading back and forth so the movement reads like a short
- * clip. A still frame when the phone asks for less motion is left to the system: the fade is slow.
+ * clip. When the phone asks for less motion, the start photo stays still.
  */
 export function ExercisePhotos({ id, images, height = 220, rounded = 18 }: { id: string | null; images: number; height?: number; rounded?: number }) {
   const fade = useRef(new Animated.Value(0)).current;
   const [failed, setFailed] = useState(false);
+  const still = useReducedMotion();
   useEffect(() => {
-    if (!id || images < 2) return;
+    if (!id || images < 2 || still) return;
     const loop = Animated.loop(
       Animated.sequence([
         Animated.delay(700),
-        Animated.timing(fade, { toValue: 1, duration: 450, useNativeDriver: true }),
+        Animated.timing(fade, { toValue: 1, duration: ms.photo, easing: ease.inOut, useNativeDriver: true }),
         Animated.delay(700),
-        Animated.timing(fade, { toValue: 0, duration: 450, useNativeDriver: true }),
+        Animated.timing(fade, { toValue: 0, duration: ms.photo, easing: ease.inOut, useNativeDriver: true }),
       ]),
     );
     loop.start();
-    return () => loop.stop();
-  }, [id, images, fade]);
+    return () => {
+      loop.stop();
+      fade.setValue(0);
+    };
+  }, [id, images, still, fade]);
   if (!id || images < 2 || failed) {
     return (
       <View style={[b.photoEmpty, { height: Math.min(height, 96), borderRadius: rounded }]}>

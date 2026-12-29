@@ -3,28 +3,36 @@
 import { useEffect, useRef } from "react";
 import { Animated, Easing, StyleSheet, Text, View } from "react-native";
 import { clock, useSecondsUntil } from "./clock";
+import { ease, ms, useReducedMotion } from "./motion";
 import { adjustRest, stopRest, useRest } from "./rest";
 import { c, f } from "./theme";
 import { Tap } from "./ui";
 
 export function RestBar() {
   const rest = useRest();
-  const left = useSecondsUntil(rest?.endsAt ?? null);
+  return rest && <Resting rest={rest} />;
+}
+
+function Resting({ rest }: { rest: NonNullable<ReturnType<typeof useRest>> }) {
+  const { endsAt, total } = rest;
+  const left = useSecondsUntil(endsAt);
+  // It rises as the rest starts. Shown again on another screen part-way through, it is just there.
+  const still = useReducedMotion();
+  const risen = useRef(new Animated.Value(Date.now() - (endsAt - total * 1000) < 500 ? 0 : 1)).current;
+  useEffect(() => {
+    Animated.timing(risen, { toValue: 1, duration: ms.bar, easing: ease.out, useNativeDriver: true }).start();
+  }, [risen]);
   // The line runs down smoothly on its own; only the clock is drawn again each second.
   const share = useRef(new Animated.Value(1)).current;
-  const endsAt = rest?.endsAt;
-  const total = rest?.total;
   useEffect(() => {
-    if (endsAt == null || total == null) return;
-    const ms = Math.max(0, endsAt - Date.now());
-    share.setValue(Math.min(1, ms / 1000 / total));
-    const run = Animated.timing(share, { toValue: 0, duration: ms, easing: Easing.linear, useNativeDriver: true });
+    const remaining = Math.max(0, endsAt - Date.now());
+    share.setValue(Math.min(1, remaining / 1000 / total));
+    const run = Animated.timing(share, { toValue: 0, duration: remaining, easing: Easing.linear, useNativeDriver: true });
     run.start();
     return () => run.stop();
   }, [endsAt, total, share]);
-  if (!rest) return null;
   return (
-    <View style={s.rest}>
+    <Animated.View style={[s.rest, { opacity: risen }, !still && { transform: [{ translateY: risen.interpolate({ inputRange: [0, 1], outputRange: [32, 0] }) }] }]}>
       <View style={s.track}>
         <Animated.View style={[s.fill, { transform: [{ scaleX: share }] }]} />
       </View>
@@ -45,7 +53,7 @@ export function RestBar() {
           <Text style={[s.buttonText, s.skipText]}>Skip</Text>
         </Tap>
       </View>
-    </View>
+    </Animated.View>
   );
 }
 

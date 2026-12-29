@@ -39,6 +39,7 @@ import { SupplementsCard } from "./SupplementsCard";
 import { Extras, Routines, TrainLinksCard, useRunningFromDay, type TrainLinks } from "./TrainTab";
 import { nextStep } from "./next";
 import { c, f } from "./theme";
+import { useReducedMotion } from "./motion";
 import { Icon, IconButton, Meter, WeekStrip, Tap } from "./ui";
 
 export type { Tab } from "./nav";
@@ -57,6 +58,7 @@ function DayScreen(props: { title?: string; right?: ReactNode; children: (day: D
   const { date, setDate, isToday, day, error, reload, focus, focusDone } = useDay();
   const [refreshing, setRefreshing] = useState(false);
   const scroll = useRef<ElementRef<typeof ScrollView>>(null);
+  const still = useReducedMotion();
   const where = useRef<Partial<Record<Focus, number>>>({});
   // The request still waiting for its card to appear. A tap that starts the app arrives before
   // the day has loaded, and a hidden tab only learns where its cards are once it is shown.
@@ -66,8 +68,8 @@ function DayScreen(props: { title?: string; right?: ReactNode; children: (day: D
     if (!want) return;
     const y = where.current[want.target];
     if (y == null) return;
-    scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
-  }, []);
+    scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: !still });
+  }, [still]);
   const positions = useMemo(
     () => ({
       set: (id: Focus, y: number) => {
@@ -166,7 +168,7 @@ export function HomeScreen({ go, openSettings, openAway }: { go: (tab: Tab) => v
                 <View style={s.flex}>
                   <Text style={h.connectTitle}>Reminders are switched off</Text>
                   <Text style={s.dim}>
-                    Notifications are not allowed for Fit, so the wake-up and every other reminder stay silent. Tap to
+                    Notifications are not allowed for Make Me Fit, so the wake-up and every other reminder stay silent. Tap to
                     allow them in settings.
                   </Text>
                 </View>

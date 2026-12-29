@@ -31,7 +31,7 @@ The one rule: **never miss two days in a row.** A day counts when you close it a
 | **Light day** | A weigh-in and 80% of your protein. The light exercises are on your word |
 | **Emergency floor** | A weigh-in and three foods ticked on your list. Twice a week at most |
 
-Close it yourself on **Home, Close the day**, or leave it: just after midnight it closes itself as the best it qualifies for. You can still change a day until the end of the next one. After that it is locked.
+Close it yourself on **Home, Close the day**, or leave it: just after midnight it closes itself as the best it qualifies for. Chose the wrong one? Tap it again to undo it, or tap another. You can change a day until the end of the next one. After that it is locked.
 
 A day left open and earning nothing becomes a miss.
 
