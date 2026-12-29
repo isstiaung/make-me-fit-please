@@ -18,7 +18,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { deployConfig, droppedConnection, problemWith, readJsonc } from "./config.mjs";
+import { addressOf, deployConfig, droppedConnection, problemWith, readJsonc } from "./config.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OWN = join(ROOT, "server.json");
@@ -246,7 +246,7 @@ async function setup() {
   say("take several minutes. If Cloudflare asks you to pick a workers.dev address, any free name will do.");
   const secrets = { ...(key ? { APP_TOKEN: key } : {}), ...(ai ? { ANTHROPIC_API_KEY: ai } : {}) };
   const addresses = send(Object.keys(secrets).length ? secrets : null);
-  const address = addresses.find((a) => a.includes(".workers.dev")) ?? addresses[0] ?? stop("Your server was sent, but Cloudflare did not say where it is. Look under Workers in dash.cloudflare.com.");
+  const address = addressOf(own(), addresses) ?? stop("Your server was sent, but Cloudflare did not say where it is. Look under Workers in dash.cloudflare.com.");
   keep({ ...own(), address });
 
   if (!key) {
@@ -265,8 +265,9 @@ async function deploy() {
   own();
   build();
   migrate();
-  const addresses = send();
-  say(`\nDone. Your server is at ${own().address ?? addresses[0] ?? own().name}.`);
+  const address = addressOf(own(), send());
+  if (address && address !== own().address) keep({ ...own(), address });
+  say(`\nDone. Your server is at ${address ?? own().name}.`);
 }
 
 async function update() {

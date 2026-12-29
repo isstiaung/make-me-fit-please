@@ -11,6 +11,7 @@ export function problemWith(own) {
   if (!own || typeof own !== "object") return "server.json is not readable.";
   if (!NAME.test(own.name ?? "")) return "server.json needs a name: small letters, digits and dashes.";
   if (!own.database_name || !/^[0-9a-f-]{36}$/.test(own.database_id ?? "")) return "server.json has no database.";
+  if (own.workers_dev === false && !own.domain) return "server.json turns the workers.dev address off without a domain, so your server would have no address.";
   return null;
 }
 
@@ -25,9 +26,14 @@ export function deployConfig(shared, own) {
     d1_databases: [{ binding: "DB", database_name: own.database_name, database_id: own.database_id, migrations_dir: "migrations" }],
     ...(own.backups_bucket ? { r2_buckets: [{ binding: "BACKUPS", bucket_name: own.backups_bucket }] } : {}),
     ...(own.domain ? { routes: [{ pattern: own.domain, custom_domain: true }] } : {}),
+    ...(own.workers_dev === false ? { workers_dev: false, preview_urls: false } : {}),
     ...(own.vars && Object.keys(own.vars).length ? { vars: { ...(shared.vars ?? {}), ...own.vars } } : {}),
   };
 }
+
+/** Where the app finds the server, from its settings and the addresses Cloudflare reported. */
+export const addressOf = (own, reported) =>
+  own.workers_dev === false ? `https://${own.domain}` : (reported.find((a) => a.includes(".workers.dev")) ?? own.address ?? reported[0]);
 
 /** Whether a line of wrangler's report says a command failed only because the connection did. */
 export const droppedConnection = (line) =>
