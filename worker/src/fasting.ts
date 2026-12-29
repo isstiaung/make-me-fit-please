@@ -64,9 +64,8 @@ export async function loadFasts(db: D1Database, limit = 60): Promise<Fast[]> {
 }
 
 /** The fast running now, for the day's data, so its goal reminder is kept in step with the rest. */
-export async function runningFast(db: D1Database): Promise<Pick<Fast, "id" | "started_at" | "goal_hours"> | null> {
-  return (await db.prepare("SELECT id, started_at, goal_hours FROM fast WHERE ended_at IS NULL LIMIT 1").first<Fast>()) ?? null;
-}
+export type RunningFast = Pick<Fast, "id" | "started_at" | "goal_hours">;
+export const fastNow = (db: D1Database) => db.prepare("SELECT id, started_at, goal_hours FROM fast WHERE ended_at IS NULL LIMIT 1");
 
 export function fastingRoutes(deps: Deps) {
   const app = new Hono<{ Bindings: Env }>();

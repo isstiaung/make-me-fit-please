@@ -6,7 +6,7 @@ import { coachFailure, type FoodImage } from "./coach";
 import { estimateFood, FOOD_SYSTEM } from "./food";
 import { reviewSystem } from "./review";
 import { carriedKcal, suggestedToday } from "./budget";
-import { Config, eveningTimes, kitNow, profileText, type Person, type PlannedSession, type Rules } from "./config";
+import { Config, type Asked, eveningTimes, kitNow, profileText, type Person, type PlannedSession, type Rules } from "./config";
 import { signedIn, type AccessApp } from "./access";
 import { dateKey, nightTime, setZone, todayKey } from "./clock";
 import { distance, roundKg, setUnits, unitsRule, weightRange } from "./units";
@@ -14,7 +14,7 @@ import { credentials, hasCoach, server, type CoachEnv } from "./server";
 import { FALLBACK_TARGETS, kcalFloor, proteinRange } from "./targets";
 import { BACKUP_JSON, BACKUP_TABLES, backupRoutes, exportAll, saveBackup } from "./backup";
 import { renderPage, type PageDay } from "./page";
-import { fastingRoutes, runningFast } from "./fasting";
+import { fastingRoutes, fastNow, type RunningFast } from "./fasting";
 import { hevyRoutes } from "./hevy";
 import { daySupplements, dosesLine, supplementRoutes } from "./supplements";
 import { aimsFrom, applyActivities, historyRoutes, lastTimes, loadWorkouts, trainingByDay } from "./history";
@@ -67,6 +67,8 @@ type Env = CoachEnv & {
   /** Where the weekly copies are kept. Without it the app works and no copies are made. */
   BACKUPS?: R2Bucket;
 };
+/** `cfg`: the settings as they were when the request arrived. A route that changes them reads them again. */
+type AppEnv = { Bindings: Env; Variables: Asked };
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 const NO_COACH = "No AI key is set up on your server, so the coach is off. Everything else works, and food can be typed in by hand.";
@@ -178,7 +180,7 @@ type FoodRow = {
   created_at: string;
 };
 
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<AppEnv>();
 
 app.use("*", cors());
 
@@ -200,7 +202,7 @@ const partnerDoor = (env: Env): Door => ({ prefix: "r", token: env.VIEW_TOKEN, p
 const homeOf = (door: Door) => `/${door.prefix}/${door.token}`;
 
 /** Works out where this visitor stands at a door. The rules are `doorState` in pin.ts. */
-async function standingAt(c: Context<{ Bindings: Env }>, door: Door): Promise<DoorState> {
+async function standingAt(c: Context<AppEnv>, door: Door): Promise<DoorState> {
   const codeOk = !!door.token && sameText(c.req.param("token") ?? "", door.token);
   const pass = codeOk && door.pin ? readCookie(c.req.header("Cookie"), door.cookie) : null;
   const remembered = !!pass && sameText(pass, await passValue(door.token!, door.pin!));
@@ -220,7 +222,7 @@ async function standingAt(c: Context<{ Bindings: Env }>, door: Door): Promise<Do
  * for the sign-in. On that host the request must carry Access's token for this door's own
  * application, and then the code in the link still has to be right. No PIN is asked.
  */
-async function accessGate(c: Context<{ Bindings: Env }>, door: Door & { access: AccessApp }): Promise<Response | null> {
+async function accessGate(c: Context<AppEnv>, door: Door & { access: AccessApp }): Promise<Response | null> {
   const url = new URL(c.req.url);
   if (url.host !== c.env.PAGES_HOST) {
     return c.req.method === "GET" ? c.redirect(`https://${c.env.PAGES_HOST}${url.pathname}`, 302) : c.text("Not found", 404);
@@ -232,7 +234,7 @@ async function accessGate(c: Context<{ Bindings: Env }>, door: Door & { access: 
 }
 
 /** Returns the response to send when the visitor may not pass, or null when they may. */
-async function gate(c: Context<{ Bindings: Env }>, door: Door): Promise<Response | null> {
+async function gate(c: Context<AppEnv>, door: Door): Promise<Response | null> {
   if (door.access) return accessGate(c, { ...door, access: door.access });
   const state = await standingAt(c, door);
   if (state === "open") return null;
@@ -242,7 +244,7 @@ async function gate(c: Context<{ Bindings: Env }>, door: Door): Promise<Response
 }
 
 /** Handles the PIN box of a door: a right PIN sets that door's cookie; a wrong one is counted. */
-async function enterPin(c: Context<{ Bindings: Env }>, door: Door): Promise<Response> {
+async function enterPin(c: Context<AppEnv>, door: Door): Promise<Response> {
   // Behind Access there is no PIN box: whoever may pass is sent to the page, nobody else learns anything.
   if (door.access) return (await accessGate(c, { ...door, access: door.access })) ?? c.redirect(homeOf(door), 303);
   const state = await standingAt(c, door);
@@ -372,7 +374,7 @@ app.use("/v1/*", async (c, next) => {
   if (!c.env.APP_TOKEN || !sameText(header, `Bearer ${c.env.APP_TOKEN}`)) {
     return c.json({ error: "unauthorized" }, 401);
   }
-  await wake(c.env);
+  c.set("cfg", await wake(c.env));
   await next();
 });
 
@@ -409,22 +411,31 @@ function sessionProgress(brief: Brief | null, rows: SetRow[], rules: Rules) {
 }
 
 /**
- * Every day that had a plan from the training plan, and whether its session was done: closed
- * as full, or enough sets ticked for a full day under that day's rules. Feeds plan.ts.
+ * The past days whose session from the plan may have been done, for `planRecords`. The database picks
+ * the few facts out of each stored plan: reading three years of whole plans took most of the time a
+ * request has on Cloudflare's free plan.
  */
-async function planRecords(db: D1Database, cfg: Config, before: string): Promise<PlanRecord[]> {
-  const [briefs, counts, types] = await db.batch([
-    db.prepare("SELECT date, body FROM brief WHERE date < ?").bind(before),
-    db.prepare("SELECT date, COUNT(*) AS n FROM session_set WHERE date < ? AND set_type IS NOT 'warmup' GROUP BY date").bind(before),
-    db.prepare("SELECT date, day_type FROM day WHERE date < ? AND day_type IS NOT NULL").bind(before),
-  ]);
-  const setsOn = new Map((counts.results as { date: string; n: number }[]).map((r) => [r.date, r.n]));
-  const typeOn = new Map((types.results as { date: string; day_type: string }[]).map((r) => [r.date, r.day_type]));
-  return (briefs.results as { date: string; body: string }[]).map((r) => {
-    const b = JSON.parse(r.body) as Brief;
-    const planned = plannedSets(b);
-    const done = typeOn.get(r.date) === "full" || (planned > 0 && (setsOn.get(r.date) ?? 0) >= setsNeededForFull(planned, cfg.get("rules", r.date)));
-    return { date: r.date, key: b.key ?? null, done };
+const pastPlans = (db: D1Database, before: string) =>
+  db
+    .prepare(
+      `SELECT b.date, json_extract(b.body, '$.key') AS key, json_extract(b.body, '$.planned_sets') AS planned,
+         CASE WHEN json_extract(b.body, '$.planned_sets') IS NULL THEN b.body END AS body, d.day_type,
+         (SELECT COUNT(*) FROM session_set s WHERE s.date = b.date AND s.set_type IS NOT 'warmup') AS sets
+       FROM brief b LEFT JOIN day d ON d.date = b.date
+       WHERE b.date < ? AND json_extract(b.body, '$.key') != 'rest'
+         AND (d.day_type = 'full' OR EXISTS (SELECT 1 FROM session_set s WHERE s.date = b.date))`,
+    )
+    .bind(before);
+
+/**
+ * Whether each of those sessions was done: closed as full, or enough sets ticked for a full day under
+ * that day's rules. Feeds plan.ts.
+ */
+function planRecords(rows: unknown[], cfg: Config): PlanRecord[] {
+  return (rows as { date: string; key: string; planned: number | null; body: string | null; day_type: string | null; sets: number }[]).map((r) => {
+    // A plan from before the count was stored with it.
+    const planned = r.planned ?? plannedSets(JSON.parse(r.body!) as Brief);
+    return { date: r.date, key: r.key, done: r.day_type === "full" || (planned > 0 && r.sets >= setsNeededForFull(planned, cfg.get("rules", r.date))) };
   });
 }
 
@@ -465,16 +476,16 @@ async function refitPlan(db: D1Database, date: string, before: Equipment[] | nul
  * training day, the rest-day walk otherwise. A day that already has a plan, or is closed, is
  * left alone. Only today: the days ahead are a forecast until they arrive.
  */
-async function ensurePlan(db: D1Database, date: string): Promise<void> {
+async function ensurePlan(db: D1Database, date: string, known?: Config): Promise<void> {
   if (date !== todayKey()) return;
   const existing = await db.prepare("SELECT 1 AS x FROM brief WHERE date = ?").bind(date).first();
   if (existing) return;
   // A day off marked ahead still gets its plan, so it is there if the person undoes the day off.
   const closed = await db.prepare("SELECT day_type FROM day WHERE date = ? AND day_type IS NOT NULL AND day_type != 'off'").bind(date).first();
   if (closed) return;
-  const cfg = await Config.load(db);
+  const cfg = known ?? (await Config.load(db));
   const training = cfg.get("training", date);
-  const n = position(training, await planRecords(db, cfg, date), date);
+  const n = position(training, planRecords((await pastPlans(db, date).all()).results, cfg), date);
   const key = firstPlan(training, date, n);
   const session = sessionByKey(training, key);
   if (!session) return;
@@ -489,8 +500,9 @@ async function ensurePlan(db: D1Database, date: string): Promise<void> {
 /** The parts of the person the app's screens use. */
 export const shownPerson = (p: Person) => ({ name: p.name, partner: p.partner, currency: p.currency, paid_to: p.paid_to, units: p.units });
 
-async function loadDay(db: D1Database, date: string) {
-  const cfg = await Config.load(db);
+/** Everything the app shows about a day. `known`: the settings, when the request has read them already. */
+async function loadDay(db: D1Database, date: string, known?: Config) {
+  const cfg = known ?? (await Config.load(db));
   const program = cfg.get("program", todayKey());
   const programStart = program.start;
   // The rules and checklist that were in force on this day, not today's.
@@ -500,7 +512,7 @@ async function loadDay(db: D1Database, date: string) {
   const monday = weekStart(date);
   const sunday = addDays(monday, 6);
   const month = monthBounds(date);
-  const [day, entries, targets, weights, types, brief, sets, ticks, weekFood, weekTargets, lastMeasure, lastBench, weekReview, monthOff, awayDays] = await db.batch([
+  const [day, entries, targets, weights, types, brief, sets, ticks, weekFood, weekTargets, lastMeasure, lastBench, weekReview, monthOff, awayDays, doses, skips, fasts, extraWorkouts, watched, plans] = await db.batch([
     db.prepare("SELECT date, weight_kg, notes, day_type, steps, sleep_hours, lights_out, session_started_at, session_finished_at, reopened_note, closed_by FROM day WHERE date = ?").bind(date),
     db.prepare("SELECT * FROM food_entry WHERE date = ? ORDER BY id").bind(date),
     db
@@ -528,23 +540,24 @@ async function loadDay(db: D1Database, date: string) {
     db.prepare("SELECT COUNT(*) AS n FROM day WHERE day_type = 'off' AND date >= ? AND date <= ? AND date != ?").bind([month.first, programStart].sort()[1], month.last, date),
     // For the Away screen: days off and kept days from the start of yesterday's month to the end of the month a day off can reach.
     db.prepare("SELECT date, day_type FROM day WHERE day_type IS NOT NULL AND date >= ? AND date <= ?").bind([monthBounds(addDays(todayKey(), -1)).first, programStart].sort()[1], monthBounds(addDays(todayKey(), DAYS_OFF_AHEAD)).last),
+    db.prepare("SELECT moment, supplement, status FROM supplement_dose WHERE date = ?").bind(date),
+    db.prepare("SELECT thing FROM skip WHERE date = ?").bind(date),
+    fastNow(db),
+    db
+      .prepare(
+        `SELECT w.id, w.title, w.started_at, w.finished_at, (SELECT COUNT(*) FROM extra_set s WHERE s.workout_id = w.id) AS sets
+         FROM extra_workout w WHERE w.date = ? ORDER BY w.created_at`,
+      )
+      .bind(date),
+    db.prepare("SELECT id, type, title, started_at, minutes, distance_m FROM activity WHERE date = ? ORDER BY started_at").bind(date),
+    pastPlans(db, date),
   ]);
   const ticked = new Set((ticks.results as { key: string }[]).map((r) => r.key));
-  const doseRows = await db.prepare("SELECT moment, supplement, status FROM supplement_dose WHERE date = ?").bind(date).all<{ moment: string; supplement: string; status: string }>();
-  const skipRows = await db.prepare("SELECT thing FROM skip WHERE date = ?").bind(date).all<{ thing: string }>();
-  const skippedThings = new Set(skipRows.results.map((r) => r.thing));
-  const fast = await runningFast(db);
-  const extraRows = await db
-    .prepare(
-      `SELECT w.id, w.title, w.started_at, w.finished_at, (SELECT COUNT(*) FROM extra_set s WHERE s.workout_id = w.id) AS sets
-       FROM extra_workout w WHERE w.date = ? ORDER BY w.created_at`,
-    )
-    .bind(date)
-    .all<{ id: string; title: string; started_at: string | null; finished_at: string | null; sets: number }>();
-  const dayActivities = await db
-    .prepare("SELECT id, type, title, started_at, minutes, distance_m FROM activity WHERE date = ? ORDER BY started_at")
-    .bind(date)
-    .all<{ id: string; type: string; title: string; started_at: string; minutes: number; distance_m: number | null }>();
+  const doseRows = doses.results as { moment: string; supplement: string; status: string }[];
+  const skippedThings = new Set((skips.results as { thing: string }[]).map((r) => r.thing));
+  const fast = (fasts.results[0] as RunningFast | undefined) ?? null;
+  const extraRows = extraWorkouts.results as { id: string; title: string; started_at: string | null; finished_at: string | null; sets: number }[];
+  const dayActivities = watched.results as { id: string; type: string; title: string; started_at: string; minutes: number; distance_m: number | null }[];
 
   const rows = entries.results as FoodRow[];
   const done = new Set(rows.map((r) => r.checklist_key).filter(Boolean));
@@ -584,7 +597,7 @@ async function loadDay(db: D1Database, date: string) {
   const progress = sessionProgress(parsedBrief, setRows, rules);
   // Where the training plan stands on this day, and the two weeks after it.
   const training = cfg.get("training", date);
-  const placeInOrder = position(training, await planRecords(db, cfg, date), date);
+  const placeInOrder = position(training, planRecords(plans.results, cfg), date);
   const planKey = parsedBrief?.key ?? null;
   const kitToday = kitNow(cfg, date);
   // Their own exercises matter to the days ahead only while sessions are being fitted to other kit.
@@ -633,8 +646,8 @@ async function loadDay(db: D1Database, date: string) {
   const offBlocker = dayOffBlocker({ date, today, programStart, used_this_month: offUsed }, rules);
   const moved = hasMoved(
     {
-      sets: setRows.filter((r) => r.set_type !== "warmup").length + extraRows.results.reduce((n, w) => n + w.sets, 0),
-      watch_sessions: dayActivities.results.length,
+      sets: setRows.filter((r) => r.set_type !== "warmup").length + extraRows.reduce((n, w) => n + w.sets, 0),
+      watch_sessions: dayActivities.length,
       steps: dayRow?.steps ?? null,
     },
     rules,
@@ -750,7 +763,7 @@ async function loadDay(db: D1Database, date: string) {
     },
     session_progress: progress,
     /** Workouts done besides the plan. They never count toward closing the day. */
-    extras: extraRows.results.map((w) => ({
+    extras: extraRows.map((w) => ({
       id: w.id,
       title: w.title,
       sets: w.sets,
@@ -761,7 +774,7 @@ async function loadDay(db: D1Database, date: string) {
     weight_avg_7d: avg,
     weight_days_in_avg: recent.length,
     /** What the watch recorded on this day: runs, walks, games. */
-    activities: dayActivities.results,
+    activities: dayActivities,
     targets: targetRow,
     totals: {
       kcal: rows.reduce((sum, r) => sum + r.kcal, 0),
@@ -775,15 +788,19 @@ async function loadDay(db: D1Database, date: string) {
     /** What the person chose not to do on this day: reminder jobs ("whey", "meal", "check", "sunday") and "habit:<key>". */
     skipped: [...skippedThings],
     /** What is due on this day, moment by moment, with what has been taken. */
-    supplements: daySupplements(cfg.get("supplements", date), date, doseRows.results),
+    supplements: daySupplements(cfg.get("supplements", date), date, doseRows),
   };
 }
 
 app.get("/v1/day/:date", async (c) => {
   const date = c.req.param("date");
   if (!validDate(date)) return c.json({ error: "bad date" }, 400);
-  await ensurePlan(c.env.DB, date);
-  return c.json(await loadDay(c.env.DB, date));
+  const cfg = c.get("cfg");
+  const day = await loadDay(c.env.DB, date, cfg);
+  // Once a day: today has no plan until it is first opened.
+  if (day.brief || date !== todayKey()) return c.json(day);
+  await ensurePlan(c.env.DB, date, cfg);
+  return c.json(await loadDay(c.env.DB, date, cfg));
 });
 
 app.put("/v1/day/:date", async (c) => {
@@ -849,14 +866,14 @@ app.put("/v1/day/:date", async (c) => {
   // saved first, then the rules are checked against the day as it now stands.
   if ("day_type" in body) {
     if (body.day_type != null) {
-      const current = await loadDay(c.env.DB, date);
+      const current = await loadDay(c.env.DB, date, c.get("cfg"));
       const blocked = body.day_type === "off" ? current.day_off.blocked_by : current.close_options.find((o) => o.type === body.day_type)?.blocked_by;
       if (blocked) return c.json({ error: blocked, day: current }, 409);
     }
     if (body.day_type == null) {
       await c.env.DB.prepare("UPDATE day SET day_type = NULL, closed_by = NULL, updated_at = datetime('now') WHERE date = ?").bind(date).run();
     } else if (!(await closeAs(c.env.DB, date, body.day_type, "hand"))) {
-      const rules = (await Config.load(c.env.DB)).get("rules", date);
+      const rules = c.get("cfg").get("rules", date);
       return c.json(
         {
           error:
@@ -867,7 +884,7 @@ app.put("/v1/day/:date", async (c) => {
         409,
       );
     }
-    return c.json(await loadDay(c.env.DB, date));
+    return c.json(await loadDay(c.env.DB, date, c.get("cfg")));
   }
   // Clearing or changing the weigh-in on a closed day can take away what it was closed on.
   return c.json(await reopenIfUnearned(c.env.DB, date));
@@ -889,8 +906,8 @@ app.post("/v1/day/:date/log", async (c) => {
 
   let result;
   try {
-    const cfg = await Config.load(c.env.DB);
-    const before = await loadDay(c.env.DB, date);
+    const cfg = c.get("cfg");
+    const before = await loadDay(c.env.DB, date, c.get("cfg"));
     result = await estimateFood(
       credentials(c.env),
       body,
@@ -924,7 +941,7 @@ app.post("/v1/day/:date/log", async (c) => {
 // The one part that can be changed is its voice, in Settings.
 app.get("/v1/coach/told", async (c) => {
   const today = todayKey();
-  const cfg = await Config.load(c.env.DB);
+  const cfg = c.get("cfg");
   const day = await loadDay(c.env.DB, today);
   const person = cfg.get("person", today);
   const voice = cfg.get("voice", today).text;
@@ -947,8 +964,8 @@ app.post("/v1/day/:date/brief", async (c) => {
   const body = await c.req.json<{ refresh?: boolean }>().catch(() => ({}) as { refresh?: boolean });
   if (!validDate(date)) return c.json({ error: "bad date" }, 400);
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
-  await ensurePlan(c.env.DB, date);
-  const today = await loadDay(c.env.DB, date);
+  await ensurePlan(c.env.DB, date, c.get("cfg"));
+  const today = await loadDay(c.env.DB, date, c.get("cfg"));
   if (!today.brief) return c.json({ error: "There is no plan for this day." }, 409);
   if (today.brief.opening && !body.refresh) return c.json(today);
   if (!hasCoach(c.env)) {
@@ -956,7 +973,7 @@ app.post("/v1/day/:date/brief", async (c) => {
   }
 
   const from = addDays(date, -7);
-  const briefCfgEarly = await Config.load(c.env.DB);
+  const briefCfgEarly = c.get("cfg");
   const habitRows = await c.env.DB.prepare("SELECT date, key FROM habit_tick WHERE date >= ? AND date < ?")
     .bind(from, date)
     .all<{ date: string; key: string }>();
@@ -1043,7 +1060,7 @@ app.post("/v1/day/:date/brief", async (c) => {
     });
   }
 
-  const briefCfg = await Config.load(c.env.DB);
+  const briefCfg = c.get("cfg");
   const session = today.brief.session;
   // The same last time and aim the workout screen shows (workoutRoutes.ts).
   const planned = session.exercises.map((e) => ({ ...e, kind: kindFor(e, customs) }));
@@ -1083,10 +1100,10 @@ app.post("/v1/day/:date/brief", async (c) => {
 
   // Read again just before writing, so a plan changed while the coach was writing keeps its session.
   const current = await c.env.DB.prepare("SELECT body FROM brief WHERE date = ?").bind(date).first<{ body: string }>();
-  if (!current) return c.json(await loadDay(c.env.DB, date));
+  if (!current) return c.json(await loadDay(c.env.DB, date, c.get("cfg")));
   const merged: Brief = { ...(JSON.parse(current.body) as Brief), ...note };
   await c.env.DB.prepare("UPDATE brief SET body = ? WHERE date = ?").bind(JSON.stringify(merged), date).run();
-  return c.json(await loadDay(c.env.DB, date));
+  return c.json(await loadDay(c.env.DB, date, c.get("cfg")));
 });
 
 // Changes a day's plan: to the next session in the order (training on a rest day), to rest
@@ -1098,12 +1115,12 @@ app.post("/v1/day/:date/plan", async (c) => {
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
   if (date > todayKey()) return c.json({ error: "That day has not come yet." }, 409);
   const body = await c.req.json<{ key?: unknown }>().catch(() => null);
-  await ensurePlan(c.env.DB, date);
-  const day = await loadDay(c.env.DB, date);
+  await ensurePlan(c.env.DB, date, c.get("cfg"));
+  const day = await loadDay(c.env.DB, date, c.get("cfg"));
   if (day.day_type) return c.json({ error: "This day is already closed. Reopen it before changing the plan." }, 409);
   if (typeof body?.key !== "string") return c.json({ error: "Say which session." }, 400);
   if (body.key === day.plan.key) return c.json(day);
-  const cfg = await Config.load(c.env.DB);
+  const cfg = c.get("cfg");
   // Today's choices, or any routine in the library done instead (it does not move the order).
   const isRoutine = body.key !== REST && sessionByKey(cfg.get("training", date), body.key) != null;
   if (!day.plan.choices.some((choice) => choice.key === body.key) && !isRoutine) return c.json({ error: "That session is not one of today's choices." }, 409);
@@ -1123,7 +1140,7 @@ app.post("/v1/day/:date/plan", async (c) => {
     c.env.DB.prepare("UPDATE activity SET applied = 0 WHERE date = ?").bind(date),
   ]);
   await applyActivities(c.env.DB, date, todayKey());
-  return c.json(await loadDay(c.env.DB, date));
+  return c.json(await loadDay(c.env.DB, date, c.get("cfg")));
 });
 
 // Starts the workout (or resumes a finished one), and finishes it.
@@ -1131,7 +1148,7 @@ app.post("/v1/day/:date/session/:action{start|finish}", async (c) => {
   const date = c.req.param("date");
   const action = c.req.param("action");
   if (isLocked(date, todayKey())) return c.json({ error: "That day is locked." }, 409);
-  const day = await loadDay(c.env.DB, date);
+  const day = await loadDay(c.env.DB, date, c.get("cfg"));
   if (!day.brief) return c.json({ error: "There is no plan to start." }, 409);
   const now = new Date().toISOString();
   if (action === "start") {
@@ -1152,7 +1169,7 @@ app.post("/v1/day/:date/session/:action{start|finish}", async (c) => {
     if (!day.workout.started_at) return c.json({ error: "The workout has not been started." }, 409);
     await c.env.DB.prepare("UPDATE day SET session_finished_at = ?, updated_at = datetime('now') WHERE date = ?").bind(now, date).run();
   }
-  return c.json(await loadDay(c.env.DB, date));
+  return c.json(await loadDay(c.env.DB, date, c.get("cfg")));
 });
 
 // Ticks a set of today's session on or off. Ticking again with new numbers updates it.
@@ -1166,7 +1183,7 @@ app.post("/v1/day/:date/session/set", async (c) => {
     weight_kg?: number | null;
   }>();
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
-  const day = await loadDay(c.env.DB, date);
+  const day = await loadDay(c.env.DB, date, c.get("cfg"));
   const exercise = Number.isInteger(body?.exercise) ? day.brief?.session.exercises[body.exercise] : undefined;
   const okNumber = (v: unknown, max: number) => v == null || (typeof v === "number" && v >= 0 && v <= max);
   if (!okNumber(body.reps, 1000) || !okNumber(body.weight_kg, 1000)) {
@@ -1199,7 +1216,7 @@ async function wantedDone(req: { json: <T>() => Promise<T> }): Promise<boolean |
 app.post("/v1/day/:date/habit/:key", async (c) => {
   const date = c.req.param("date");
   const key = c.req.param("key");
-  const cfg = await Config.load(c.env.DB);
+  const cfg = c.get("cfg");
   if (!cfg.get("habits", date).some((h) => h.key === key)) return c.json({ error: "unknown habit" }, 404);
   if (isLocked(date, todayKey())) return c.json({ error: "That day is locked." }, 409);
   const done = await wantedDone(c.req);
@@ -1209,7 +1226,7 @@ app.post("/v1/day/:date/habit/:key", async (c) => {
   }
   // Doing it, or un-doing it, replaces a skip.
   await c.env.DB.prepare("DELETE FROM skip WHERE date = ? AND thing = ?").bind(date, `habit:${key}`).run();
-  return c.json(await loadDay(c.env.DB, date));
+  return c.json(await loadDay(c.env.DB, date, c.get("cfg")));
 });
 
 // Records supplements as taken, skipped, or neither. With `supplement` it is that one; without,
@@ -1256,7 +1273,7 @@ app.post("/v1/day/:date/skip", async (c) => {
   const date = c.req.param("date");
   const body = await c.req.json<{ thing?: unknown; skipped?: unknown }>().catch(() => null);
   if (!body || typeof body.thing !== "string" || typeof body.skipped !== "boolean") return c.json({ error: "Send the thing and whether it is skipped." }, 400);
-  const cfg = await Config.load(c.env.DB);
+  const cfg = c.get("cfg");
   const known = body.thing in SKIP_LABEL || (body.thing.startsWith("habit:") && cfg.get("habits", date).some((h) => `habit:${h.key}` === body.thing));
   if (!known) return c.json({ error: "That cannot be skipped." }, 404);
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
@@ -1264,7 +1281,7 @@ app.post("/v1/day/:date/skip", async (c) => {
     ? c.env.DB.prepare("INSERT OR IGNORE INTO skip (date, thing) VALUES (?, ?)").bind(date, body.thing)
     : c.env.DB.prepare("DELETE FROM skip WHERE date = ? AND thing = ?").bind(date, body.thing)
   ).run();
-  return c.json(await loadDay(c.env.DB, date));
+  return c.json(await loadDay(c.env.DB, date, c.get("cfg")));
 });
 
 // Food typed in by hand, with its own numbers: for when there is no AI key, no signal to it, or
@@ -1284,7 +1301,7 @@ app.post("/v1/day/:date/food", async (c) => {
   }
   // The phone sends it again when it lost the answer; it may already have been saved.
   const id = opId(body!.id);
-  if (id && (await wasApplied(c.env.DB, id))) return c.json(await loadDay(c.env.DB, date));
+  if (id && (await wasApplied(c.env.DB, id))) return c.json(await loadDay(c.env.DB, date, c.get("cfg")));
   try {
     await c.env.DB.batch([
       ...(id ? markApplied(c.env.DB, id) : []),
@@ -1299,7 +1316,7 @@ app.post("/v1/day/:date/food", async (c) => {
 
 app.post("/v1/day/:date/checklist/:key", async (c) => {
   const date = c.req.param("date");
-  const item = (await Config.load(c.env.DB)).get("checklist", date).find((i) => i.key === c.req.param("key"));
+  const item = c.get("cfg").get("checklist", date).find((i) => i.key === c.req.param("key"));
   if (!item) return c.json({ error: "unknown checklist item" }, 404);
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
   const done = await wantedDone(c.req);
@@ -1481,6 +1498,9 @@ async function nightly(env: Env) {
     await job("backup", async () => ((await bucket.head(`weekly/fit-${today}.json`)) ? "already saved" : saveBackup(env.DB, bucket, today)));
   }
 }
+
+// The first match sorts all the routes. Done here, like the clock's formatters, it is not part of a request.
+app.router.match("GET", "/");
 
 export default {
   fetch: app.fetch,

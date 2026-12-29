@@ -23,8 +23,13 @@ export function stakeLedger(
 ): StakeWeek[] {
   const weeks = new Map<string, StakeWeek>();
   let run = 0;
+  let key = weekStart(start);
+  let next = addDays(key, 7);
   for (let d = start; d <= until; d = addDays(d, 1)) {
-    const key = weekStart(d);
+    if (d === next) {
+      key = d;
+      next = addDays(d, 7);
+    }
     const week = weeks.get(key) ?? { week_start: key, misses: 0, owed_inr: 0 };
     const type = types.get(d);
     if (type === "off") {

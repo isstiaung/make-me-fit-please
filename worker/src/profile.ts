@@ -2,7 +2,7 @@
 // Hevy workouts and the sessions logged in this app.
 import { inWords } from "./units";
 import { Hono } from "hono";
-import { Config } from "./config";
+import type { Asked } from "./config";
 import { pastLifts, type LiftSummary } from "./hevy";
 import { loadWorkouts, summarise, type WorkoutSummary } from "./history";
 import { dayStatus } from "./status";
@@ -29,7 +29,7 @@ function longestWeekRun(dates: string[]): number {
 }
 
 export function profileRoutes(deps: Deps) {
-  const app = new Hono<{ Bindings: Env }>();
+  const app = new Hono<{ Bindings: Env; Variables: Asked }>();
 
   app.get("/profile", async (c) => {
     const today = deps.todayKey();
@@ -82,7 +82,7 @@ export function profileRoutes(deps: Deps) {
     const month = c.req.param("month");
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ error: "month must look like 2026-12" }, 400);
     const today = deps.todayKey();
-    const cfg = await Config.load(c.env.DB);
+    const cfg = c.get("cfg");
     const programStart = cfg.get("program", today).start;
     const from = `${month}-01`;
     const next = new Date(`${from}T00:00:00Z`);

@@ -399,9 +399,19 @@ export const CONFIG_KEYS = Object.keys(DEFAULTS) as ConfigKey[];
 
 type Row = { key: string; effective_from: string; body: string };
 
-/** All stored versions, read once per request. */
+/** What a request is given before its route runs: the settings as they were when it came. After saving one, load them again. */
+export type Asked = { cfg: Config };
+
+/**
+ * All stored versions, read once per request. Each is read from its text at most once, because the same
+ * few are asked for again and again; so what `get` returns is shared, and must not be changed.
+ */
 export class Config {
-  private constructor(private rows: Row[]) {}
+  private byKey = new Map<string, (Row & { value?: unknown })[]>();
+
+  private constructor(private rows: Row[]) {
+    for (const r of rows) this.byKey.set(r.key, [...(this.byKey.get(r.key) ?? []), r]);
+  }
 
   static async load(db: D1Database): Promise<Config> {
     const result = await db.prepare("SELECT key, effective_from, body FROM config ORDER BY effective_from").all<Row>();
@@ -414,11 +424,14 @@ export class Config {
 
   /** The value in force on `date`: the latest version on or before it, over the defaults. */
   get<K extends ConfigKey>(key: K, date: string): (typeof DEFAULTS)[K] {
-    const row = [...this.rows].reverse().find((r) => r.key === key && r.effective_from <= date);
+    const row = this.byKey.get(key)?.findLast((r) => r.effective_from <= date);
     const fallback = DEFAULTS[key];
     if (!row) return fallback;
-    const stored = JSON.parse(row.body);
-    return (Array.isArray(fallback) ? stored : { ...fallback, ...stored }) as (typeof DEFAULTS)[K];
+    if (row.value === undefined) {
+      const stored = JSON.parse(row.body);
+      row.value = Array.isArray(fallback) ? stored : { ...fallback, ...stored };
+    }
+    return row.value as (typeof DEFAULTS)[K];
   }
 
   /** A version scheduled to start after `date`, if there is one. */

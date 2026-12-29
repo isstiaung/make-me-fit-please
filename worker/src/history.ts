@@ -48,6 +48,13 @@ type SetDbRow = {
   took_seconds: number | null;
 };
 const SET_COLUMNS = "exercise_idx, set_idx, exercise_name, exercise_id, set_type, reps, weight_kg, seconds, distance_m, took_seconds";
+type PackedSet = [number, number, string, string | null, SetType | null, number | null, number | null, number | null, number | null, number | null];
+/** Every set of a workout as one row, so years of sets are quick to read: a row each took most of the request. */
+const packedSets = (table: string, owner: string) => `SELECT ${owner} AS owner, json_group_array(json_array(${SET_COLUMNS})) AS sets FROM ${table} GROUP BY ${owner} ORDER BY ${owner}`;
+const unpack = (sets: string): SetDbRow[] =>
+  (JSON.parse(sets) as PackedSet[]).map(([exercise_idx, set_idx, exercise_name, exercise_id, set_type, reps, weight_kg, seconds, distance_m, took_seconds]) => ({
+    exercise_idx, set_idx, exercise_name, exercise_id, set_type, reps, weight_kg, seconds, distance_m, took_seconds,
+  }));
 
 const minutesBetween = (start: string | null, end: string | null) =>
   start && end ? Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 60_000)) : null;
@@ -75,11 +82,11 @@ export async function loadWorkouts(db: D1Database): Promise<HistoryWorkout[]> {
   const [hevy, sets, briefs, activities, extras, extraSets, days] = await db.batch([
     // The import has no time of day, so two workouts on one date keep the order they were stored in.
     db.prepare("SELECT id, date, title, exercises FROM hevy_workout ORDER BY date, rowid"),
-    db.prepare(`SELECT date, ${SET_COLUMNS} FROM session_set ORDER BY date, exercise_idx, set_idx`),
-    db.prepare("SELECT date, body FROM brief"),
+    db.prepare(packedSets("session_set", "date")),
+    db.prepare("SELECT date, json_extract(body, '$.session.title') AS title FROM brief"),
     db.prepare("SELECT id, date, title, minutes, distance_m FROM activity ORDER BY started_at"),
     db.prepare("SELECT id, date, title, started_at, finished_at FROM extra_workout ORDER BY date, created_at"),
-    db.prepare(`SELECT workout_id, ${SET_COLUMNS} FROM extra_set`),
+    db.prepare(packedSets("extra_set", "workout_id")),
     db.prepare("SELECT date, session_started_at, session_finished_at FROM day WHERE session_started_at IS NOT NULL"),
   ]);
   const out: HistoryWorkout[] = [];
@@ -103,23 +110,21 @@ export async function loadWorkouts(db: D1Database): Promise<HistoryWorkout[]> {
     });
   }
   const titleBy = new Map(
-    (briefs.results as { date: string; body: string }[]).map((r) => [r.date, (JSON.parse(r.body) as Brief).session.title]),
+    (briefs.results as { date: string; title: string }[]).map((r) => [r.date, r.title]),
   );
   const timedBy = new Map(
     (days.results as { date: string; session_started_at: string; session_finished_at: string | null }[]).map((r) => [r.date, minutesBetween(r.session_started_at, r.session_finished_at)]),
   );
-  const byDate = new Map<string, SetDbRow[]>();
-  for (const r of sets.results as (SetDbRow & { date: string })[]) byDate.set(r.date, [...(byDate.get(r.date) ?? []), r]);
   // A run or walk the watch recorded also ticks the plan's item with an empty set; that day is
   // already listed as the watch's workout, so the tick alone is not listed (or counted) again.
   const watchDates = new Set((activities.results as { date: string }[]).map((a) => a.date));
   const blank = (r: SetDbRow) => r.weight_kg == null && r.reps == null && r.seconds == null && r.distance_m == null;
-  for (const [date, rows] of byDate) {
+  for (const { owner: date, sets: packed } of sets.results as { owner: string; sets: string }[]) {
+    const rows = unpack(packed);
     if (watchDates.has(date) && rows.every(blank)) continue;
     out.push({ id: `app:${date}`, date, title: titleBy.get(date) ?? "Session", source: "app", exercises: groupSets(rows), minutes: timedBy.get(date) ?? null });
   }
-  const extraRows = new Map<string, SetDbRow[]>();
-  for (const r of extraSets.results as (SetDbRow & { workout_id: string })[]) extraRows.set(r.workout_id, [...(extraRows.get(r.workout_id) ?? []), r]);
+  const extraRows = new Map((extraSets.results as { owner: string; sets: string }[]).map((r) => [r.owner, unpack(r.sets)]));
   for (const w of extras.results as { id: string; date: string; title: string; started_at: string | null; finished_at: string | null }[]) {
     const rows = extraRows.get(w.id);
     if (!rows?.length) continue;

@@ -1,7 +1,7 @@
 import { distance, imperial, roundKg } from "./units";
 import { Hono } from "hono";
 import { plannedSets, type Brief } from "./brief";
-import { Config, eveningTimes, kitNow, money, profileText, type Person } from "./config";
+import { Config, type Asked, eveningTimes, kitNow, money, profileText, type Person } from "./config";
 import { credentials, hasCoach, server, type CoachEnv } from "./server";
 import { plainReview } from "./summary";
 import { loadWorkouts, summarise, trainingByDay, type HistoryWorkout } from "./history";
@@ -91,8 +91,7 @@ export function currentTargets(rows: TargetRow[], nextMonday: string, from: Targ
   return before[0] ?? [...rows].sort((a, b) => a.effective_from.localeCompare(b.effective_from))[0] ?? { effective_from: nextMonday, ...FALLBACK_TARGETS };
 }
 
-async function loadProgress(db: D1Database, today: string) {
-  const cfg = await Config.load(db);
+async function loadProgress(db: D1Database, today: string, cfg: Config) {
   const program = cfg.get("program", today);
   const start = program.start;
   const [weights, measurements, benchmarks, reviews, targets] = await db.batch([
@@ -126,7 +125,7 @@ async function loadProgress(db: D1Database, today: string) {
     week,
     standing: standing(ledger.typeMap, today, start),
     goal: cfg.get("goal", today),
-    person: (({ name, partner, currency, paid_to, sex }) => ({ name, partner, currency, paid_to, sex }))(cfg.get("person", today)),
+    person: (({ name, partner, currency, paid_to, sex, units }) => ({ name, partner, currency, paid_to, sex, units }))(cfg.get("person", today)),
     /** Whether fines are switched on. */
     fines: cfg.get("rules", today).stake_second_miss_inr > 0,
     second_miss: cfg.get("rules", today).stake_second_miss_inr,
@@ -172,21 +171,20 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
   const today = deps.todayKey();
   const monday = reviewWeek(today);
   const from = addDays(today, -20);
-  const progress = await loadProgress(db, today);
-  const programStart = (await Config.load(db)).get("program", today).start;
+  const cfg = await Config.load(db);
+  const progress = await loadProgress(db, today, cfg);
+  const programStart = cfg.get("program", today).start;
   const habitRows = await db.prepare("SELECT date, key FROM habit_tick WHERE date >= ?").bind(from).all<{ date: string; key: string }>();
-  const habitCfg = await Config.load(db);
   // Only ticks for habits on that day's list count.
   const habitsBy = new Map<string, number>();
   for (const r of habitRows.results) {
-    if (habitCfg.get("habits", r.date).some((h) => h.key === r.key)) habitsBy.set(r.date, (habitsBy.get(r.date) ?? 0) + 1);
+    if (cfg.get("habits", r.date).some((h) => h.key === r.key)) habitsBy.set(r.date, (habitsBy.get(r.date) ?? 0) + 1);
   }
   const pastDoses = await db.prepare("SELECT date, moment, supplement, status FROM supplement_dose WHERE date >= ?").bind(from).all<{ date: string; moment: string; supplement: string; status: string }>();
   const skipCounts = await db.prepare("SELECT date, COUNT(*) AS n FROM skip WHERE date >= ? GROUP BY date").bind(from).all<{ date: string; n: number }>();
   const skipsBy = new Map(skipCounts.results.map((r) => [r.date, r.n]));
-  const doseCfg = await Config.load(db);
   const supplementsOn = (on: string) => {
-    const day = daySupplements(doseCfg.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
+    const day = daySupplements(cfg.get("supplements", on), on, pastDoses.results.filter((r) => r.date === on));
     return dosesLine(day);
   };
   const [days, food, briefs, sets] = await db.batch([
@@ -245,8 +243,7 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
   const lastReview = reviewOf(addDays(monday, -7));
   const thisWeek = progress.stake.weeks.find((w) => w.week_start === monday);
 
-  const reviewCfg = await Config.load(db);
-  const person = reviewCfg.get("person", today);
+  const person = cfg.get("person", today);
   const weight = progress.weights.length ? progress.weights[progress.weights.length - 1].avg_7d : null;
   let review: Review;
   try {
@@ -264,7 +261,7 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
         weigh_ins: inWeek.filter((d) => d.weight_kg != null).length,
         protein_avg_g: logged.length ? Math.round(logged.reduce((n, d) => n + d.protein_logged_g, 0) / logged.length) : null,
         sets: inWeek.reduce((n, d) => n + d.sets_done, 0),
-        weekly_loss_kg: reviewCfg.get("goal", today).weekly_loss_kg,
+        weekly_loss_kg: cfg.get("goal", today).weekly_loss_kg,
         maintaining: !!progress.maintenance,
         owed: progress.stake.owed_inr > 0 ? money(progress.stake.owed_inr, person.currency) : null,
         partner: person.partner,
@@ -285,10 +282,10 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
         ...(progress.stake.owed_inr > 0 || thisWeek?.owed_inr ? { owed_this_week: money(thisWeek?.owed_inr ?? 0, person.currency), owed_unpaid_total: money(progress.stake.owed_inr, person.currency) } : {}),
         previous_reviews: progress.reviews.filter((r) => r.week_start < monday).slice(0, 2).map((r) => ({ week_start: r.week_start, verdict: r.verdict, change: r.change, diet_break: r.diet_break })),
       },
-      profileText(reviewCfg.get("profile", today), reviewCfg.get("goal", today), progress.maintenance, eveningTimes(reviewCfg, today), kitNow(reviewCfg, today), person),
+      profileText(cfg.get("profile", today), cfg.get("goal", today), progress.maintenance, eveningTimes(cfg, today), kitNow(cfg, today), person),
       person,
       weight,
-      reviewCfg.get("voice", today).text,
+      cfg.get("voice", today).text,
     );
   } catch (error) {
     const failure = deps.coachFailure(error);
@@ -348,9 +345,9 @@ export async function reviewIfMissing(env: Env, deps: Deps): Promise<string> {
 }
 
 export function progressRoutes(deps: Deps) {
-  const app = new Hono<{ Bindings: Env }>();
+  const app = new Hono<{ Bindings: Env; Variables: Asked }>();
 
-  app.get("/progress", async (c) => c.json(await loadProgress(c.env.DB, deps.todayKey())));
+  app.get("/progress", async (c) => c.json(await loadProgress(c.env.DB, deps.todayKey(), c.get("cfg"))));
 
   app.put("/measurement/:date", async (c) => {
     const date = c.req.param("date");
@@ -366,7 +363,7 @@ export function progressRoutes(deps: Deps) {
     )
       .bind(date, waist, neck, hip)
       .run();
-    return c.json(await loadProgress(c.env.DB, deps.todayKey()));
+    return c.json(await loadProgress(c.env.DB, deps.todayKey(), c.get("cfg")));
   });
 
   app.put("/benchmark/:date", async (c) => {
@@ -389,7 +386,7 @@ export function progressRoutes(deps: Deps) {
     )
       .bind(date, v.pushups, v.pullups, v.plank_sec, v.run_km, v.run_min)
       .run();
-    return c.json(await loadProgress(c.env.DB, deps.todayKey()));
+    return c.json(await loadProgress(c.env.DB, deps.todayKey(), c.get("cfg")));
   });
 
   // Records that everything owed for a week so far has been paid, or removes that record.
@@ -397,7 +394,7 @@ export function progressRoutes(deps: Deps) {
   app.post("/stake/:week/settle", async (c) => {
     const week = c.req.param("week");
     const body = await c.req.json<{ paid?: boolean }>().catch(() => ({}) as { paid?: boolean });
-    const ledger = await loadLedger(c.env.DB, deps.todayKey(), await Config.load(c.env.DB));
+    const ledger = await loadLedger(c.env.DB, deps.todayKey(), c.get("cfg"));
     const row = ledger.weeks.find((w) => w.week_start === week);
     if (!row) return c.json({ error: "Nothing is owed for that week." }, 404);
     if (body.paid === false) {
@@ -409,13 +406,13 @@ export function progressRoutes(deps: Deps) {
         .bind(week, row.owed_inr)
         .run();
     }
-    return c.json(await loadProgress(c.env.DB, deps.todayKey()));
+    return c.json(await loadProgress(c.env.DB, deps.todayKey(), c.get("cfg")));
   });
 
   // Writes the Sunday review for the current week and sets next week's targets.
   app.post("/review", async (c) => {
     const failure = await writeWeekReview(c.env, deps);
-    return failure ? c.json({ error: failure.error }, failure.status) : c.json(await loadProgress(c.env.DB, deps.todayKey()));
+    return failure ? c.json({ error: failure.error }, failure.status) : c.json(await loadProgress(c.env.DB, deps.todayKey(), c.get("cfg")));
   });
 
   // One week as a card the person can share: how the days went, what the person trained, and any records.
@@ -428,7 +425,7 @@ export function progressRoutes(deps: Deps) {
     const monday = asked ?? weekStart(today);
     const sunday = addDays(monday, 6);
     const db = c.env.DB;
-    const cfg = await Config.load(db);
+    const cfg = c.get("cfg");
     const program = cfg.get("program", today);
     const ledger = await loadLedger(db, today, cfg);
     const all = await loadWorkouts(db);

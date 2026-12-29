@@ -4,7 +4,7 @@
 import { Hono } from "hono";
 import { trainingAnalytics } from "./analytics";
 import { plannedSets, type Brief } from "./brief";
-import { Config, kitNow, kitOn, type PlannedExercise, type PlannedSession, type Training } from "./config";
+import { Config, type Asked, kitNow, kitOn, type PlannedExercise, type PlannedSession, type Training } from "./config";
 import { fitExercises } from "./swaps";
 import { fetchHevyRoutines, routineFromHevy } from "./hevy";
 import { aimsFrom, lastTimes, loadWorkouts } from "./history";
@@ -34,6 +34,9 @@ type Deps = {
   reopenIfUnearned: (db: D1Database, date: string) => Promise<DayView>;
   ensurePlan: (db: D1Database, date: string) => Promise<void>;
 };
+
+/** The built-in exercises as they are sent, written out once when the server starts: it is most of a megabyte. */
+const LIBRARY_TEXT = JSON.stringify(LIBRARY_EXERCISES).slice(1, -1);
 
 const LOCKED = "That day is locked. Nothing on it can be changed after the end of the following day.";
 const SET_COLUMNS = "exercise_idx, set_idx, exercise_name, exercise_id, set_type, reps, weight_kg, seconds, distance_m, took_seconds";
@@ -241,7 +244,7 @@ export function updatedRoutine(routine: PlannedSession, done: SessionExercise[],
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 24) || "x";
 
 export function workoutRoutes(deps: Deps) {
-  const app = new Hono<{ Bindings: Env }>();
+  const app = new Hono<{ Bindings: Env; Variables: Asked }>();
 
   const respond = async (db: D1Database, date: string, wid: string | null, reopen: boolean) => {
     const day = reopen ? await deps.reopenIfUnearned(db, date) : await deps.loadDay(db, date);
@@ -355,7 +358,7 @@ export function workoutRoutes(deps: Deps) {
     const named = opId(body?.id);
     const made = async () => !!named && !!(await c.env.DB.prepare("SELECT 1 AS x FROM extra_workout WHERE id = ? AND date = ?").bind(named, date).first());
     if (await made()) return c.json(await respond(c.env.DB, date, named, false));
-    const cfg = await Config.load(c.env.DB);
+    const cfg = c.get("cfg");
     const routine = typeof body?.key === "string" ? sessionByKey(cfg.get("training", today), body.key) : null;
     if (body?.key != null && !routine) return c.json({ error: "No such routine." }, 404);
     const day = await deps.loadDay(c.env.DB, date);
@@ -384,7 +387,7 @@ export function workoutRoutes(deps: Deps) {
     if (!stored) return c.json({ error: "No such workout." }, 404);
     if (!stored.state.exercises.length) return c.json({ error: "Add an exercise first." }, 409);
     const today = deps.todayKey();
-    const cfg = await Config.load(c.env.DB);
+    const cfg = c.get("cfg");
     const training = cfg.get("training", today);
     const day = await deps.loadDay(c.env.DB, date);
     let next: Training;
@@ -433,7 +436,7 @@ export function workoutRoutes(deps: Deps) {
       return c.json({ error: `Hevy did not answer: ${(e as Error).message}` }, 502);
     }
     const today = deps.todayKey();
-    const cfg = await Config.load(c.env.DB);
+    const cfg = c.get("cfg");
     const training = cfg.get("training", today);
     const sessions = [...training.sessions];
     const added: string[] = [];
@@ -468,8 +471,9 @@ export function workoutRoutes(deps: Deps) {
   // The whole library with their own exercises, and what the person has at each place.
   app.get("/library", async (c) => {
     const customs = await loadCustoms(c.env.DB);
-    const cfg = await Config.load(c.env.DB);
-    return c.json({ exercises: [...LIBRARY_EXERCISES, ...customs.values()], kit: kitOn(cfg, deps.todayKey()) });
+    const cfg = c.get("cfg");
+    const mine = [...customs.values()].map((e) => `,${JSON.stringify(e)}`).join("");
+    return c.body(`{"exercises":[${LIBRARY_TEXT}${mine}],"kit":${JSON.stringify(kitOn(cfg, deps.todayKey()))}}`, 200, { "Content-Type": "application/json" });
   });
 
   app.post("/library/custom", async (c) => {

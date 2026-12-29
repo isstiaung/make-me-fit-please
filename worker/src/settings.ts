@@ -9,6 +9,7 @@ import {
   kitOn,
   nextMonday,
   type ChecklistItem,
+  type Asked,
   type ConfigKey,
   type Evening,
   type Goal,
@@ -227,8 +228,8 @@ function bringBack(db: D1Database, from: string, to: string, firstDay: boolean):
   ];
 }
 
-async function snapshot(db: D1Database, today: string) {
-  const cfg = await Config.load(db);
+async function snapshot(db: D1Database, today: string, known?: Config) {
+  const cfg = known ?? (await Config.load(db));
   const targets = await db
     .prepare("SELECT effective_from, kcal, protein_g, steps, reason FROM target_set WHERE effective_from <= ? ORDER BY effective_from DESC LIMIT 1")
     .bind(today)
@@ -365,9 +366,9 @@ export function eveningSwitch(on: boolean, today: string, evening: Evening, remi
 export const cleanTraining = (v: Training) => VALIDATE.training(v, "", v);
 
 export function settingsRoutes(deps: Deps) {
-  const app = new Hono<{ Bindings: Env }>();
+  const app = new Hono<{ Bindings: Env; Variables: Asked }>();
 
-  app.get("/settings", async (c) => c.json(await snapshot(c.env.DB, deps.todayKey())));
+  app.get("/settings", async (c) => c.json(await snapshot(c.env.DB, deps.todayKey(), c.get("cfg"))));
 
   app.put("/settings/targets", async (c) => {
     const v = await c.req.json<{ kcal: number; protein_g: number; steps: number }>();
@@ -408,7 +409,7 @@ export function settingsRoutes(deps: Deps) {
     if (typeof body?.on !== "boolean") return c.json({ error: "Say whether maintenance is on or off." }, 400);
     const today = deps.todayKey();
     const db = c.env.DB;
-    const cfg = await Config.load(db);
+    const cfg = c.get("cfg");
     const program = cfg.get("program", today);
     if (today < program.start) return c.json({ error: "Maintenance can only begin once the program has started." }, 409);
     const active = programPhase(today, program.start, program.maintenance_from) === "maintenance";
@@ -468,7 +469,7 @@ export function settingsRoutes(deps: Deps) {
     if (typeof body?.on !== "boolean") return c.json({ error: "Say whether evening training is on or off." }, 400);
     const today = deps.todayKey();
     const db = c.env.DB;
-    const cfg = await Config.load(db);
+    const cfg = c.get("cfg");
     if (body.on === (cfg.get("evening", today).since != null)) return c.json(await snapshot(db, today));
     const next = eveningSwitch(body.on, today, cfg.get("evening", today), cfg.get("reminders", today), cfg.get("supplements", today));
     await db.batch(
@@ -489,7 +490,7 @@ export function settingsRoutes(deps: Deps) {
     if (typeof body?.on !== "boolean") return c.json({ error: "Say whether this is on or off." }, 400);
     const today = deps.todayKey();
     const db = c.env.DB;
-    const cfg = await Config.load(db);
+    const cfg = c.get("cfg");
     let next: KitNow = { since: null, until: null, has: [] };
     if (body.on) {
       const has = body.has ?? [];
@@ -518,7 +519,7 @@ export function settingsRoutes(deps: Deps) {
     // The sums are explained in the units just picked, which are not saved yet.
     if (body?.person?.units !== undefined) setUnits(body.person.units);
     const today = deps.todayKey();
-    const cfg = await Config.load(c.env.DB);
+    const cfg = c.get("cfg");
     const person = cleanPerson(body?.person ?? {}, today, cfg.get("person", today));
     if (typeof person === "string") return c.json({ error: person }, 400);
     if (!between(body?.weight_kg, 35, 250)) return c.json({ error: `Enter your weight, ${weightRange(35, 250)}.` }, 400);
@@ -528,7 +529,7 @@ export function settingsRoutes(deps: Deps) {
 
   app.post("/setup", async (c) => {
     const db = c.env.DB;
-    const before = await Config.load(db);
+    const before = c.get("cfg");
     if (before.get("person", "9999-12-31").set_up) return c.json({ error: "This server is already set up. Change things in Settings." }, 409);
     const b = await c.req
       .json<{ person?: Partial<Person>; weight_kg?: unknown; goal_kg?: unknown; pace?: unknown; equipment?: unknown; plan?: unknown; days?: unknown; foods?: unknown; wake?: { hour?: unknown; minute?: unknown }; evening?: unknown; targets?: { kcal?: unknown; protein_g?: unknown; steps?: unknown } }>()
@@ -594,7 +595,7 @@ export function settingsRoutes(deps: Deps) {
   app.post("/settings/restart", async (c) => {
     const body = await c.req.json<{ start?: unknown }>().catch(() => null);
     const today = deps.todayKey();
-    const cfg = await Config.load(c.env.DB);
+    const cfg = c.get("cfg");
     const program = cfg.get("program", today);
     if (today < program.start) return c.json({ error: "Counting has not started yet; change the start date instead." }, 409);
     if (!validDate(body?.start) || body.start < today || body.start > addDays(today, 14)) {
@@ -612,7 +613,7 @@ export function settingsRoutes(deps: Deps) {
   // The starter plans as this person would get them, to read before choosing one.
   app.get("/starters", async (c) => {
     const today = deps.todayKey();
-    const cfg = await Config.load(c.env.DB);
+    const cfg = c.get("cfg");
     const now = cfg.get("training", today);
     return c.json({
       starters: STARTERS.map((id) => {
@@ -629,7 +630,7 @@ export function settingsRoutes(deps: Deps) {
     const body = await c.req.json<{ plan?: unknown }>().catch(() => null);
     if (!isStarter(body?.plan)) return c.json({ error: "Pick a plan to start from." }, 400);
     const today = deps.todayKey();
-    const cfg = await Config.load(c.env.DB);
+    const cfg = c.get("cfg");
     const training = switchPlan(cfg.get("training", today), body.plan, cfg.get("kit", today).home);
     const problem = trainingProblem(training);
     if (problem) return c.json({ error: problem }, 400);
@@ -643,7 +644,7 @@ export function settingsRoutes(deps: Deps) {
     const key = c.req.param("key") as ConfigKey;
     if (!CONFIG_KEYS.includes(key)) return c.json({ error: "unknown setting" }, 404);
     let today = deps.todayKey();
-    const cfg = await Config.load(c.env.DB);
+    const cfg = c.get("cfg");
     const cleaned = (VALIDATE[key] as (v: unknown, today: string, current: unknown) => unknown)(
       await c.req.json().catch(() => null),
       today,

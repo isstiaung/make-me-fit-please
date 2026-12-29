@@ -2,7 +2,7 @@
 // been taken. The list is a setting (config key `supplements`); doses taken are rows in
 // `supplement_dose`. The functions here are pure and tested; the routes are at the bottom.
 import { Hono } from "hono";
-import { Config, type Supplements } from "./config";
+import type { Asked, Supplements } from "./config";
 import { addDays } from "./streak";
 
 type Env = { DB: D1Database };
@@ -119,14 +119,14 @@ export function supplementHistory(configOn: (date: string) => Supplements, from:
 }
 
 export function supplementRoutes(deps: { todayKey: () => string }) {
-  const app = new Hono<{ Bindings: Env }>();
+  const app = new Hono<{ Bindings: Env; Variables: Asked }>();
 
   // The last few weeks, per supplement. Days before the list existed have nothing due.
   app.get("/supplements/history", async (c) => {
     const days = Math.max(7, Math.min(Math.floor(Number(c.req.query("days") ?? 28)) || 28, 90));
     const today = deps.todayKey();
     const from = addDays(today, -(days - 1));
-    const cfg = await Config.load(c.env.DB);
+    const cfg = c.get("cfg");
     const first = await c.env.DB.prepare("SELECT MIN(date) AS date FROM supplement_dose").first<{ date: string | null }>();
     // Counting starts at the first dose ever recorded, so the weeks before the person used this are not shown as missed.
     const start = first?.date && first.date > from ? first.date : first?.date ? from : today;
