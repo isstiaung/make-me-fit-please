@@ -1,7 +1,7 @@
 import { AppState } from "react-native";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Day } from "./api";
-import { toKey } from "./dates";
+import { todayKey } from "./dates";
 import { certainUpTo, dayReducer, knownDay, startDay, toRecheck } from "./day";
 import { dataOf, errorOf } from "./load";
 import { useMachine } from "./useMachine";
@@ -11,7 +11,7 @@ import { watchLink, type WatchLink } from "./watchLink";
 import { activityState, connectActivities, connectHealth, healthState, syncActivities, syncHealth, type HealthState } from "./health";
 import {
   applyReminderSettings,
-  setupNotifications,
+  reminderState, setupNotifications,
   useSavedReminderSettings,
   type ReminderState,
 } from "./notifications";
@@ -65,7 +65,7 @@ export function useDay(): Value {
 /** Holds the selected day for every tab, and keeps reminders, the widget and watch data in step with it. */
 export function DayProvider({ children }: { children: ReactNode }) {
   // What is on screen, what is stored and what is still being saved: see day.ts.
-  const { state, send, now } = useMachine(dayReducer, () => startDay(toKey(new Date())));
+  const { state, send, now } = useMachine(dayReducer, () => startDay(todayKey()));
   const { date } = state;
   const day = dataOf(state.view);
   const [focus, setFocus] = useState<{ target: Focus; n: number } | null>(null);
@@ -82,7 +82,7 @@ export function DayProvider({ children }: { children: ReactNode }) {
   const [watchWorkouts, setWatchWorkouts] = useState<HealthState>("unsupported");
   const [remindersReady, setRemindersReady] = useState(0);
   const [reminders, setReminders] = useState<ReminderState>("unsupported");
-  const isToday = date === toKey(new Date());
+  const isToday = date === todayKey();
 
   /** A day the backend sent, from wherever it came: a card's own request, the watch, a workout. */
   const show = useCallback((fromBackend: Day) => void send({ type: "loaded", day: fromBackend, upTo: certainUpTo(now()) }), [send, now]);
@@ -119,10 +119,23 @@ export function DayProvider({ children }: { children: ReactNode }) {
     }
   }, [state, send, load]);
 
+  // Follows the calendar when today is no longer the day it was: midnight has passed, or the
+  // server has just said which time zone the person lives in. True if it had moved on.
+  const today = useRef(todayKey());
+  const followToday = useCallback(() => {
+    const calendarDay = todayKey();
+    if (calendarDay === today.current) return false;
+    const wasOnToday = now().date === today.current;
+    today.current = calendarDay;
+    if (wasOnToday) send({ type: "opened", date: calendarDay });
+    return true;
+  }, [now, send]);
+
   const refreshReminders = useCallback(async () => {
     let known = false;
     try {
       const settings = await api.settings();
+      followToday();
       await applyReminderSettings(settings.reminders);
       await applySupplementSettings(settings.supplements);
       known = true;
@@ -133,7 +146,7 @@ export function DayProvider({ children }: { children: ReactNode }) {
     // With no settings at all, nothing is rescheduled: what is already scheduled stays, and
     // reminders the person switched off are not brought back at their default times.
     if (known) setRemindersReady((n) => n + 1);
-  }, []);
+  }, [followToday]);
 
   useEffect(() => {
     setupNotifications().then(async (state) => {
@@ -182,17 +195,13 @@ export function DayProvider({ children }: { children: ReactNode }) {
   // Coming back to the app: if the calendar day has changed while it sat in memory, follow it
   // (so a morning weigh-in can never land on yesterday); otherwise refresh the day and the
   // watch data, which may both have moved on.
-  const today = useRef(toKey(new Date()));
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
       if (state !== "active") return;
-      const calendarDay = toKey(new Date());
-      if (calendarDay !== today.current) {
-        const wasOnToday = now().date === today.current;
-        today.current = calendarDay;
-        if (wasOnToday) send({ type: "opened", date: calendarDay });
-        return;
-      }
+      // They may be back from allowing notifications in Android's settings.
+      reminderState().then(setReminders).catch(() => {});
+      if (followToday()) return;
+      const calendarDay = todayKey();
       // Whatever a workout still has waiting goes first, so the day read back includes it.
       flush().then(() => load(now().date, true)).then(() => {
         const stored = knownDay(now(), calendarDay);
@@ -200,16 +209,16 @@ export function DayProvider({ children }: { children: ReactNode }) {
       });
     });
     return () => subscription.remove();
-  }, [load, pullHealth, now, send]);
+  }, [load, pullHealth, now, followToday]);
 
   // Keep the reminders and the home-screen widget in step with today, whichever day is on screen.
   useEffect(() => {
-    if (!day || remindersReady === 0 || day.date !== toKey(new Date())) return;
+    if (!day || remindersReady === 0 || day.date !== todayKey()) return;
     syncReminders(day).catch(() => {});
     refreshWidget(day);
   }, [day, remindersReady]);
   useEffect(() => {
-    const calendarDay = toKey(new Date());
+    const calendarDay = todayKey();
     if (remindersReady === 0 || !loadedDate || loadedDate === calendarDay) return;
     // Looking at another day: reminders are still scheduled from today's data, read only if it is not known yet.
     const stored = knownDay(now(), calendarDay);
@@ -229,7 +238,7 @@ export function DayProvider({ children }: { children: ReactNode }) {
   );
 
   // A day ahead can show in the week strip (a day off marked ahead) but has nothing to open.
-  const setDate = useCallback((next: string) => void (next <= toKey(new Date()) && send({ type: "opened", date: next })), [send]);
+  const setDate = useCallback((next: string) => void (next <= todayKey() && send({ type: "opened", date: next })), [send]);
   const setError = useCallback((message: string | null) => void send(message ? { type: "reported", error: message } : { type: "dismissed" }), [send]);
   const dismissSaveError = useCallback(() => void send({ type: "dismissed" }), [send]);
   // Pull to refresh also re-reads the watch.
@@ -237,7 +246,7 @@ export function DayProvider({ children }: { children: ReactNode }) {
     const d = now().date;
     await load(d);
     const stored = knownDay(now(), d);
-    if (d === toKey(new Date()) && stored) pullHealth(stored);
+    if (d === todayKey() && stored) pullHealth(stored);
   }, [load, now, pullHealth]);
   const connectWatch = useCallback(async () => {
     const stored = knownDay(now(), now().date);

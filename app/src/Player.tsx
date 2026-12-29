@@ -197,8 +197,9 @@ export function PlayerScreen({ date, wid, onClose, openExercise }: Props) {
         text: "Discard",
         style: "destructive",
         onPress: async () => {
+          const problem = await live.discard();
+          if (problem) return Alert.alert("Not discarded", problem);
           stopTimer();
-          if (!(await live.discard())) return;
           noteRunning({ ...w, status: "finished" });
           onClose();
         },
@@ -361,6 +362,10 @@ export function WorkoutBar({ onOpen }: { onOpen: (date: string, wid: string) => 
     </Tap>
   );
 }
+
+const DOUBLE_TAP_MS = 400;
+/** Outside the component: the last set of one exercise is followed by a new one, for the next exercise. */
+let lastLogged = 0;
 
 /** One exercise: what it is, how it went last time, and the set in hand. */
 function Focus(props: {
@@ -574,6 +579,9 @@ function SetCard(props: {
     startSet(myKey);
   };
   const log = () => {
+    // The next set takes this one's place under the finger, so a double tap would tick both.
+    if (Date.now() - lastLogged < DOUBLE_TAP_MS) return;
+    lastLogged = Date.now();
     props.start();
     const took = timing ? Math.round((Date.now() - startedAt) / 1000) : null;
     const values =

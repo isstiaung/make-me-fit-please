@@ -11,6 +11,9 @@ export type Entry = { id: string; date: string; wid: string; at: number } & (
   | { kind: "start" | "finish" }
 );
 
+/** A name for one change, so the backend makes it once however often it is sent. */
+export const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10).padEnd(8, "0")}`;
+
 export const workoutKey = (w: { date: string; wid: string }) => `${w.date}|${w.wid}`;
 export const entriesFor = (entries: Entry[], date: string, wid: string) => entries.filter((e) => e.date === date && e.wid === wid);
 

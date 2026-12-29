@@ -6,15 +6,22 @@ vi.mock("../src/connection", () => ({ connection: () => ({ url: "http://server.t
 vi.mock("expo-file-system", () => ({
   Paths: { document: "doc" },
   File: class {
-    constructor(_dir: string, private name: string) {}
+    constructor(_dir: string, public name: string) {}
     get exists() {
       return phone.files.has(this.name);
     }
     create() {
       phone.files.set(this.name, "");
     }
-    write(text: string) {
+    writeSync(text: string) {
       phone.files.set(this.name, text);
+    }
+    delete() {
+      phone.files.delete(this.name);
+    }
+    moveSync(to: { name: string }) {
+      phone.files.set(to.name, phone.files.get(this.name)!);
+      phone.files.delete(this.name);
     }
     textSync() {
       return phone.files.get(this.name)!;
@@ -54,6 +61,48 @@ const tick = (set: number) => ({ kind: "op", op: { op: "set", exercise: 0, set, 
 const saved = () => JSON.parse(phone.files.get("workout-changes.json") ?? "[]") as { op?: { set: number }; kind: string }[];
 
 describe("sending workout changes", () => {
+  it("counts every refused change, not only the last, until the message is dismissed", async () => {
+    answer = () => 409;
+    const app = await open();
+    for (const n of [0, 1, 2]) app.queueChange("2026-12-22", "plan", tick(n));
+    await app.flush();
+    expect(app.outbox.get().refused).toMatch(/^3 changes/);
+    app.clearRefused();
+    app.queueChange("2026-12-22", "plan", tick(3));
+    await app.flush();
+    expect(app.outbox.get().refused).toMatch(/^A change/);
+  });
+
+  it("finds its changes when the app was closed half way through saving them", async () => {
+    answer = () => "offline";
+    const before = await open();
+    before.queueChange("2026-12-22", "plan", tick(0));
+    await before.flush();
+    phone.files.set("workout-changes.json.new", phone.files.get("workout-changes.json")!);
+    phone.files.delete("workout-changes.json");
+    expect((await open()).outbox.get().entries).toHaveLength(1);
+  });
+
+  it("asks for the same extra workout again after a lost answer, and for a new one after an answer", async () => {
+    answer = () => "lost";
+    const app = await open();
+    await expect(app.startExtra("2026-12-22", null)).rejects.toThrow();
+    answer = () => "ok";
+    await app.startExtra("2026-12-22", null);
+    await app.startExtra("2026-12-22", null);
+    const ids = sent.map((s) => s.body.id);
+    expect([ids[0] === ids[1], ids[1] === ids[2]]).toEqual([true, false]);
+  });
+
+  it("keeps nothing for a server the phone has left", async () => {
+    answer = () => "offline";
+    const app = await open();
+    app.queueChange("2026-12-22", "plan", tick(0));
+    await app.flush();
+    app.forgetWorkouts();
+    expect([app.outbox.get().entries, phone.files.size]).toEqual([[], 0]);
+  });
+
   it("sends them in order, one at a time, and leaves nothing behind", async () => {
     const app = await open();
     for (const n of [0, 1, 2]) app.queueChange("2026-12-22", "plan", tick(n));

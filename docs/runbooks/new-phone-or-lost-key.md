@@ -16,7 +16,11 @@ This makes a new app key and prints it with your server address. **Every phone u
 
 For a minute or two the new key may be refused now and then while Cloudflare passes it around. If the app says it is not right, wait a moment and try again.
 
-Type the new key into the app. On a phone that was already connected: **Settings, Server, Connect to a different server**.
+On a phone that was already connected, open **Settings, Server, Enter a new key**. That page opens even while the old key is refused, and workout changes still waiting on the phone are kept and sent.
+
+On a new phone, type the server address and the new key into the first screen.
+
+**Connect to a different server** is for moving to another server. The phone then forgets everything it kept for the old one: the key, the reminders, and any workout changes that had not been sent. It says how many there are before you agree. Nothing on the server changes, and progress photos stay.
 
 ## Before you change phones
 

@@ -1,6 +1,6 @@
 import { Platform } from "react-native";
 import { api, type Day } from "./api";
-import { shift, toKey } from "./dates";
+import { shift, todayKey } from "./dates";
 import type { HealthState } from "./watchLink";
 
 // Sleep and steps come from the watch through Android Health Connect. The watch's own
@@ -174,7 +174,7 @@ async function sleepEndingOn(hc: HealthConnect, key: string) {
  */
 export async function syncHealth(today: Day): Promise<Day | null> {
   const hc = load();
-  if (!hc || today.date !== toKey(new Date())) return null;
+  if (!hc || today.date !== todayKey()) return null;
   if (!(await ready(hc)) || !(await hasAccess(hc))) return null;
 
   const yesterday = shift(today.date, -1);

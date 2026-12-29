@@ -1,9 +1,9 @@
 // Sends workout changes to the backend and holds what it last said about each workout. The
 // rules are in outbox.ts; this is the part that needs the network, a file and a timer. The
 // queue is written to the phone before anything is sent, so it survives the app being closed.
-import { File, Paths } from "expo-file-system";
 import { api, ApiError, type Day, type DayType, type LibraryExercise, type LiveWorkout, type WorkoutOp, type WorkoutReply } from "./api";
-import { outcome, parseSaved, refusedText, retrySeconds, withoutRefused, workoutKey, type Entry } from "./outbox";
+import { newId, outcome, parseSaved, refusedText, retrySeconds, withoutRefused, workoutKey, type Entry } from "./outbox";
+import { deleteSaved, readSaved, writeSaved } from "./savedFile";
 import { makeStore } from "./store";
 
 type State = {
@@ -17,28 +17,14 @@ type State = {
   seen: Record<string, { workout: LiveWorkout | null; at: number }>;
 };
 
-const file = () => new File(Paths.document, "workout-changes.json");
-function readFile(): Entry[] {
-  try {
-    const f = file();
-    return f.exists ? parseSaved(f.textSync()) : [];
-  } catch {
-    return [];
-  }
-}
-function writeFile(entries: Entry[]) {
-  try {
-    const f = file();
-    if (!f.exists) f.create();
-    f.write(JSON.stringify(entries));
-  } catch {
-    // It is still in memory and still sent; it would only be lost if the app is closed first.
-  }
-}
+const FILE = "workout-changes.json";
 
-export const outbox = makeStore<State>({ entries: readFile(), stuck: false, refused: null, seen: {} });
+export const outbox = makeStore<State>({ entries: parseSaved(readSaved(FILE) ?? "[]"), stuck: false, refused: null, seen: {} });
 const update = (change: Partial<State>) => {
-  if (change.entries && change.entries !== outbox.get().entries) writeFile(change.entries);
+  if (change.entries && change.entries !== outbox.get().entries) {
+    // If the phone will not save it, it is still in memory and still sent; closing the app first would lose it.
+    writeSaved(FILE, JSON.stringify(change.entries));
+  }
   outbox.set({ ...outbox.get(), ...change });
 };
 const saw = (key: string, workout: LiveWorkout | null) => ({ ...outbox.get().seen, [key]: { workout, at: Date.now() } });
@@ -61,6 +47,8 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
 
 let tries = 0;
 let failingSince: number | null = null;
+/** Changes refused since the person last dismissed the message, so it counts all of them and not only the last. */
+let refusedSoFar = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 /** Sends the oldest change. True when the queue moved on, false when it has to wait. */
@@ -88,7 +76,8 @@ async function sendNext(): Promise<boolean> {
     if (what === "done") update({ entries: rest(), stuck: false, seen: saw(workoutKey(entry), null) });
     else {
       const { entries, lost } = withoutRefused(outbox.get().entries, entry);
-      update({ entries, stuck: false, refused: refusedText((e as Error).message, lost) });
+      refusedSoFar += lost;
+      update({ entries, stuck: false, refused: refusedText((e as Error).message, refusedSoFar) });
     }
   }
   tries = 0;
@@ -127,7 +116,6 @@ export async function settled(): Promise<void> {
   }
 }
 
-const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10).padEnd(8, "0")}`;
 type Change = { kind: "op"; op: WorkoutOp; picked?: LibraryExercise } | { kind: "start" | "finish" };
 /** Keeps a change on the phone and sends it when its turn comes. */
 export function queueChange(date: string, wid: string, change: Change) {
@@ -136,7 +124,22 @@ export function queueChange(date: string, wid: string, change: Change) {
   flush();
 }
 
-export const clearRefused = () => update({ refused: null });
+export const clearRefused = () => {
+  refusedSoFar = 0;
+  update({ refused: null });
+};
+
+/** Drops everything here, for when the phone leaves its server. */
+export function forgetWorkouts() {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  tries = 0;
+  failingSince = null;
+  refusedSoFar = 0;
+  asked = null;
+  outbox.set({ entries: [], stuck: false, refused: null, seen: {} });
+  deleteSaved(FILE);
+}
 
 /** A reply to something that was not queued, such as starting a workout. */
 export function takeReply(reply: WorkoutReply): WorkoutReply {
@@ -162,9 +165,16 @@ export const startPlan = async (date: string) => {
   await settled();
   return takeReply(await inTurn(() => api.workoutAction(date, "plan", "start")));
 };
+/** The last extra asked for and not yet answered. Asking again soon after is the same workout, not a second one. */
+let asked: { date: string; key: string | null; id: string; at: number } | null = null;
+const SAME_ASK_MS = 10 * 60_000;
 export const startExtra = async (date: string, key: string | null) => {
   await settled();
-  return takeReply(await inTurn(() => api.startExtra(date, key)));
+  if (!asked || asked.date !== date || asked.key !== key || Date.now() - asked.at > SAME_ASK_MS) asked = { date, key, id: newId(), at: Date.now() };
+  const { id } = asked;
+  const reply = takeReply(await inTurn(() => api.startExtra(date, key, id)));
+  asked = null;
+  return reply;
 };
 export const choosePlan = async (date: string, key: string) => {
   await settled();

@@ -1,15 +1,15 @@
 // Schedules one reminder per supplement moment and answers its "Taken" and "Later" buttons,
 // including when the app is not open. The rules are in supplements.ts; this file only talks
 // to the phone.
-import { File, Paths } from "expo-file-system";
 import * as Notifications from "expo-notifications";
 import * as TaskManager from "expo-task-manager";
 import { Platform } from "react-native";
-import { api, type Day, type Supplements } from "./api";
-import { shift, toKey } from "./dates";
+import { api, ApiError, type Day, type Supplements } from "./api";
+import { shift, todayKey } from "./dates";
 import { dayOf, NUDGE, nudgeAt, nudgeLabels, nudgeText, quietAhead, quietDay, supplementDays } from "./cadence";
 import { useSavedReminderSettings } from "./notifications";
 import { syncNotifications } from "./notifications";
+import { deleteSaved, readSaved as readFile, writeSaved } from "./savedFile";
 import { serial } from "./serial";
 import { SUPPLEMENT_LINK } from "./links";
 import {
@@ -46,14 +46,21 @@ export const whenSupplementsChange = (listener: (() => void) | null) => {
   onTaken = listener;
 };
 
-const savedFile = () => new File(Paths.document, "supplements.json");
+const FILE = "supplements.json";
 function readSaved(): Supplements | null {
   try {
-    const file = savedFile();
-    return file.exists ? (JSON.parse(file.textSync()) as Supplements) : null;
+    return JSON.parse(readFile(FILE) ?? "null") as Supplements | null;
   } catch {
     return null;
   }
+}
+
+/** Forgets the list and what was scheduled around, for when the phone leaves its server. */
+export function forgetSupplements() {
+  config = null;
+  futureScheduledFor = null;
+  quietBefore = "";
+  deleteSaved(FILE);
 }
 
 /** Creates the channel and the two buttons. Safe to call on every launch. */
@@ -74,13 +81,8 @@ export async function applySupplementSettings(next: Supplements): Promise<void> 
   const changed = JSON.stringify(next) !== JSON.stringify(before);
   config = next;
   if (!enabled) return;
-  try {
-    const file = savedFile();
-    if (!file.exists) file.create();
-    file.write(JSON.stringify(next));
-  } catch {
-    // Not remembering the list only costs a reschedule on the next launch.
-  }
+  // Not remembering the list only costs a reschedule on the next launch.
+  writeSaved(FILE, JSON.stringify(next));
   if (!changed) return;
   await cancelAll();
   futureScheduledFor = null;
@@ -159,7 +161,7 @@ export const currentSupplements = (): Supplements | null => config ?? readSaved(
  * has been taken loses whatever was still to come.
  */
 export async function syncSupplementReminders(today: Day): Promise<void> {
-  if (!enabled || today.date !== toKey(new Date())) return;
+  if (!enabled || today.date !== todayKey()) return;
   const now = Date.now();
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   await Promise.all(
@@ -231,8 +233,20 @@ export async function answerPress(payload: unknown): Promise<void> {
     // A full rebuild, if there is time for it; the app does one anyway when it is next opened.
     await syncReminders(day).catch(() => {});
     onTaken?.();
-  } catch {
-    // Not saved (no connection, or the day has locked): say so soon, rather than lose the press.
+  } catch (e) {
+    const status = e instanceof ApiError ? e.status : null;
+    if (status === 404 || status === 409) {
+      // The day has locked, or the moment is no longer on the list. Asking again would get the
+      // same answer for ever, so it is said once, without buttons.
+      await cancelMoment(date, moment);
+      await Notifications.scheduleNotificationAsync({
+        identifier: laterId(date, moment, Date.now()),
+        content: { title: `${label} was not saved`, body: (e as Error).message, data: { go: SUPPLEMENT_LINK } },
+        trigger: { channelId: CHANNEL },
+      });
+      return;
+    }
+    // Not saved, most likely no connection: ask again soon, rather than lose the press.
     handled.delete(once);
     await again(LATER_MINUTES, `Could not save that. ${body}`);
   }

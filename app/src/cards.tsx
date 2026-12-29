@@ -14,7 +14,7 @@ import {
 import { duration } from "./clock";
 import { choosePlan } from "./workoutSync";
 import { api, type Day, type DayType, type KeptType } from "./api";
-import { fromKey, longDate, toKey } from "./dates";
+import { fromKey, longDate, todayKey } from "./dates";
 import type { HealthState } from "./health";
 import { sendOnWhatsApp } from "./share";
 import { briefPhase } from "./briefPhase";
@@ -23,6 +23,7 @@ import { useDay } from "./DayContext";
 import { closeCardOpen } from "./fold";
 import type { Focus } from "./links";
 import type { Tab } from "./nav";
+import { newId } from "./outbox";
 import { skippable } from "./notifications";
 import { useAction } from "./useAction";
 import { Icon, Meter, Pop, Tap } from "./ui";
@@ -355,7 +356,7 @@ const shortDay = (key: string) => fromKey(key).toLocaleDateString(undefined, { w
 export function AwayRow({ day, onPress }: { day: Day; onPress: () => void }) {
   // An older backend does not send it.
   if (!day.away) return null;
-  const today = toKey(new Date());
+  const today = todayKey();
   const offToday = day.away.days_off.includes(today);
   const next = day.away.days_off.filter((d) => d > today).sort()[0];
   const kit = day.date === today ? day.kit_now : null;
@@ -687,17 +688,29 @@ export function StillOpen({ day, go, onSkip }: { day: Day; go: (link: { tab: Tab
 }
 
 /** Food typed in with its own numbers. The whole card when the server has no AI key; a second way in otherwise. */
-function ByHand(props: { date: string; onLogged: (day: Day) => void; onDone?: () => void }) {
+function ByHand(props: { date: string; onLogged: (day: Day) => void; onFailed: () => void; onDone?: () => void }) {
   const [v, setV] = useState({ name: "", quantity: "", protein: "", kcal: "" });
   const { busy, error, run, fail } = useAction();
   const set = (k: keyof typeof v) => (value: string) => setV({ ...v, [k]: value });
+  // The same food sent again after a lost answer keeps its id, so it is saved once. Changed, it is new.
+  const sent = useRef<{ food: string; id: string } | null>(null);
   const save = () => {
     const kcal = Number(v.kcal);
     const protein = Number(v.protein.replace(",", "."));
     if (!v.name.trim()) return fail("What was it?");
     if (!v.kcal.trim() || !v.protein.trim() || !(kcal >= 0 && kcal <= 5000) || !(protein >= 0 && protein <= 300)) return fail("Protein needs to be 0 to 300g and calories 0 to 5,000.");
     run(async () => {
-      props.onLogged(await api.addFood(props.date, { description: v.name.trim(), quantity: v.quantity.trim() || null, kcal: Math.round(kcal), protein_g: protein }));
+      const body = { description: v.name.trim(), quantity: v.quantity.trim() || null, kcal: Math.round(kcal), protein_g: protein };
+      const food = JSON.stringify([props.date, body]);
+      if (sent.current?.food !== food) sent.current = { food, id: newId() };
+      try {
+        props.onLogged(await api.addFood(props.date, { id: sent.current.id, ...body }));
+      } catch (e) {
+        // It may have been saved with only the reply lost: show what is stored.
+        props.onFailed();
+        throw e;
+      }
+      sent.current = null;
       setV({ name: "", quantity: "", protein: "", kcal: "" });
       props.onDone?.();
     });
@@ -793,7 +806,7 @@ export function LogBox(props: {
     return (
       <View style={s.card}>
         <Text style={s.cardTitle}>Log food</Text>
-        <ByHand date={props.date} onLogged={props.onLogged} onDone={() => setByHand(false)} />
+        <ByHand date={props.date} onLogged={props.onLogged} onFailed={props.onFailed} onDone={() => setByHand(false)} />
         {props.coach && (
           <Tap onPress={() => setByHand(false)} accessibilityRole="button">
             <Text style={s.dim}>Describe it to the coach instead</Text>

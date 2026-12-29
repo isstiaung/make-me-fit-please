@@ -2,12 +2,13 @@
 // a phone that connects to a server already set up goes straight in.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ActivityIndicator, BackHandler, Linking, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { api, tryConnection, type Equipment, type Pace, type Person, type Proposal } from "./api";
+import { api, ApiError, tryConnection, type Equipment, type Pace, type Person, type Proposal } from "./api";
 import { cleanAddress, readPaste } from "./address";
-import { connect, disconnect, markReady, serverReady } from "./connection";
+import { connect, markReady, serverReady } from "./connection";
 import { EQUIPMENT_LIST, EQUIPMENT_NAME } from "./exerciseLibrary";
 import { FOOD_GROUPS, type Food } from "./foods";
 import { currencyFor } from "./money";
+import { leaveServer } from "./leave";
 import { c, f } from "./theme";
 import { Tap } from "./ui";
 import { useAction } from "./useAction";
@@ -122,7 +123,7 @@ export function SetupGate({ children }: { children: ReactNode }) {
         <>
           <Text style={w.warn}>{gate.error}</Text>
           <Button label="Try again" onPress={() => setGate({ status: "checking" })} />
-          <Button label="Connect to a different server" ghost onPress={() => disconnect()} />
+          <Button label="Connect to a different server" ghost onPress={() => void leaveServer()} />
         </>
       ) : (
         <ActivityIndicator color={c.dim} />
@@ -230,6 +231,9 @@ function Setup({ onDone }: { onDone: () => void }) {
         wake: { hour: Number(time![1]), minute: Number(time![2]) },
         evening,
         targets: { kcal: toNum(numbers.kcal) ?? 0, protein_g: toNum(numbers.protein) ?? 0, steps: toNum(numbers.steps) ?? 0 },
+      }).catch((e) => {
+        // Set up already: the answer to an earlier press was lost on the way.
+        if (!(e instanceof ApiError && e.status === 409)) throw e;
       });
       onDone();
     });

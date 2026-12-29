@@ -26,7 +26,7 @@ The `workers.dev` address keeps working, so the app needs no change. The new nam
 
 Do this only if you want your domain to be the one way in.
 
-1. In the app, open Settings, then Server, then **Connect to a different server**. Enter your own domain and your app key. Do this first: an app still on the old address stops working at step 3.
+1. In the app, open Settings, then Server, then **Connect to a different server**. Enter your own domain and your app key. Do this with a signal, and after any workout is saved: the phone drops changes it has not sent yet, and says how many before you agree. Do this step first: an app still on the old address stops working at step 3.
 2. Add a `workers_dev` line to `server.json` in the same way:
 
    ```

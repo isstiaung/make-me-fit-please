@@ -58,14 +58,13 @@ export function useLiveWorkout(date: string, wid: string) {
   /** One change: shown now, kept on the phone, and sent in turn. */
   const change = useCallback((op: WorkoutOp, picked?: LibraryExercise) => queueChange(date, wid, { kind: "op", op, picked }), [date, wid]);
   const act = useCallback((action: "start" | "finish") => queueChange(date, wid, { kind: action }), [date, wid]);
-  /** False, with the reason in `error`, when it could not be deleted. */
-  const discard = useCallback(async () => {
+  /** Null once it is deleted, otherwise why it could not be. */
+  const discard = useCallback(async (): Promise<string | null> => {
     try {
       await discardWorkout(date, wid);
-      return true;
+      return null;
     } catch (e) {
-      setError((e as Error).message);
-      return false;
+      return (e as Error).message;
     }
   }, [date, wid]);
 

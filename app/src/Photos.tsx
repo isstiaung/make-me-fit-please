@@ -44,12 +44,22 @@ async function copyPhotosOut(photos: Photo[]): Promise<{ copied: number; skipped
     // The person closed the chooser without picking a folder.
     return null;
   }
-  const already = new Set(target.list().map((entry) => entry.name));
+  // An empty file is a copy that was cut short, not a photo.
+  const already = new Set(target.list().flatMap((entry) => (entry instanceof File && !entry.size ? [] : [entry.name])));
   let copied = 0;
   for (const photo of photos) {
     const name = `fit_${photo.date}_${photo.angle}.jpg`;
     if (already.has(name)) continue;
-    target.createFile(name, "image/jpeg").write(await new File(photo.uri).bytes());
+    const bytes = await new File(photo.uri).bytes();
+    for (const entry of target.list()) if (entry instanceof File && entry.name === name) entry.delete();
+    const copy = target.createFile(name, "image/jpeg");
+    try {
+      await copy.write(bytes);
+    } catch (e) {
+      // Nothing half written is left to be taken for a copy next time.
+      copy.delete();
+      throw e;
+    }
     copied++;
   }
   return { copied, skipped: photos.length - copied };
@@ -78,11 +88,31 @@ async function bringPhotosIn(): Promise<{ added: number; skipped: number } | nul
       skipped++;
       continue;
     }
-    target.create();
-    target.write(await (entry as File).bytes());
+    const bytes = await (entry as File).bytes();
+    if (!bytes.length) continue;
+    await keep(target, async (part) => {
+      part.create();
+      await part.write(bytes);
+    });
     added++;
   }
   return { added, skipped };
+}
+
+/**
+ * Puts a photo in place only once all of it is there: `fill` writes a file beside it, which then
+ * takes its name. If that fails, whatever was there before is untouched.
+ */
+async function keep(target: File, fill: (part: File) => Promise<void>) {
+  const part = new File(folder(), `${target.name}.part`);
+  if (part.exists) part.delete();
+  try {
+    await fill(part);
+    await part.move(target, { overwrite: true });
+  } catch (e) {
+    if (part.exists) part.delete();
+    throw e;
+  }
 }
 
 /** The photos on this phone, or none if they cannot be read. */
@@ -117,9 +147,8 @@ export function Photos({ today }: { today: string }) {
     try {
       const dir = folder();
       if (!dir.exists) dir.create();
-      const target = new File(dir, `${today}_${angle}.jpg`);
-      if (target.exists) target.delete();
-      new File(shot.assets[0].uri).copy(target);
+      const taken = new File(shot.assets[0].uri);
+      await keep(new File(dir, `${today}_${angle}.jpg`), (part) => taken.copy(part));
       refresh();
     } catch (e) {
       Alert.alert("Could not save the photo", (e as Error).message);

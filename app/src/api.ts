@@ -1,4 +1,4 @@
-import { connection, type Connection } from "./connection";
+import { connection, type Connection, rememberZone } from "./connection";
 
 /** A library exercise's photo: 0 is the start position, 1 the end. Served as a public static file. */
 export const exerciseImage = (id: string, n: 0 | 1) => `${connection()?.url ?? ""}/exercises/${encodeURIComponent(id)}/${n}.jpg`;
@@ -279,12 +279,18 @@ export class ApiError extends Error {
 const NO_CONNECTION = "No connection. Check your signal and try again.";
 /** Workout requests give up after this, so a signal that is there but dead does not hold up the queue. */
 const WORKOUT_TIMEOUT_MS = 15_000;
+/** Any other request gives up after this, so no button waits for ever. */
+const TIMEOUT_MS = 20_000;
+/** For what is slow when all is well: the coach writing, an import, everything as one file. */
+const SLOW_TIMEOUT_MS = 180_000;
+const TOO_SLOW = "Your server took too long to answer. Try again.";
+const WRONG_KEY = "Your server does not accept this phone's app key. Enter the new one in Settings, Server.";
 
 // Reads under way. Asking for the same thing twice at once is one request, but never across a
 // change: a read that began before a change was sent may not have that change in it.
 const reading = new Map<string, Promise<unknown>>();
 
-async function request<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, timeoutMs = TIMEOUT_MS): Promise<T> {
   if (init?.method) {
     reading.clear();
     return ask<T>(path, init, timeoutMs).finally(() => reading.clear());
@@ -298,13 +304,16 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs?: number):
   return mine;
 }
 
-async function ask<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
+async function ask<T>(path: string, init: RequestInit | undefined, timeoutMs: number): Promise<T> {
   const controller = new AbortController();
-  const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await send<T>(path, { ...init, signal: controller.signal });
+  } catch (e) {
+    if (controller.signal.aborted) throw new ApiError(TOO_SLOW, null);
+    throw e;
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
   }
 }
 
@@ -327,6 +336,7 @@ async function send<T>(path: string, init: RequestInit, to: Connection | null = 
   if (!response.ok || !body) {
     // An answer that is not the backend's own, such as a wifi sign-in page, is no connection.
     if (!body && response.status < 500) throw new ApiError(NO_CONNECTION, null);
+    if (response.status === 401) throw new ApiError(WRONG_KEY, 401);
     throw new ApiError(body?.error ?? `Request failed (${response.status})`, response.status);
   }
   return body;
@@ -335,8 +345,9 @@ async function send<T>(path: string, init: RequestInit, to: Connection | null = 
 /** Whether these connect: null when they do, otherwise a sentence saying what is wrong. */
 export async function tryConnection(to: Connection): Promise<string | null> {
   try {
-    await send<unknown>("/v1/settings", { signal: AbortSignal.timeout(15_000) }, to);
-    return null;
+    const settings = await send<Partial<Settings>>("/v1/settings", { signal: AbortSignal.timeout(15_000) }, to);
+    // Something else that answers in the same way would be believed, and break every screen.
+    return settings.targets && settings.reminders ? null : "Something answered at that address, but it is not a Make Me Fit Please server. Check the address.";
   } catch (e) {
     const status = e instanceof ApiError ? e.status : null;
     if (status === 401) return "That server answered, but the app key is not right. Copy it again, or make a new one with npm run new-key.";
@@ -566,6 +577,13 @@ export type Fasting = {
   longest_hours: number | null;
 };
 
+/** Every reply with the settings in it also says where the person lives, which decides what day it is. */
+const settingsFrom = async (reply: Promise<Settings>): Promise<Settings> => {
+  const settings = await reply;
+  rememberZone(settings.person?.time_zone);
+  return settings;
+};
+
 export const api = {
   profile: () => request<ProfileData>("/v1/profile"),
   calendar: (month: string) => request<CalendarMonth>(`/v1/calendar/${month}`),
@@ -575,7 +593,7 @@ export const api = {
   records: () => request<{ total: number; records: RecordEvent[] }>("/v1/records"),
   recap: () => request<Recap>("/v1/recap"),
   syncActivities: (activities: WatchActivity[]) =>
-    request<{ saved: number; added: number; ignored: number; ticked: number }>("/v1/activities", { method: "PUT", body: JSON.stringify({ activities }) }),
+    request<{ saved: number; added: number; ignored: number; ticked: number }>("/v1/activities", { method: "PUT", body: JSON.stringify({ activities }) }, SLOW_TIMEOUT_MS),
   exercise: (name: string, id?: string | null) =>
     request<ExerciseSeries>(`/v1/exercise?name=${encodeURIComponent(name)}${id ? `&id=${encodeURIComponent(id)}` : ""}`),
   library: () => request<{ exercises: LibraryExercise[]; kit: Kit }>("/v1/library"),
@@ -590,14 +608,15 @@ export const api = {
   /** `ago_seconds` is how long ago the person pressed it, for one that could not be sent at the time. */
   workoutAction: (date: string, wid: string, action: "start" | "finish", ago_seconds = 0) =>
     request<WorkoutReply>(`/v1/day/${date}/workouts/${wid}/${action}`, { method: "POST", body: JSON.stringify({ ago_seconds }) }, WORKOUT_TIMEOUT_MS),
-  discardWorkout: (date: string, wid: string) => request<WorkoutReply>(`/v1/day/${date}/workouts/${wid}`, { method: "DELETE" }),
-  /** An extra workout, from a routine or empty (key null). It starts at once. */
-  startExtra: (date: string, key: string | null) => request<WorkoutReply>(`/v1/day/${date}/extras`, { method: "POST", body: JSON.stringify({ key }) }),
+  discardWorkout: (date: string, wid: string) => request<WorkoutReply>(`/v1/day/${date}/workouts/${wid}`, { method: "DELETE" }, WORKOUT_TIMEOUT_MS),
+  /** An extra workout, from a routine or empty (key null). It starts at once. Asked for twice with one `id`, it is still one workout. */
+  startExtra: (date: string, key: string | null, id: string) =>
+    request<WorkoutReply>(`/v1/day/${date}/extras`, { method: "POST", body: JSON.stringify({ key, id }) }, WORKOUT_TIMEOUT_MS),
   saveRoutine: (date: string, wid: string, body: { mode: "update" } | { mode: "new"; title: string }) =>
     request<WorkoutReply & { key: string }>(`/v1/day/${date}/workouts/${wid}/routine`, { method: "POST", body: JSON.stringify(body) }),
   /** Copies their Hevy routines into their own routines; one imported before is updated. */
   importHevyRoutines: () =>
-    request<{ found: number; added: string[]; updated: string[]; skipped: string[] }>("/v1/hevy/routines/import", { method: "POST" }),
+    request<{ found: number; added: string[]; updated: string[]; skipped: string[] }>("/v1/hevy/routines/import", { method: "POST" }, SLOW_TIMEOUT_MS),
   fasting: () => request<Fasting>("/v1/fasts"),
   startFast: (goal_hours: number, started_at?: string) =>
     request<Fasting>("/v1/fasts", { method: "POST", body: JSON.stringify({ goal_hours, ...(started_at ? { started_at } : {}) }) }),
@@ -605,11 +624,12 @@ export const api = {
   editFast: (id: number, body: { started_at?: string; ended_at?: string; goal_hours?: number }) =>
     request<Fasting>(`/v1/fasts/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteFast: (id: number) => request<Fasting>(`/v1/fasts/${id}`, { method: "DELETE" }),
-  settings: () => request<Settings>("/v1/settings"),
-  addFood: (date: string, body: { description: string; quantity: string | null; kcal: number; protein_g: number }) =>
+  settings: () => settingsFrom(request<Settings>("/v1/settings")),
+  /** `id` names this entry, so one sent again after a lost answer is saved once. */
+  addFood: (date: string, body: { id: string; description: string; quantity: string | null; kcal: number; protein_g: number }) =>
     request<Day>(`/v1/day/${date}/food`, { method: "POST", body: JSON.stringify(body) }),
   propose: (body: { weight_kg: number; pace: Pace | null; person: Partial<Person> }) => request<Proposal>("/v1/setup/propose", { method: "POST", body: JSON.stringify(body) }),
-  setup: (body: SetupAnswers) => request<Settings>("/v1/setup", { method: "POST", body: JSON.stringify(body) }),
+  setup: (body: SetupAnswers) => settingsFrom(request<Settings>("/v1/setup", { method: "POST", body: JSON.stringify(body) })),
   setEvening: (on: boolean) => request<Settings>("/v1/settings/evening", { method: "POST", body: JSON.stringify({ on }) }),
   /** Says what the person has to train with right now (`until` null runs until switched off), or goes back to the usual kit. */
   setKitNow: (body: { on: true; has: Equipment[]; until: string | null } | { on: false }) =>
@@ -619,9 +639,9 @@ export const api = {
   setMaintenance: (on: boolean) => request<Settings>("/v1/settings/maintenance", { method: "POST", body: JSON.stringify({ on }) }),
   editEntry: (id: number, body: { description?: string; quantity?: string | null; kcal?: number; protein_g?: number }) =>
     request<Day>(`/v1/food/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
-  exportAll: () => request<Record<string, unknown>>("/v1/export"),
+  exportAll: () => request<Record<string, unknown>>("/v1/export", undefined, SLOW_TIMEOUT_MS),
   saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "habits" | "supplements" | "reminders" | "rules" | "program" | "training" | "kit" | "person", body: unknown) =>
-    request<Settings>(`/v1/settings/${key}`, { method: "PUT", body: JSON.stringify(body) }),
+    settingsFrom(request<Settings>(`/v1/settings/${key}`, { method: "PUT", body: JSON.stringify(body) })),
   cancelRuleChange: () => request<Settings>("/v1/settings/rules/pending", { method: "DELETE" }),
   progress: () => request<Progress>("/v1/progress"),
   setMeasurement: (date: string, body: { waist_cm: number | null; neck_cm: number | null; hip_cm?: number | null }) =>
@@ -630,7 +650,7 @@ export const api = {
     request<Progress>(`/v1/benchmark/${date}`, { method: "PUT", body: JSON.stringify(body) }),
   settleWeek: (week: string, paid: boolean) =>
     request<Progress>(`/v1/stake/${week}/settle`, { method: "POST", body: JSON.stringify({ paid }) }),
-  writeReview: () => request<Progress>("/v1/review", { method: "POST", body: "{}" }),
+  writeReview: () => request<Progress>("/v1/review", { method: "POST", body: "{}" }, SLOW_TIMEOUT_MS),
   day: (date: string) => request<Day>(`/v1/day/${date}`),
   setWeight: (date: string, weight_kg: number) =>
     request<Day>(`/v1/day/${date}`, { method: "PUT", body: JSON.stringify({ weight_kg }) }),
@@ -639,7 +659,7 @@ export const api = {
   closeDay: (date: string, day_type: DayType | null) =>
     request<Day>(`/v1/day/${date}`, { method: "PUT", body: JSON.stringify({ day_type }) }),
   /** Asks the coach for the day's note. The session is the plan's and does not change. */
-  brief: (date: string) => request<Day>(`/v1/day/${date}/brief`, { method: "POST", body: "{}" }),
+  brief: (date: string) => request<Day>(`/v1/day/${date}/brief`, { method: "POST", body: "{}" }, SLOW_TIMEOUT_MS),
   /** Changes the day's plan to one of `day.plan.choices`. */
   choosePlan: (date: string, key: string) => request<Day>(`/v1/day/${date}/plan`, { method: "POST", body: JSON.stringify({ key }) }),
   /** Starts counting again from `start`; the days before it become practice. */
@@ -657,10 +677,11 @@ export const api = {
   setSkip: (date: string, thing: string, skipped: boolean) =>
     request<Day>(`/v1/day/${date}/skip`, { method: "POST", body: JSON.stringify({ thing, skipped }) }),
   supplementHistory: () => request<SupplementHistory>("/v1/supplements/history"),
-  toggleHabit: (date: string, key: string) => request<Day>(`/v1/day/${date}/habit/${key}`, { method: "POST" }),
-  toggleChecklist: (date: string, key: string) =>
-    request<Day>(`/v1/day/${date}/checklist/${key}`, { method: "POST" }),
+  /** Both say what it should be, not "the other way", so one sent again after a lost answer does not undo itself. */
+  tickHabit: (date: string, key: string, done: boolean) => request<Day>(`/v1/day/${date}/habit/${key}`, { method: "POST", body: JSON.stringify({ done }) }),
+  tickChecklist: (date: string, key: string, done: boolean) =>
+    request<Day>(`/v1/day/${date}/checklist/${key}`, { method: "POST", body: JSON.stringify({ done }) }),
   log: (date: string, input: { text?: string; image?: { media_type: "image/jpeg"; data: string } }) =>
-    request<LogResult>(`/v1/day/${date}/log`, { method: "POST", body: JSON.stringify(input) }),
+    request<LogResult>(`/v1/day/${date}/log`, { method: "POST", body: JSON.stringify(input) }, SLOW_TIMEOUT_MS),
   deleteEntry: (id: number) => request<Day>(`/v1/food/${id}`, { method: "DELETE" }),
 };

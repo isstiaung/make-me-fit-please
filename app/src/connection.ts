@@ -4,11 +4,14 @@
 import * as SecureStore from "expo-secure-store";
 import { useSyncExternalStore } from "react";
 import { cleanAddress } from "./address";
+import { setZone } from "./dates";
 
 export type Connection = { url: string; key: string };
 const STORED = "connection";
 /** Set once the server has said it is set up, so a launch without signal goes straight to the app. */
 const READY = "server_ready";
+/** The person's time zone, kept so that today is the right day before the server has answered. */
+const ZONE = "time_zone";
 
 const read = (name: string): string | null => {
   try {
@@ -34,6 +37,7 @@ function load(): Connection | null {
 }
 
 let current = load();
+if (current) setZone(read(ZONE));
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((l) => l());
 
@@ -53,13 +57,26 @@ export function connect(next: Connection) {
   changed();
 }
 
-/** Forgets the server. Nothing on the server changes. */
+/** Forgets the server. Only leave.ts calls this: what the phone kept for the server has to go too. */
 export async function disconnect() {
   await SecureStore.deleteItemAsync(STORED);
   await SecureStore.deleteItemAsync(READY);
+  await SecureStore.deleteItemAsync(ZONE);
+  setZone(null);
   current = null;
   changed();
 }
 
 export const serverReady = (): boolean => read(READY) === "yes";
 export const markReady = () => SecureStore.setItem(READY, "yes");
+
+/** Notes the time zone the server says the person lives in. */
+export function rememberZone(name: string | null | undefined) {
+  if (!name || name === read(ZONE)) return;
+  setZone(name);
+  try {
+    SecureStore.setItem(ZONE, name);
+  } catch {
+    // It is right until the app is closed, and asked for again on the next launch.
+  }
+}

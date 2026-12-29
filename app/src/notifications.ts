@@ -1,10 +1,10 @@
-import { File, Paths } from "expo-file-system";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import type { Day, ReminderId, Reminders, Supplements } from "./api";
-import { shift, toKey } from "./dates";
+import { shift, todayKey } from "./dates";
 import { DAYS_AHEAD, dayOf, isDaily, isLoud, LOUD_MINUTES, NUDGE, nudgeId, nudges, nudgeText, quietAhead, quietDay, reminderOn, ringOn, ringTimes, SPARSE_DAYS, type OpenItem, type Ring } from "./cadence";
 import { REMINDER_LINK, SUPPLEMENT_LINK } from "./links";
+import { deleteSaved, readSaved as readFile, writeSaved } from "./savedFile";
 import { dueOn, dueToday, supplementNudgeItems, type DueMoment } from "./supplements";
 
 // The daily anchors. Each rings once at its time; whatever is
@@ -181,7 +181,8 @@ export async function applyReminderSettings(reminders: Reminders): Promise<void>
   const changed = JSON.stringify(reminders) !== JSON.stringify(before);
   overrides = reminders;
   if (!enabled) return;
-  writeSaved(reminders);
+  // Not being able to remember the settings only costs a reschedule on the next launch.
+  writeSaved(FILE, JSON.stringify(reminders));
   if (!changed) return;
   // Supplement reminders have their own schedule (supplementReminders.ts) and are left alone.
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
@@ -198,23 +199,22 @@ export async function useSavedReminderSettings(): Promise<boolean> {
   return true;
 }
 
-const savedFile = () => new File(Paths.document, "reminders.json");
+const FILE = "reminders.json";
 function readSaved(): Reminders | null {
   try {
-    const file = savedFile();
-    return file.exists ? (JSON.parse(file.textSync()) as Reminders) : null;
+    return JSON.parse(readFile(FILE) ?? "null") as Reminders | null;
   } catch {
     return null;
   }
 }
-function writeSaved(reminders: Reminders) {
-  try {
-    const file = savedFile();
-    if (!file.exists) file.create();
-    file.write(JSON.stringify(reminders));
-  } catch {
-    // Not being able to remember the settings only costs a reschedule on the next launch.
-  }
+
+/** Forgets the times and what was scheduled around, for when the phone leaves its server. */
+export function forgetReminders() {
+  overrides = null;
+  sessions = new Map();
+  futureScheduledFor = null;
+  quietBefore = "";
+  deleteSaved(FILE);
 }
 
 const RETURN_BODY = "It has been a while. One emergency floor gets you back: weigh in, protein, 10 minutes.";
@@ -229,6 +229,12 @@ let quietBefore = "";
  * on           allowed; reminders are scheduled
  */
 export type ReminderState = "unsupported" | "denied" | "on";
+
+/** Whether reminders may ring now. The person can change that in Android's settings at any time. */
+export async function reminderState(): Promise<ReminderState> {
+  if (!enabled) return "unsupported";
+  return (await Notifications.getPermissionsAsync()).granted ? "on" : "denied";
+}
 
 export async function setupNotifications(): Promise<ReminderState> {
   if (!enabled) return "unsupported";
@@ -401,7 +407,7 @@ async function schedule(anchor: Anchor, id: string, at: Date, day: Day | null) {
  * reminders keep coming even if the app is not opened for days.
  */
 export async function syncNotifications(today: Day, list: Supplements | null = null): Promise<void> {
-  if (!enabled || today.date !== toKey(new Date())) return;
+  if (!enabled || today.date !== todayKey()) return;
   const now = Date.now();
   // A different plan ahead (a skip, a session done early) changes what the days ahead say.
   const plannedBefore = JSON.stringify([...sessions]);

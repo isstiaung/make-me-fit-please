@@ -2,19 +2,21 @@ import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useCallback, useState, type ReactNode } from "react";
 import { Alert, Linking, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
-import { api, type ChecklistDef, type Equipment, type ReminderId, type Rules, type Settings } from "./api";
+import { api, tryConnection, type ChecklistDef, type Equipment, type ReminderId, type Rules, type Settings } from "./api";
 import { openAppSettings, setPhoneAlarm } from "./alarm";
 import { useDay } from "./DayContext";
-import { fromKey, shift, toKey } from "./dates";
+import { fromKey, shift, todayKey, toKey } from "./dates";
 import { EQUIPMENT_LIST, EQUIPMENT_NAME, loadLibrary } from "./exerciseLibrary";
 import { c, f } from "./theme";
-import { connection, disconnect } from "./connection";
+import { readPaste } from "./address";
+import { connect, connection } from "./connection";
+import { leaveServer } from "./leave";
 import { money } from "./money";
 import { SupplementsSettings } from "./SupplementsSettings";
 import { useAction } from "./useAction";
 import { RELEASES, useUpdates, VERSION } from "./updates";
 import { useLoad } from "./useLoad";
-import { closeDay, outbox } from "./workoutSync";
+import { closeDay, flush, outbox } from "./workoutSync";
 import type { SettingsSection } from "./nav";
 import { Icon, IconButton, LoadNotice, Notice, Tap, type IconName } from "./ui";
 
@@ -132,7 +134,7 @@ export function SettingsScreen(props: {
       // The day is read again first: reminders are rebuilt from it, and a supplement list that
       // has just changed must not be scheduled from what was due before the change.
       if (key === "targets" || key === "checklist" || key === "habits" || key === "supplements" || key === "training" || key === "person") await reload();
-      if (key === "reminders" || key === "supplements") await refreshReminders();
+      if (key === "reminders" || key === "supplements" || key === "person") await refreshReminders();
     },
     [reload, refreshReminders, run, setSaved],
   );
@@ -150,7 +152,7 @@ export function SettingsScreen(props: {
         {!current && <IconButton name="close" label="Close settings" onPress={onClose} />}
       </View>
       {!data && <LoadNotice state={state} onRetry={loadSettings} />}
-      {data && !current && <SectionList data={data} open={openSection} />}
+      {!current && (data || state.status === "failed") && <SectionList data={data} open={openSection} />}
       {/* Each form is keyed by what it shows, so it starts again from the stored values after a save or a cancelled change. */}
       {data && section === "targets" && <Targets key={`targets-${data.targets_pending?.effective_from ?? data.targets.effective_from}`} data={data} save={save} />}
       {data && section === "goal" && <GoalCard key={`goal-${JSON.stringify(data.goal)}`} data={data} save={save} />}
@@ -230,7 +232,15 @@ export function SettingsScreen(props: {
       {data && section === "training" && <TrainingCard key={`training-${JSON.stringify(data.training.days)}`} data={data} save={save} />}
       {section === "backup" && <BackupCard />}
       {data?.person && section === "person" && <PersonCard key={`person-${JSON.stringify(data.person)}`} data={data} save={save} />}
-      {section === "server" && <ServerCard coach={data?.coach} />}
+      {section === "server" && (
+        <ServerCard
+          settings={data}
+          onNewKey={async () => {
+            setSaved("This phone now uses the new key.");
+            await Promise.all([loadSettings(), reload(), refreshReminders(), flush()]);
+          }}
+        />
+      )}
     </ScrollView>
     {/* Down here it is seen from any part of a long form, and nothing in the form moves. */}
     {data && error && <Notice text={error} hint="What you see is the last saved version. Tap to reload." onPress={loadSettings} />}
@@ -244,21 +254,23 @@ export function SettingsScreen(props: {
 }
 
 /** The front page of Settings: every section as a row that says what it is set to now. */
-function SectionList({ data, open }: { data: Settings; open: (section: SettingsSection) => void }) {
-  const groups = [...new Set(SECTIONS.map((x) => x.group))];
+/** Without settings, because the server cannot be reached or refuses the key, the page that can put that right is still there. */
+function SectionList({ data, open }: { data: Settings | null; open: (section: SettingsSection) => void }) {
+  const shown = SECTIONS.filter((x) => data || x.id === "server");
+  const groups = [...new Set(shown.map((x) => x.group))];
   return (
     <>
       {groups.map((group) => (
         <View key={group} style={s.group}>
           <Text style={s.groupTitle}>{group}</Text>
           <View style={s.groupCard}>
-            {SECTIONS.filter((x) => x.group === group).map((x, n) => (
+            {shown.filter((x) => x.group === group).map((x, n) => (
               <Tap key={x.id} style={[s.sectionRow, n > 0 && s.sectionRule]} onPress={() => open(x.id)} accessibilityRole="button">
                 <Icon name={x.icon} size={22} color={c.accent} />
                 <View style={s.flex}>
                   <Text style={s.sectionTitle}>{x.title}</Text>
                   <Text style={s.dim} numberOfLines={2}>
-                    {x.summary(data)}
+                    {data ? x.summary(data) : "Its address and this phone's key"}
                   </Text>
                 </View>
                 <Icon name="chevron-right" size={20} color={c.dim} />
@@ -385,19 +397,57 @@ function PersonCard({ data, save }: CardProps) {
   );
 }
 
-function ServerCard({ coach }: { coach?: boolean }) {
+function ServerCard({ settings, onNewKey }: { settings: Settings | null; onNewKey: () => Promise<void> }) {
   const leave = () => {
-    if (outbox.get().entries.length) return Alert.alert("Wait a moment", "Some workout changes have not reached your server yet. Open the app with a connection first, or they would be lost.");
-    Alert.alert("Connect to a different server?", "This phone forgets the address and the key, and asks for new ones. Nothing on your server changes. Progress photos stay on this phone.", [
+    const waiting = outbox.get().entries.length;
+    const lost = waiting ? ` ${waiting} workout ${waiting === 1 ? "change has" : "changes have"} not reached your server yet and will be lost. To keep ${waiting === 1 ? "it" : "them"}, open the app with a connection first.` : "";
+    Alert.alert("Connect to a different server?", `This phone forgets the address and the key, and asks for new ones. Nothing on your server changes. Progress photos stay on this phone.${lost}`, [
       { text: "Cancel", style: "cancel" },
-      { text: "Forget this server", style: "destructive", onPress: () => disconnect() },
+      { text: waiting ? `Forget it and lose ${waiting}` : "Forget this server", style: "destructive", onPress: () => void leaveServer() },
     ]);
   };
+  const [key, setKey] = useState<string | null>(null);
+  const { busy, error, run } = useAction();
+  // Same server, so the changes still waiting on this phone are kept and sent with the new key.
+  const saveKey = () =>
+    run(async () => {
+      const to = { url: connection()!.url, key: key!.trim() };
+      const problem = await tryConnection(to);
+      if (problem) throw new Error(problem);
+      connect(to);
+      setKey(null);
+      await onNewKey();
+    });
   const updates = useUpdates();
   return (
     <>
     <Card title="Server" hint={connection()?.url}>
-      <Text style={s.body}>{coach === false ? "No AI key is set up, so there is no morning note and food is typed in by hand. Add one with npm run ai-key on your computer." : "The AI coach is on."}</Text>
+      {settings && <Text style={s.body}>{settings.coach === false ? "No AI key is set up, so there is no morning note and food is typed in by hand. Add one with npm run ai-key on your computer." : "The AI coach is on."}</Text>}
+      {key == null ? (
+        <Tap style={s.ghost} onPress={() => setKey("")}>
+          <Text style={s.ghostText}>Enter a new key</Text>
+        </Tap>
+      ) : (
+        <>
+          <TextInput
+            style={s.input}
+            value={key}
+            onChangeText={(text) => setKey(readPaste(text)?.key ?? text)}
+            placeholder="The new app key"
+            placeholderTextColor={c.dim}
+            autoCapitalize="none"
+            autoCorrect={false}
+            accessibilityLabel="New app key"
+          />
+          <Tap style={[s.button, (busy || key.trim().length < 8) && s.buttonOff]} onPress={saveKey} disabled={busy || key.trim().length < 8}>
+            <Text style={s.buttonText}>{busy ? "Checking the key" : "Use this key"}</Text>
+          </Tap>
+          <Tap style={s.ghost} onPress={() => setKey(null)} disabled={busy}>
+            <Text style={s.ghostText}>Keep the old key</Text>
+          </Tap>
+          {error && <Text style={s.errorText}>{error}</Text>}
+        </>
+      )}
       <Tap style={s.ghost} onPress={leave}>
         <Text style={s.ghostText}>Connect to a different server</Text>
       </Tap>
@@ -789,11 +839,11 @@ function BackupCard() {
   const run = () =>
     runAction(async () => {
       const data = await api.exportAll();
-      const file = new File(Paths.cache, `fit-export-${toKey(new Date())}.json`);
+      const file = new File(Paths.cache, `fit-export-${todayKey()}.json`);
       if (file.exists) file.delete();
       file.create();
-      file.write(JSON.stringify(data));
-      await Sharing.shareAsync(file.uri, { mimeType: "application/json", dialogTitle: "Save your Fit backup" });
+      await file.write(JSON.stringify(data));
+      await Sharing.shareAsync(file.uri, { mimeType: "application/json", dialogTitle: "Save your backup" });
     });
   return (
     <Card
