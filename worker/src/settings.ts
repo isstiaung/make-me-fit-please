@@ -28,7 +28,7 @@ import { EQUIPMENT, EQUIPMENT_NAME, exerciseById, loadCustoms, missingKit, resol
 import { fitExercise } from "./swaps";
 import { minutesOf, setZone, todayKey as clockToday, validZone } from "./clock";
 import { server } from "./server";
-import { FALLBACK_TARGETS, kcalFloor, PACES, proteinRange, propose, type Pace } from "./targets";
+import { FALLBACK_TARGETS, GOAL_TOO_LOW, goalTooLow, kcalFloor, mostWeeklyLoss, PACES, proteinRange, propose, targetsProblem, type Pace } from "./targets";
 import { trainingProblem } from "./plan";
 
 type Env = { DB: D1Database };
@@ -185,6 +185,16 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
 
 };
 
+/** What they weigh for the limits: the last weigh-in, however long ago. Null before the first. */
+const lastWeight = async (db: D1Database, today: string): Promise<number | null> =>
+  (await db.prepare("SELECT weight_kg FROM day WHERE weight_kg IS NOT NULL AND date <= ? ORDER BY date DESC LIMIT 1").bind(today).first<{ weight_kg: number }>())?.weight_kg ?? null;
+
+/** The same weight the page's own limits go by: the 7-day average, or the last weigh-in without one. */
+async function settingsWeight(db: D1Database, today: string): Promise<number | null> {
+  const row = await db.prepare("SELECT AVG(weight_kg) AS kg FROM day WHERE weight_kg IS NOT NULL AND date > date(?, '-7 days') AND date <= ?").bind(today, today).first<{ kg: number | null }>();
+  return row?.kg == null ? lastWeight(db, today) : Math.round(row.kg * 10) / 10;
+}
+
 async function snapshot(db: D1Database, today: string) {
   const cfg = await Config.load(db);
   const targets = await db
@@ -224,7 +234,7 @@ async function snapshot(db: D1Database, today: string) {
     /** Whether an AI key is set on this server. */
     coach: server.coach,
     /** The limits no target goes past, for this person. */
-    limits: { kcal_floor: kcalFloor(cfg.get("person", today).sex), protein: proteinRange(average) },
+    limits: { kcal_floor: kcalFloor(cfg.get("person", today).sex), protein: proteinRange(await settingsWeight(db, today)) },
     profile: cfg.get("profile", today),
     checklist: cfg.get("checklist", today),
     habits: cfg.get("habits", today),
@@ -327,10 +337,11 @@ export function settingsRoutes(deps: Deps) {
 
   app.put("/settings/targets", async (c) => {
     const v = await c.req.json<{ kcal: number; protein_g: number; steps: number }>();
-    if (!between(v?.kcal, 1500, 3500) || !between(v?.protein_g, 100, 220) || !between(v?.steps, 2000, 30000)) {
-      return c.json({ error: "Calories must be 1,500 to 3,500, protein 100 to 220g and steps 2,000 to 30,000." }, 400);
-    }
     const today = deps.todayKey();
+    const now = await snapshot(c.env.DB, today);
+    const weight = (await settingsWeight(c.env.DB, today));
+    const problem = targetsProblem(v, now.person.sex, weight, now.targets_pending ? [now.targets, now.targets_pending] : [now.targets]);
+    if (problem) return c.json({ error: problem }, 400);
     // Today's day is judged against today's targets; a change cannot lower the bar it is about to be measured by.
     await c.env.DB.prepare(
       `INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason, source) VALUES (?, ?, ?, ?, 'Set by hand in Settings', 'hand')
@@ -497,7 +508,7 @@ export function settingsRoutes(deps: Deps) {
     const losing = b.pace != null;
     if (losing && !(typeof b.pace === "string" && b.pace in PACES)) return c.json({ error: "Pick a pace." }, 400);
     if (losing && !(between(b.goal_kg, 35, 250) && b.goal_kg < weight)) return c.json({ error: "Your goal weight should be below your weight now. To hold your weight, pick that instead." }, 400);
-    if (losing && person.height_cm && (b.goal_kg as number) / (person.height_cm / 100) ** 2 < 18.5) return c.json({ error: "That goal is below a healthy weight for your height. Pick a higher one." }, 400);
+    if (losing && goalTooLow(b.goal_kg as number, person.height_cm)) return c.json({ error: GOAL_TOO_LOW }, 400);
     const has = Array.isArray(b.equipment) ? EQUIPMENT.filter((x) => (b.equipment as unknown[]).includes(x)) : [];
     const days = Array.isArray(b.days) ? [...new Set(b.days)].sort() : DEFAULT_TRAINING.days;
     const foods = VALIDATE.checklist(b.foods, today, before.get("checklist", today));
@@ -506,11 +517,8 @@ export function settingsRoutes(deps: Deps) {
     const year = Number(today.slice(0, 4));
     const proposal = propose(weight, person, losing ? (b.pace as Pace) : null, year);
     const t = b.targets ?? proposal.targets;
-    const floor = kcalFloor(person.sex);
-    const range = proteinRange(weight);
-    if (!between(t.kcal, floor, 5000) || !between(t.protein_g, range.low, range.high) || !between(t.steps, 1000, 40000)) {
-      return c.json({ error: `Calories must be at least ${floor}, protein ${range.low} to ${range.high}g and steps 1,000 to 40,000.` }, 400);
-    }
+    const wrong = targetsProblem(t, person.sex, weight);
+    if (wrong) return c.json({ error: wrong }, 400);
     const wake = { hour: b.wake?.hour ?? 7, minute: b.wake?.minute ?? 0 };
     if (!between(wake.hour, 0, 23) || !between(wake.minute, 0, 59)) return c.json({ error: "Enter a wake-up time." }, 400);
     // The plan, with every exercise they lack the equipment for replaced for good.
@@ -532,7 +540,7 @@ export function settingsRoutes(deps: Deps) {
       ...Object.entries(next).map(([key, value]) =>
         db.prepare("INSERT INTO config (key, effective_from, body) VALUES (?, ?, ?) ON CONFLICT (key, effective_from) DO UPDATE SET body = excluded.body, updated_at = datetime('now')").bind(key, today, JSON.stringify(value)),
       ),
-      db.prepare("INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason, source) VALUES (?, ?, ?, ?, 'From setup', 'hand') ON CONFLICT (effective_from) DO UPDATE SET kcal = excluded.kcal, protein_g = excluded.protein_g, steps = excluded.steps, reason = excluded.reason, source = 'hand'").bind(today, Math.round(t.kcal), Math.round(t.protein_g), Math.round(t.steps)),
+      db.prepare("INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason, source) VALUES (?, ?, ?, ?, 'From setup', 'hand') ON CONFLICT (effective_from) DO UPDATE SET kcal = excluded.kcal, protein_g = excluded.protein_g, steps = excluded.steps, reason = excluded.reason, source = 'hand'").bind(today, Math.round(t.kcal as number), Math.round(t.protein_g as number), Math.round(t.steps as number)),
       db.prepare("INSERT INTO day (date, weight_kg) VALUES (?, ?) ON CONFLICT (date) DO UPDATE SET weight_kg = excluded.weight_kg").bind(today, weight),
       // A plan handed out before setup was not theirs.
       db.prepare("DELETE FROM brief WHERE date = ?").bind(today),
@@ -564,7 +572,7 @@ export function settingsRoutes(deps: Deps) {
   app.put("/settings/:key", async (c) => {
     const key = c.req.param("key") as ConfigKey;
     if (!CONFIG_KEYS.includes(key)) return c.json({ error: "unknown setting" }, 404);
-    const today = deps.todayKey();
+    let today = deps.todayKey();
     const cfg = await Config.load(c.env.DB);
     const cleaned = (VALIDATE[key] as (v: unknown, today: string, current: unknown) => unknown)(
       await c.req.json().catch(() => null),
@@ -572,6 +580,20 @@ export function settingsRoutes(deps: Deps) {
       cfg.get(key, today),
     );
     if (typeof cleaned === "string") return c.json({ error: cleaned }, 400);
+    if (key === "goal") {
+      const goal = cleaned as Goal;
+      const before = cfg.get("goal", today);
+      if (goal.weight_kg != null && goal.weight_kg !== before.weight_kg && goalTooLow(goal.weight_kg, cfg.get("person", today).height_cm)) return c.json({ error: GOAL_TOO_LOW }, 400);
+      const most = mostWeeklyLoss(await settingsWeight(c.env.DB, today));
+      if (goal.weekly_loss_kg > most && goal.weekly_loss_kg !== before.weekly_loss_kg) return c.json({ error: `For your weight, aim to lose at most ${most}kg a week.` }, 400);
+    }
+    if (key === "person") {
+      // The new time zone decides what today is. Going west it can be yesterday again, and a row
+      // left with the later date would go on being the one in force.
+      setZone((cleaned as Person).time_zone);
+      today = deps.todayKey();
+      await c.env.DB.prepare("DELETE FROM config WHERE key = 'person' AND effective_from > ?").bind(today).run();
+    }
     // Rules start next Monday and the checklist tomorrow, because both decide whether a day
     // can be closed. Everything else applies from today.
     const from = key === "rules" ? nextMonday(today) : key === "checklist" ? addDays(today, 1) : today;

@@ -1,11 +1,14 @@
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
-import { makeClient, RefusedError, type Credentials } from "./claude";
+import { makeClient, RefusedError, UnreadableError, type Credentials } from "./claude";
 
 import type { Person } from "./config";
 import { kcalFloor, proteinRange } from "./targets";
 
 export const KCAL_MAX_STEP = 200;
+/** A maintenance week goes up to this, or this much above now for someone already near it. */
+const BREAK_MOST = 2700;
+const BREAK_STEP = 600;
 
 export const ReviewSchema = z.object({
   verdict: z
@@ -73,7 +76,7 @@ export async function writeReview(creds: Credentials, data: unknown, profile: st
     output_config: { effort: "high", format: zodOutputFormat(ReviewSchema) },
   });
   if (response.stop_reason === "refusal") throw new RefusedError("The coach declined to write the review.");
-  if (!response.parsed_output) throw new Error(`No review (stop_reason: ${response.stop_reason})`);
+  if (!response.parsed_output) throw new UnreadableError(`No review (stop_reason: ${response.stop_reason})`);
   return response.parsed_output;
 }
 
@@ -86,14 +89,18 @@ export function clampTargets(
   leavingBreak = false,
   /** Who they are for: the calorie floor and the protein range depend on it. */
   who: { sex: Person["sex"]; weight_kg: number | null } = { sex: null, weight_kg: null },
+  /** Calories before the maintenance week being left, when that is known. */
+  beforeBreak: number | null = null,
 ) {
   const KCAL_FLOOR = kcalFloor(who.sex);
   const protein = proteinRange(who.weight_kg);
   const kcal = dietBreak
-    ? Math.max(KCAL_FLOOR, Math.min(2700, proposed.kcal))
+    ? // Never less than now: a break for someone eating a lot must not turn into a cut.
+      Math.max(KCAL_FLOOR, current.kcal, Math.min(Math.max(BREAK_MOST, current.kcal + BREAK_STEP), proposed.kcal))
     : leavingBreak
-      ? // Back to the deficit in one step, but never above where maintenance was.
-        Math.max(KCAL_FLOOR, Math.min(current.kcal, proposed.kcal))
+      ? // Back to the deficit in one step, but never above where maintenance was
+        // and no more than the usual step below where the deficit was.
+        Math.max(KCAL_FLOOR, beforeBreak == null ? 0 : Math.min(current.kcal, beforeBreak - KCAL_MAX_STEP), Math.min(current.kcal, proposed.kcal))
     : Math.max(
         KCAL_FLOOR,
         Math.min(current.kcal + KCAL_MAX_STEP, Math.max(current.kcal - KCAL_MAX_STEP, proposed.kcal)),

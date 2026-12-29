@@ -20,12 +20,39 @@ export function proteinRange(weightKg: number | null): { low: number; high: numb
   return { low: to5(Math.max(60, kg * 1.6)), high: to5(Math.min(230, kg * 2.1)) };
 }
 
+/** What a person may set for themselves, at setup or later. The same in both places, so neither refuses what the other gave. */
+const KCAL_MOST = 5000;
+const STEPS = { low: 1000, high: 40_000 };
+type Targets = { kcal: number; protein_g: number; steps: number };
+
+/**
+ * Why these targets cannot be set for this person, or null when they can. A number already in
+ * force is let through unchanged: a weight that has moved since must not block a change to the steps.
+ */
+export function targetsProblem(t: Partial<Record<keyof Targets, unknown>> | null | undefined, sex: Person["sex"], weightKg: number | null, inForce: Pick<Targets, "kcal" | "protein_g">[] = []): string | null {
+  const floor = kcalFloor(sex);
+  const { low, high } = proteinRange(weightKg);
+  const within = (v: unknown, from: number, to: number) => typeof v === "number" && v >= from && v <= to;
+  const ok =
+    (within(t?.kcal, floor, KCAL_MOST) || inForce.some((x) => x.kcal === t?.kcal)) &&
+    (within(t?.protein_g, low, high) || inForce.some((x) => x.protein_g === t?.protein_g)) &&
+    within(t?.steps, STEPS.low, STEPS.high);
+  return ok ? null : `Calories must be ${floor.toLocaleString("en")} to 5,000, protein ${low} to ${high}g for your weight, and steps 1,000 to 40,000.`;
+}
+
+/** Whether a goal weight is under a healthy one for the height, by body-mass index. Without a height it cannot be said. */
+export const goalTooLow = (goalKg: number, heightCm: number | null): boolean => !!heightCm && goalKg / (heightCm / 100) ** 2 < 18.5;
+export const GOAL_TOO_LOW = "That goal is below a healthy weight for your height. Pick a higher one.";
+
 export const PACES = { gentle: 0.003, steady: 0.006, fast: 0.009 } as const;
 export type Pace = keyof typeof PACES;
 /** Nobody is set to lose more than this in a week, whatever they weigh. */
 export const MAX_WEEKLY_LOSS_KG = 1;
 /** A kilogram of body fat is worth about this many calories. */
 const KCAL_PER_KG = 7700;
+
+/** The most a person may aim to lose in a week: 1% of their weight, and never more than a kilogram. */
+export const mostWeeklyLoss = (weightKg: number | null): number => (weightKg ? Math.min(MAX_WEEKLY_LOSS_KG, Math.round(weightKg) / 100) : MAX_WEEKLY_LOSS_KG);
 
 export const weeklyLoss = (weightKg: number, pace: Pace): number => Math.min(MAX_WEEKLY_LOSS_KG, Math.round(weightKg * PACES[pace] * 10) / 10);
 

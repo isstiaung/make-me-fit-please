@@ -55,6 +55,47 @@ describe("a workout change sent twice", () => {
   });
 });
 
+describe("anything else sent twice", () => {
+  beforeEach(() => at("2026-12-24", "13:00"));
+  const day = "/v1/day/2026-12-24";
+
+  it("saves typed food once by its id, one after the other or both at once", async () => {
+    const add = (id?: string) => b.send("POST", `${day}/food`, { id, description: "Soup", quantity: null, kcal: 200, protein_g: 10 });
+    await add("food-0001");
+    expect((await add("food-0001")).body.entries).toHaveLength(1);
+    const both = await Promise.all([add("food-0002"), add("food-0002")]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    expect((await b.get(day)).entries).toHaveLength(2);
+    // Without an id, as an older app sends it, every one counts.
+    await add();
+    expect((await b.get(day)).entries).toHaveLength(3);
+  });
+
+  it("keeps a tick that says what it should be, and turns one that does not the other way", async () => {
+    await b.send("PUT", "/v1/settings/habits", [{ key: "", label: "Stretch", detail: "" }]);
+    const { habits, checklist } = await b.get(day);
+    for (const [path, find] of [[`habit/${habits[0].key}`, (d: any) => d.habits[0].done], [`checklist/${checklist[0].key}`, (d: any) => d.checklist[0].done]] as const) {
+      const send = async (body?: object) => find((await b.send("POST", `${day}/${path}`, body)).body);
+      expect([await send({ done: true }), await send({ done: true }), await send({ done: false }), await send({ done: false })]).toEqual([true, true, false, false]);
+      expect([await send(), await send()]).toEqual([true, false]);
+    }
+  });
+
+  it("starts one extra workout for one id", async () => {
+    const start = (id?: string) => b.send("POST", `${day}/extras`, { key: null, id });
+    const first = await start("extra-0001");
+    expect((await start("extra-0001")).body.workout.id).toBe(first.body.workout.id);
+    const both = await Promise.all([start("extra-0002"), start("extra-0002")]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    await start();
+    expect(await b.DB.prepare("SELECT COUNT(*) AS n FROM extra_workout").first()).toEqual({ n: 3 });
+  });
+
+  it("does not work out a day centuries ahead", async () => {
+    expect((await b.send("GET", "/v1/day/9999-12-31")).status).toBe(400);
+  });
+});
+
 describe("backups", () => {
   it("saves everything once each Monday, and Settings can see it", async () => {
     await on.weigh("2026-12-26", 91.5);
@@ -91,5 +132,28 @@ describe("backups", () => {
     expect((await b.send("POST", "/v1/import", { confirm: "replace-everything", data: bad })).status).toBe(400);
     const { exported_at: ___, ...still } = await b.get("/v1/export");
     expect(still).toEqual(before);
+  });
+
+  it("refuses a file with a damaged part before touching anything", async () => {
+    at("2026-12-24", "09:00");
+    await b.get("/v1/day/2026-12-24");
+    const good = await b.get("/v1/export");
+    const restore = (data: object) => b.send("POST", "/v1/import", { confirm: "replace-everything", data });
+    const person = (body: string) => ({ ...good, config: good.config.map((r: any) => (r.key === "person" ? { ...r, body } : r)) });
+    for (const bad of [person("{"), person("null"), person("[]"), person('{"time_zone":"Moon/Base"}'), person('{"name":7}'), { ...good, brief: [{ date: "2026-12-24", body: "{}" }] }, { ...good, hevy_workout: [{ id: "1", exercises: "oops" }] }]) {
+      const r = await restore(bad);
+      expect([r.status, r.body.error]).toEqual([400, expect.stringMatching(/damaged/)]);
+    }
+    expect((await b.get("/v1/settings")).person.name).toBe("Sam");
+    expect((await restore(good)).status).toBe(200);
+  });
+
+  it("restores a file from before a column was added, which then takes its default", async () => {
+    at(D, "09:00");
+    await b.run("INSERT INTO supplement_dose (date, moment, supplement, status) VALUES (?, 'm', 's', 'skipped')", D);
+    const file = await b.get("/v1/export");
+    file.supplement_dose = file.supplement_dose.map(({ status: _, ...row }: any) => row);
+    expect((await b.send("POST", "/v1/import", { confirm: "replace-everything", data: file })).status).toBe(200);
+    expect(await b.DB.prepare("SELECT status FROM supplement_dose").first()).toEqual({ status: "taken" });
   });
 });

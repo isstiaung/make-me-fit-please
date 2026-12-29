@@ -3,20 +3,20 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { plannedSets, workingSetCount, writeNote, type Brief } from "./brief";
 import { ahead, choices, firstPlan, position, roundOf, atPosition, REST, sessionAt, sessionByKey, type PlanRecord } from "./plan";
-import { estimateFood, RefusedError, type FoodImage } from "./claude";
+import { estimateFood, RefusedError, UnreadableError, type FoodImage } from "./claude";
 import { carriedKcal, suggestedToday } from "./budget";
 import { Config, eveningTimes, kitNow, profileText, type Person, type PlannedSession, type Rules } from "./config";
 import { signedIn, type AccessApp } from "./access";
 import { dateKey, nightTime, setZone, todayKey } from "./clock";
 import { credentials, hasCoach, server } from "./server";
 import { FALLBACK_TARGETS, kcalFloor } from "./targets";
-import { BACKUP_TABLES, backupRoutes, exportAll, saveBackup } from "./backup";
+import { BACKUP_JSON, BACKUP_TABLES, backupRoutes, exportAll, saveBackup } from "./backup";
 import { renderPage, type PageDay } from "./page";
 import { fastingRoutes, runningFast } from "./fasting";
 import { hevyRoutes } from "./hevy";
 import { daySupplements, dosesLine, supplementRoutes } from "./supplements";
 import { aimsFrom, applyActivities, historyRoutes, lastTimes, loadWorkouts, trainingByDay } from "./history";
-import { workoutRoutes } from "./workoutRoutes";
+import { markApplied, opId, wasApplied, workoutRoutes } from "./workoutRoutes";
 import { EQUIPMENT_NAME, kindFor, loadCustoms, resolveId, type Customs, type Equipment } from "./library";
 import { fitExercises } from "./swaps";
 import { doorState, guessesLeft, passValue, PIN_MAX_WRONG, type DoorState, PIN_COOKIE, PIN_REMEMBER_DAYS, PIN_WINDOW_MINUTES, readCookie, renderPinPage, sameText } from "./pin";
@@ -377,7 +377,9 @@ app.use("/v1/*", async (c, next) => {
 });
 
 app.use("/v1/day/:date/*", async (c, next) => {
-  if (!validDate(c.req.param("date"))) return c.json({ error: "bad date" }, 400);
+  const date = c.req.param("date");
+  // Nothing in the app looks further ahead, and working out a plan for the year 9999 takes seconds.
+  if (!validDate(date) || date > addDays(todayKey(), 400)) return c.json({ error: "bad date" }, 400);
   await next();
 });
 
@@ -417,6 +419,11 @@ function coachFailure(error: unknown): { error: string; status: 422 | 429 | 502 
   if (error instanceof Anthropic.APIError) {
     console.error("anthropic error", error.status, error.message);
     return { error: "coach request failed", status: 502 };
+  }
+  // An answer cut short or not in the shape asked for. Asking again usually works.
+  if (error instanceof UnreadableError || error instanceof Anthropic.AnthropicError) {
+    console.error("coach answer unreadable", error.message);
+    return { error: "The coach's answer made no sense. Try again.", status: 502 };
   }
   return null;
 }
@@ -892,6 +899,7 @@ app.post("/v1/day/:date/log", async (c) => {
   if (!body || typeof body !== "object") return c.json({ error: "text or image required" }, 400);
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
   if (!body.text?.trim() && !body.image) return c.json({ error: "text or image required" }, 400);
+  if ((body.text?.length ?? 0) > 2000) return c.json({ error: "That is too long. Describe the food in up to 2,000 characters." }, 400);
   if (body.image && !IMAGE_TYPES.includes(body.image.media_type)) {
     return c.json({ error: "unsupported image type" }, 400);
   }
@@ -1184,14 +1192,21 @@ app.post("/v1/day/:date/session/set", async (c) => {
   return c.json(await reopenIfUnearned(c.env.DB, date));
 });
 
+/** The `done` a tick asks for, or null from an app too old to say, which means the other way round from now. */
+async function wantedDone(req: { json: <T>() => Promise<T> }): Promise<boolean | null> {
+  const body = await req.json<{ done?: unknown } | null>().catch(() => null);
+  return typeof body?.done === "boolean" ? body.done : null;
+}
+
 app.post("/v1/day/:date/habit/:key", async (c) => {
   const date = c.req.param("date");
   const key = c.req.param("key");
   const cfg = await Config.load(c.env.DB);
   if (!cfg.get("habits", date).some((h) => h.key === key)) return c.json({ error: "unknown habit" }, 404);
   if (isLocked(date, todayKey())) return c.json({ error: "That day is locked." }, 409);
-  const removed = await c.env.DB.prepare("DELETE FROM habit_tick WHERE date = ? AND key = ?").bind(date, key).run();
-  if (!removed.meta.changes) {
+  const done = await wantedDone(c.req);
+  const removed = done === true ? null : await c.env.DB.prepare("DELETE FROM habit_tick WHERE date = ? AND key = ?").bind(date, key).run();
+  if (done ?? !removed?.meta.changes) {
     await c.env.DB.prepare("INSERT OR IGNORE INTO habit_tick (date, key) VALUES (?, ?)").bind(date, key).run();
   }
   // Doing it, or un-doing it, replaces a skip.
@@ -1260,7 +1275,7 @@ app.post("/v1/day/:date/food", async (c) => {
   const date = c.req.param("date");
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
   if (date > todayKey()) return c.json({ error: "That day has not come yet." }, 409);
-  const body = await c.req.json<{ description?: unknown; quantity?: unknown; kcal?: unknown; protein_g?: unknown }>().catch(() => null);
+  const body = await c.req.json<{ id?: unknown; description?: unknown; quantity?: unknown; kcal?: unknown; protein_g?: unknown }>().catch(() => null);
   const description = typeof body?.description === "string" ? body.description.trim() : "";
   if (!description || description.length > 120) return c.json({ error: "The name needs 1 to 120 characters." }, 400);
   const quantity = typeof body?.quantity === "string" ? body.quantity.trim() : "";
@@ -1269,9 +1284,18 @@ app.post("/v1/day/:date/food", async (c) => {
   if (typeof kcal !== "number" || !(kcal >= 0 && kcal <= 5000) || typeof protein_g !== "number" || !(protein_g >= 0 && protein_g <= 300)) {
     return c.json({ error: "Calories must be 0 to 5,000 and protein 0 to 300g." }, 400);
   }
-  await c.env.DB.prepare("INSERT INTO food_entry (date, description, quantity, kcal, protein_g, source) VALUES (?, ?, ?, ?, ?, 'manual')")
-    .bind(date, description, quantity || null, Math.round(kcal), Math.round(protein_g * 10) / 10)
-    .run();
+  // The phone sends it again when it lost the answer; it may already have been saved.
+  const id = opId(body!.id);
+  if (id && (await wasApplied(c.env.DB, id))) return c.json(await loadDay(c.env.DB, date));
+  try {
+    await c.env.DB.batch([
+      ...(id ? markApplied(c.env.DB, id) : []),
+      c.env.DB.prepare("INSERT INTO food_entry (date, description, quantity, kcal, protein_g, source) VALUES (?, ?, ?, ?, ?, 'manual')").bind(date, description, quantity || null, Math.round(kcal), Math.round(protein_g * 10) / 10),
+    ]);
+  } catch (error) {
+    // Both copies arrived at once: the other one was saved.
+    if (!id || !(await wasApplied(c.env.DB, id))) throw error;
+  }
   return c.json(await reopenIfUnearned(c.env.DB, date));
 });
 
@@ -1280,12 +1304,9 @@ app.post("/v1/day/:date/checklist/:key", async (c) => {
   const item = (await Config.load(c.env.DB)).get("checklist", date).find((i) => i.key === c.req.param("key"));
   if (!item) return c.json({ error: "unknown checklist item" }, 404);
   if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
-  const removed = await c.env.DB.prepare(
-    "DELETE FROM food_entry WHERE date = ? AND checklist_key = ?",
-  )
-    .bind(date, item.key)
-    .run();
-  if (!removed.meta.changes) {
+  const done = await wantedDone(c.req);
+  const removed = done === true ? null : await c.env.DB.prepare("DELETE FROM food_entry WHERE date = ? AND checklist_key = ?").bind(date, item.key).run();
+  if (done ?? !removed?.meta.changes) {
     await c.env.DB.prepare(
       // OR IGNORE: two overlapping taps must not fail on the one-tick-per-item rule.
       "INSERT OR IGNORE INTO food_entry (date, description, quantity, kcal, protein_g, source, checklist_key) VALUES (?, ?, ?, ?, ?, 'checklist', ?)",
@@ -1369,19 +1390,24 @@ app.post("/v1/import", async (c) => {
   const db = c.env.DB;
   const stage = (table: string) => `${table}__restore`;
   // Check the whole file before touching anything.
-  const plan: { table: string; all: string[]; columns: string[]; rows: Record<string, unknown>[] }[] = [];
+  const plan: { table: string; columns: string[]; rows: Record<string, unknown>[] }[] = [];
   for (const table of BACKUP_TABLES) {
     const rows = body.data[table];
     // An older export may lack a table added since; leave that table as it is.
     if (rows === undefined) continue;
     if (!Array.isArray(rows)) return c.json({ error: `"${table}" in the file is not a list.` }, 400);
     if ((rows as unknown[]).some((row) => !row || typeof row !== "object")) return c.json({ error: `"${table}" has a row that is not an object.` }, 400);
+    // These columns hold JSON. One that cannot be read would stop the app, and the next restore with it.
+    for (const [column, shape] of Object.entries(BACKUP_JSON[table] ?? {})) {
+      const bad = (rows as Record<string, unknown>[]).findIndex((row) => !shape(row[column], row));
+      if (bad >= 0) return c.json({ error: `"${table}" has a damaged ${column}, in row ${bad + 1}. Nothing was changed.` }, 400);
+    }
     const info = await db.prepare(`PRAGMA table_info(${table})`).all<{ name: string }>();
     const all = info.results.map((r) => r.name);
     const columns = [...new Set((rows as object[]).flatMap((row) => Object.keys(row)))];
     const unknown = columns.filter((col) => !all.includes(col));
     if (unknown.length) return c.json({ error: `"${table}" has columns this version does not know: ${unknown.join(", ")}.` }, 400);
-    plan.push({ table, all, columns, rows: rows as Record<string, unknown>[] });
+    plan.push({ table, columns, rows: rows as Record<string, unknown>[] });
   }
 
   // Step 1: copy the file into staging tables. The real tables are not touched, so a failure
@@ -1392,6 +1418,10 @@ app.post("/v1/import", async (c) => {
         db.prepare(`DROP TABLE IF EXISTS ${stage(table)}`),
         db.prepare(`CREATE TABLE ${stage(table)} AS SELECT * FROM ${table} WHERE 0`),
       ]);
+      if (!rows.length) {
+        counts[table] = 0;
+        continue;
+      }
       const insert = `INSERT INTO ${stage(table)} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`;
       for (let n = 0; n < rows.length; n += 80) {
         await db.batch(rows.slice(n, n + 80).map((row) => db.prepare(insert).bind(...columns.map((col) => row[col] ?? null))));
@@ -1401,9 +1431,10 @@ app.post("/v1/import", async (c) => {
     // Step 2: one transaction replaces every table from its staging copy. Either all of them
     // change or, if any row breaks a rule of the real table, none do.
     await db.batch(
-      plan.flatMap(({ table, all }) => [
+      plan.flatMap(({ table, columns }) => [
         db.prepare(`DELETE FROM ${table}`),
-        db.prepare(`INSERT INTO ${table} (${all.join(", ")}) SELECT ${all.join(", ")} FROM ${stage(table)}`),
+        // Only the columns in the file, so one added since the backup was made takes its default.
+        ...(columns.length ? [db.prepare(`INSERT INTO ${table} (${columns.join(", ")}) SELECT ${columns.join(", ")} FROM ${stage(table)}`)] : []),
       ]),
     );
   } catch (error) {

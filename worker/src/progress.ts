@@ -77,12 +77,16 @@ type TargetRow = { effective_from: string; kcal: number; protein_g: number; step
  * Monday, or the row on that Monday itself when the person set it (by hand or by starting maintenance)
  * and not an earlier run of the review. A Monday row with no source is from before sources
  * were recorded and is taken to be the review's. `rows` may be in any order.
+ *
+ * `from` is what an earlier run of the same review started from. That run writes over the row a
+ * person set for that Monday, so when nothing left is as recent, asking again starts from the same place.
  */
-export function currentTargets(rows: TargetRow[], nextMonday: string): TargetRow {
+export function currentTargets(rows: TargetRow[], nextMonday: string, from: TargetRow | null = null): TargetRow {
   const chosen = (t: TargetRow) => t.source === "hand" || t.source === "maintenance";
   const before = rows
     .filter((t) => t.effective_from < nextMonday || (t.effective_from === nextMonday && chosen(t)))
     .sort((a, b) => b.effective_from.localeCompare(a.effective_from));
+  if (from && (!before[0] || from.effective_from > before[0].effective_from)) return from;
   return before[0] ?? [...rows].sort((a, b) => a.effective_from.localeCompare(b.effective_from))[0] ?? { effective_from: nextMonday, ...FALLBACK_TARGETS };
 }
 
@@ -238,7 +242,10 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
   // review sets. That includes a change made by hand or by starting maintenance that begins
   // tomorrow, and leaves out the row an earlier run of this review wrote for that Monday.
   const rows = progress.targets as { effective_from: string; kcal: number; protein_g: number; steps: number }[];
-  const current = currentTargets(rows, addDays(monday, 7));
+  // `from` in a stored review is what that run started from.
+  const reviewOf = (week: string) => progress.reviews.find((r) => r.week_start === week) as { diet_break?: boolean; from?: TargetRow } | undefined;
+  const current = currentTargets(rows, addDays(monday, 7), reviewOf(monday)?.from ?? null);
+  const lastReview = reviewOf(addDays(monday, -7));
   const thisWeek = progress.stake.weeks.find((w) => w.week_start === monday);
 
   const reviewCfg = await Config.load(db);
@@ -279,7 +286,7 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
         benchmarks: progress.benchmarks.slice(0, 3),
         streak_days: progress.standing.streak,
         ...(progress.stake.owed_inr > 0 || thisWeek?.owed_inr ? { owed_this_week: money(thisWeek?.owed_inr ?? 0, person.currency), owed_unpaid_total: money(progress.stake.owed_inr, person.currency) } : {}),
-        previous_reviews: progress.reviews.slice(0, 2).map((r) => ({ week_start: r.week_start, verdict: r.verdict, change: r.change, diet_break: r.diet_break })),
+        previous_reviews: progress.reviews.filter((r) => r.week_start < monday).slice(0, 2).map((r) => ({ week_start: r.week_start, verdict: r.verdict, change: r.change, diet_break: r.diet_break })),
       },
       profileText(reviewCfg.get("profile", today), reviewCfg.get("goal", today), progress.maintenance, eveningTimes(reviewCfg, today), kitNow(reviewCfg, today), person),
       person,
@@ -294,14 +301,15 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
   // There is no deficit to take a break from once the person is maintaining, whatever the coach returned.
   if (progress.maintenance) review.diet_break = false;
   // Coming off a maintenance week, calories may return to the deficit in one step.
-  const leavingBreak = !progress.maintenance && progress.reviews[0]?.diet_break === true && !review.diet_break;
+  // Judged by last week's review: an earlier run of this one says nothing about the week just ended.
+  const leavingBreak = !progress.maintenance && lastReview?.diet_break === true && !review.diet_break;
   // Without a coach the targets stay exactly where the person set them.
-  if (hasCoach(env)) review.targets = clampTargets(current, review.targets, review.diet_break, leavingBreak, { sex: person.sex, weight_kg: weight });
+  if (hasCoach(env)) review.targets = clampTargets(current, review.targets, review.diet_break, leavingBreak, { sex: person.sex, weight_kg: weight }, lastReview?.from?.kcal ?? null);
   // Next week's targets are always written, changed or not, so rewriting the review
   // replaces what an earlier run set and never removes a row it did not create.
   const nextMonday = addDays(monday, 7);
   await db.batch([
-    db.prepare("INSERT INTO review (week_start, body) VALUES (?, ?) ON CONFLICT (week_start) DO UPDATE SET body = excluded.body, created_at = datetime('now')").bind(monday, JSON.stringify(auto ? { ...review, auto: true } : review)),
+    db.prepare("INSERT INTO review (week_start, body) VALUES (?, ?) ON CONFLICT (week_start) DO UPDATE SET body = excluded.body, created_at = datetime('now')").bind(monday, JSON.stringify({ ...review, from: { effective_from: current.effective_from, kcal: current.kcal, protein_g: current.protein_g, steps: current.steps }, ...(auto ? { auto: true } : {}) })),
     db
       .prepare(
         `INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason, source) VALUES (?, ?, ?, ?, ?, 'review')

@@ -15,6 +15,8 @@ export const FoodLogSchema = z.object({
     .string()
     .describe("One short sentence on the main assumption made, or an empty string if none"),
 });
+/** More than anyone eats in one message. */
+const MOST_ENTRIES = 30;
 export type FoodLog = z.infer<typeof FoodLogSchema>;
 
 export type FoodImage = {
@@ -39,6 +41,8 @@ They read the result on their phone straight after eating, so keep descriptions 
 export type Credentials = { apiKey?: string; authToken?: string; model: string };
 
 export class RefusedError extends Error {}
+/** The coach answered, but not with something the app can use. */
+export class UnreadableError extends Error {}
 
 export function makeClient(creds: Credentials): Anthropic {
   return creds.apiKey
@@ -95,7 +99,12 @@ export async function estimateFood(
     throw new RefusedError("The model declined to process this entry.");
   }
   if (!response.parsed_output) {
-    throw new Error(`No parsed output (stop_reason: ${response.stop_reason})`);
+    throw new UnreadableError(`No parsed output (stop_reason: ${response.stop_reason})`);
   }
-  return response.parsed_output;
+  // A slip by the model, or words in a photo meant to steer it, must not get past what a person may type.
+  const { entries, note } = response.parsed_output;
+  if (entries.length > MOST_ENTRIES || entries.some((e) => !(e.kcal >= 0 && e.kcal <= 5000) || !(e.protein_g >= 0 && e.protein_g <= 300) || !e.description.trim())) {
+    throw new UnreadableError("Food numbers out of range");
+  }
+  return { entries: entries.map((e) => ({ ...e, description: e.description.trim().slice(0, 120), quantity: e.quantity.trim().slice(0, 60) })), note: note.slice(0, 400) };
 }

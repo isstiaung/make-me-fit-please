@@ -257,6 +257,12 @@ describe("coach guardrails", () => {
     expect(clampTargets({ ...current, kcal: 1550 }, { kcal: 1300, protein_g: 150, steps: 8000 }, false).kcal).toBe(1500);
     expect(clampTargets(current, { kcal: 2600, protein_g: 150, steps: 8000 }, false).kcal).toBe(2100);
   });
+  it("never makes a maintenance week a cut for someone already eating a lot", () => {
+    const big = { ...current, kcal: 2900 };
+    expect(clampTargets(big, { kcal: 1500, protein_g: 150, steps: 8000 }, true).kcal).toBe(2900);
+    expect(clampTargets(big, { kcal: 3200, protein_g: 150, steps: 8000 }, true).kcal).toBe(3200);
+    expect(clampTargets(big, { kcal: 9000, protein_g: 150, steps: 8000 }, true).kcal).toBe(3500);
+  });
   it("lets a maintenance week go higher", () => {
     expect(clampTargets(current, { kcal: 2500, protein_g: 150, steps: 8000 }, true).kcal).toBe(2500);
   });

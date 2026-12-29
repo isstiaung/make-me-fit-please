@@ -139,8 +139,14 @@ async function saveStored(db: D1Database, w: Stored, next: WorkoutState, op: Op,
 }
 
 /** The id the phone gives a change, so one sent twice is made once. */
-const opId = (v: unknown): string | null => (typeof v === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v) ? v : null);
-const wasApplied = async (db: D1Database, id: string) => !!(await db.prepare("SELECT 1 AS x FROM applied_op WHERE id = ?").bind(id).first());
+export const opId = (v: unknown): string | null => (typeof v === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v) ? v : null);
+export const wasApplied = async (db: D1Database, id: string) => !!(await db.prepare("SELECT 1 AS x FROM applied_op WHERE id = ?").bind(id).first());
+/** Notes that a change was made, in the same batch as the change itself. */
+export const markApplied = (db: D1Database, id: string) => [
+  db.prepare("INSERT INTO applied_op (id) VALUES (?)").bind(id),
+  // A change is only ever sent again within a day or so.
+  db.prepare("DELETE FROM applied_op WHERE at < datetime('now', '-14 days')"),
+];
 
 /**
  * When something the phone is only now able to send happened. The phone says how many seconds
@@ -269,13 +275,7 @@ export function workoutRoutes(deps: Deps) {
     const withIds = { ...stored.state, exercises: stored.state.exercises.map((e) => (e.id ? e : { ...e, id: resolveId(e.name, null, customs) })) };
     const next = applyOp(withIds, op, (e: NewExercise) => kindFor(e, customs));
     if (typeof next === "string") return c.json({ error: next }, 400);
-    const mark = id
-      ? [
-          c.env.DB.prepare("INSERT INTO applied_op (id) VALUES (?)").bind(id),
-          // A change is only ever sent again within a day or so.
-          c.env.DB.prepare("DELETE FROM applied_op WHERE at < datetime('now', '-14 days')"),
-        ]
-      : [];
+    const mark = id ? markApplied(c.env.DB, id) : [];
     try {
       await saveStored(c.env.DB, stored, { ...next, exercises: next.exercises.map((e) => (e.id ? e : { ...e, id: resolveId(e.name, null, customs) })) }, op, mark);
     } catch (error) {
@@ -348,12 +348,16 @@ export function workoutRoutes(deps: Deps) {
     const today = deps.todayKey();
     if (isLocked(date, today)) return c.json({ error: LOCKED }, 409);
     if (date > today) return c.json({ error: "That day has not happened yet." }, 409);
-    const body = await c.req.json<{ key?: unknown }>().catch(() => null);
+    const body = await c.req.json<{ key?: unknown; id?: unknown }>().catch(() => null);
+    // The phone names the workout, so one asked for again after a lost answer is not a second one.
+    const named = opId(body?.id);
+    const made = async () => !!named && !!(await c.env.DB.prepare("SELECT 1 AS x FROM extra_workout WHERE id = ? AND date = ?").bind(named, date).first());
+    if (await made()) return c.json(await respond(c.env.DB, date, named, false));
     const cfg = await Config.load(c.env.DB);
     const routine = typeof body?.key === "string" ? sessionByKey(cfg.get("training", today), body.key) : null;
     if (body?.key != null && !routine) return c.json({ error: "No such routine." }, 404);
     const day = await deps.loadDay(c.env.DB, date);
-    const id = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+    const id = named ?? crypto.randomUUID().replace(/-/g, "").slice(0, 16);
     // A routine done as an extra is fitted to what the person has on that day, as the plan's sessions are.
     const now = kitNow(cfg, date);
     const exercises = routine ? fitExercises(sessionAt(routine, day.plan.round).exercises, now?.has ?? null, now ? await loadCustoms(c.env.DB) : undefined) : [];
@@ -361,7 +365,11 @@ export function workoutRoutes(deps: Deps) {
       "INSERT INTO extra_workout (id, date, routine_key, title, place, exercises, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
       .bind(id, date, routine?.key ?? null, routine?.title ?? "Workout", routine?.place ?? "anywhere", JSON.stringify(exercises), new Date().toISOString())
-      .run();
+      .run()
+      .catch(async (error) => {
+        // Both copies arrived at once: the other one made it.
+        if (!(await made())) throw error;
+      });
     return c.json(await respond(c.env.DB, date, id, false));
   });
 
