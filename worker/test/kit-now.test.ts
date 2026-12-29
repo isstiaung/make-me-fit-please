@@ -115,7 +115,7 @@ describe("saying what the person has right now", () => {
     expect(day.kit_now).toEqual({ has: [], until: "2027-01-03", text: "no equipment" });
     // A full day asks for the same number of sets as before.
     expect(day.session_progress).toEqual(before.session_progress);
-    // Each stand-in carries its library entry, so its photo and instructions show.
+    // Each stand-in carries its library entry, so its picture and instructions show.
     expect(day.brief.session.exercises[2]).toMatchObject({ id: "Bodyweight_Squat", target: "15-25 reps", sets: before.brief.session.exercises[2].sets });
 
     const ahead = (date: string) => day.plan.ahead.find((d: any) => d.date === date).exercises.map((e: any) => e.name);

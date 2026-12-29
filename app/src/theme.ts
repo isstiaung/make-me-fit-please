@@ -17,8 +17,8 @@ export const c = {
   accentMid: "#B5861E",
   /** Dims the screen behind a sheet. */
   scrim: "rgba(5, 6, 20, 0.6)",
-  /** Behind exercise photos, filling the sides of a photo narrower than its frame. */
-  plate: "#1A1F52",
+  /** Behind exercise pictures, filling the sides of one narrower than its frame. */
+  plate: "#000000",
   /** Text on marigold. */
   accentInk: "#2B1B00",
   /** Coral: misses, over target, errors. */

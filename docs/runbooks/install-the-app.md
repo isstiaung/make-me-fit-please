@@ -10,7 +10,7 @@ group: Start here
 
 ## What you need
 
-- An Android phone on Android 8 or newer. There is no iPhone app.
+- An Android phone on Android 8 or newer. There is no iPhone app to download, but you can [build one yourself](./build-for-iphone.md) on a Mac.
 - The server address and app key from [setup](./set-up-your-server.md).
 
 ## Steps

@@ -1,15 +1,40 @@
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { trainingAnalytics } from "../src/analytics";
 import { DEFAULT_KIT, DEFAULT_TRAINING } from "../src/config";
 import type { HistoryWorkout } from "../src/history";
 import { kitFlags } from "../src/settings";
 import { exerciseById, kindFor, LIBRARY_EXERCISES, resolveId } from "../src/library";
+import NAMES from "../src/exercise-names.json";
 import { recordEvents } from "../src/records";
 
 describe("the exercise library", () => {
   it("has unique ids and muscles from the list", () => {
     expect(new Set(LIBRARY_EXERCISES.map((e) => e.id)).size).toBe(LIBRARY_EXERCISES.length);
     expect(LIBRARY_EXERCISES.length).toBeGreaterThan(800);
+  });
+
+  it("says how to do every exercise, in three to five steps and one mistake to avoid", () => {
+    for (const e of LIBRARY_EXERCISES) {
+      expect(e.instructions.length, e.name).toBeGreaterThanOrEqual(3);
+      expect(e.instructions.length, e.name).toBeLessThanOrEqual(5);
+      expect(e.tip, e.name).toBeTruthy();
+    }
+  });
+
+  it("names a picture that is there, and carries none that nothing uses", () => {
+    const folder = join(__dirname, "../public/exercises");
+    const used = new Set(LIBRARY_EXERCISES.flatMap((e) => e.picture ?? []));
+    expect(readdirSync(folder).sort()).toEqual([...used].sort());
+    for (const e of LIBRARY_EXERCISES) {
+      expect(e.images, e.name).toBe(e.picture ? readdirSync(join(folder, e.picture)).length : 0);
+      if (e.shown) expect(e.picture, e.name).toBeTruthy();
+    }
+  });
+
+  it("knows every exercise the name list points at", () => {
+    for (const [name, id] of Object.entries(NAMES)) expect(exerciseById(id), name).not.toBeNull();
   });
 
   it("knows every exercise in the default plan", () => {

@@ -1,4 +1,4 @@
-// The workout, full screen, one exercise at a time: its photos and muscles, last time and today's
+// The workout, full screen, one exercise at a time: its pictures and muscles, last time and today's
 // aim, then one set at a time with big steppers for the numbers, a timer for the set, and the
 // rest countdown before the next. A list view shows every exercise to jump to, reorder, swap or
 // remove; anything can be changed while the workout runs.
@@ -8,7 +8,7 @@ import { Alert, Animated, Modal, ScrollView, StyleSheet, Text, TextInput, Vibrat
 import { api, type LibraryExercise, type LiveWorkout, type Muscle, type PastSet, type SetType, type WorkoutExercise } from "./api";
 import { describeSet } from "./chart";
 import { fromKey } from "./dates";
-import { BodyMap, ExercisePhotos, levelsFrom, MuscleChips } from "./ExerciseBits";
+import { BodyMap, ExercisePicture, HowTo, levelsFrom, MuscleChips } from "./ExerciseBits";
 import { useLibrary } from "./exerciseLibrary";
 import { ExercisePicker } from "./ExercisePicker";
 import { clock, useSecondsSince } from "./clock";
@@ -404,7 +404,7 @@ function Focus(props: {
 
   return (
     <ScrollView contentContainerStyle={s.focus} keyboardShouldPersistTaps="handled">
-      <ExercisePhotos id={e.info?.id ?? null} images={e.info?.images ?? 0} height={170} />
+      <ExercisePicture exercise={e.info} height={170} />
 
       <View style={s.nameRow}>
         <View style={s.flex}>
@@ -441,12 +441,7 @@ function Focus(props: {
           <Text style={s.howToTitle}>{howTo ? "Hide how to" : "How to do it"}</Text>
         </Tap>
       )}
-      {howTo &&
-        entry?.instructions.map((line, n) => (
-          <Text key={n} style={s.howToLine}>
-            {n + 1}. {line}
-          </Text>
-        ))}
+      {howTo && entry && <HowTo steps={entry.instructions} tip={entry.tip} style={s.howToLine} />}
 
       <View style={s.table}>
         <View style={s.tableHead}>

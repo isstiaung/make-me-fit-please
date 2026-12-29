@@ -11,7 +11,7 @@
   "observability": { "enabled": true },
   // The app uses the workers.dev address, and adding a domain turns that off unless this is true.
   "workers_dev": true,
-  // Exercise photos (public domain), served as plain files at /exercises/<id>/<n>.jpg.
+  // Exercise pictures (public domain), served as plain files at /exercises/<picture>/<n>.webp.
   "assets": { "directory": "./public" },
   // Every half hour. The code works out when it is night where the person lives (src/clock.ts).
   "triggers": { "crons": ["5,35 * * * *"] },

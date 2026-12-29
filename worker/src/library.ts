@@ -1,7 +1,8 @@
 // The exercise library: every exercise with what it needs, the muscles it works, how to do it
-// and its photos. Built from free-exercise-db (public domain) into library.json; the photos are
-// served as static files at /exercises/<id>/<n>.jpg. Names logged elsewhere (the Hevy import,
-// older sessions here) are matched to library entries through exercise-names.json.
+// and its picture. The instructions in library.json were written for this app. The pictures are
+// served as static files at /exercises/<picture>/<n>.webp; several exercises can share one. Names
+// logged elsewhere (the Hevy import, older sessions here) are matched to library entries through
+// exercise-names.json. THIRD-PARTY.md says where the names and the pictures come from.
 //
 import LIBRARY from "./library.json";
 import NAMES from "./exercise-names.json";
@@ -49,8 +50,14 @@ export type LibraryExercise = {
   level: string;
   mechanic: "compound" | "isolation" | null;
   instructions: string[];
-  /** How many photos are served for it: 0, or 2 (start and end position). */
+  /** The mistake people make most, and what to do instead. */
+  tip?: string;
+  /** The picture's folder, or null when there is none that shows this movement. */
+  picture: string | null;
+  /** How many pictures are served for it: 0, 1 (a hold) or 2 (start and end position). */
   images: number;
+  /** What is different in the picture, when it shows a close match: "Shown with a barbell." */
+  shown?: string;
   /** True for one the person added themselves. */
   custom?: boolean;
 };
@@ -126,6 +133,7 @@ export async function loadCustoms(db: D1Database): Promise<Customs> {
         level: "beginner",
         mechanic: null,
         instructions: [],
+        picture: null,
         images: 0,
         custom: true,
       },

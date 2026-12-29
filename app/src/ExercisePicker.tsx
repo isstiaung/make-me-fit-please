@@ -74,7 +74,7 @@ export function ExerciseList({ place = "home", onPick, header, initialMuscle = n
         const missing = lib.kit ? missingAt(item, lib.kit, place) : [];
         return (
           <Tap style={p.row} onPress={() => onPick(item)} accessibilityRole="button" accessibilityLabel={`${item.name}, ${musclesLine(item)}`}>
-            <ExerciseThumb id={item.id} images={item.images} />
+            <ExerciseThumb exercise={item} />
             <View style={p.flex}>
               <Text style={p.name} numberOfLines={2}>
                 {item.name}

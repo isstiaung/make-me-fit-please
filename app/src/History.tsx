@@ -4,7 +4,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { ScrollView, SectionList, StyleSheet, Text, View } from "react-native";
 import { api, type ExerciseSeries, type WorkoutSummary } from "./api";
 import { describeMeasure, describeSet, plot } from "./chart";
-import { BodyMap, ExercisePhotos, MuscleChips } from "./ExerciseBits";
+import { BodyMap, ExercisePicture, HowTo, MuscleChips, musclesOf } from "./ExerciseBits";
 import { EQUIPMENT_NAME, KIND_NAME, useLibrary } from "./exerciseLibrary";
 import { ExerciseList } from "./ExercisePicker";
 import { fromKey } from "./dates";
@@ -152,7 +152,7 @@ function Stat({ value, label }: { value: string; label: string }) {
   );
 }
 
-/** The exercise library: search and filter every exercise, and open one for its photos, muscles and history. */
+/** The exercise library: search and filter every exercise, and open one for its pictures, muscles and history. */
 export function ExercisesScreen({ onBack, openExercise }: Pick<Nav, "onBack" | "openExercise">) {
   return (
     <View style={s.flex}>
@@ -237,9 +237,9 @@ export function ExerciseScreen({ exercise, id, onBack, openWorkout }: { exercise
       </Header>
       {entry && (
         <View style={s.card}>
-          <ExercisePhotos id={entry.id} images={entry.images} height={230} />
+          <ExercisePicture exercise={entry} height={230} map={false} />
           <MuscleChips primary={entry.primary} secondary={entry.secondary} />
-          <BodyMap levels={Object.fromEntries([...entry.secondary.map((m) => [m, 1]), ...entry.primary.map((m) => [m, 3])])} scale={0.5} />
+          <BodyMap levels={musclesOf(entry)} scale={0.5} />
           <Text style={s.dim}>
             {KIND_NAME[entry.kind]}
             {entry.equipment.length ? `. Needs ${entry.equipment.map((e) => EQUIPMENT_NAME[e].toLowerCase()).join(", ")}` : ". Needs nothing"}
@@ -251,12 +251,7 @@ export function ExerciseScreen({ exercise, id, onBack, openWorkout }: { exercise
               <Icon name={howTo ? "chevron-up" : "chevron-down"} size={20} color={c.dim} />
             </Tap>
           )}
-          {howTo &&
-            entry.instructions.map((line, n) => (
-              <Text key={n} style={s.body}>
-                {n + 1}. {line}
-              </Text>
-            ))}
+          {howTo && <HowTo steps={entry.instructions} tip={entry.tip} style={s.body} />}
         </View>
       )}
       {data && !points.length && <Text style={s.body}>You haven't done this one yet. Add it to a workout or a routine and it will show here.</Text>}

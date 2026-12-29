@@ -17,6 +17,7 @@ Short guides for running your own Make Me Fit Please. All commands run in the `w
 | 11 | [Import from Hevy](./import-from-hevy.md) | Extras | Bring in past workouts and routines |
 | 12 | [Use your own domain](./use-your-own-domain.md) | Extras | Give your server a nicer address |
 | 13 | [Delete everything](./delete-everything.md) | Looking after it | Take your server and data down for good |
+| 14 | [Build it for an iPhone](./build-for-iphone.md) | Extras | Make your own iPhone version from the code, and what will not work in it |
 
 ## Keeping these right
 

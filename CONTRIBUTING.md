@@ -4,7 +4,8 @@ Pull requests are welcome: fixes, more starter plans, more foods, support for mo
 watches. For anything bigger than a fix, open an issue first and say what you want to change. It
 saves you building something that doesn't fit.
 
-An iPhone version isn't planned, but a contribution would be welcome.
+There is no iPhone version to download. You can [build one yourself](docs/runbooks/build-for-iphone.md), without
+reminders or watch data for now. Help with those parts is welcome.
 
 ## Getting it running
 

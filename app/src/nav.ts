@@ -10,7 +10,7 @@ export type Tab = "home" | "train" | "eat" | "progress" | "you";
  * workouts   every past workout; opens over a tab
  * exercises  every exercise on record; opens over a tab
  * workout    one workout, set by set; returns to whatever opened it
- * exercise   one exercise: photos, muscles, how to, and its history; returns to whatever opened it
+ * exercise   one exercise: pictures, muscles, how to, and its history; returns to whatever opened it
  * player     the workout being done, full screen; closing it minimises it to a bar over the tabs
  * routine    one routine to edit, or a new one (key null); returns to whatever opened it
  * analytics  sets per muscle and weekly training; opens over a tab
