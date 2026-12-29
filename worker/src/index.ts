@@ -313,7 +313,7 @@ app.get("/r/:token", async (c) => {
   const setsBy = new Map((sets.results as { date: string; n: number }[]).map((r) => [r.date, r.n]));
   const targetRows = targets.results as { effective_from: string; protein_g: number }[];
   const targetFor = (d: string) =>
-    [...targetRows].reverse().find((t) => t.effective_from <= d)?.protein_g ?? targetRows[0]?.protein_g ?? 120;
+    [...targetRows].reverse().find((t) => t.effective_from <= d)?.protein_g ?? targetRows[0]?.protein_g ?? FALLBACK_TARGETS.protein_g;
 
   const list: PageDay[] = [];
   for (let d = today; d >= from; d = addDays(d, -1)) {
