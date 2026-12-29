@@ -33,6 +33,44 @@ describe("the exercise library", () => {
     }
   });
 
+  /** docs/exercises-without-a-picture.md is written from the library: `npx vitest run library -u` in `worker` brings it up to date. */
+  it("lists the exercises that still need a picture", async () => {
+    const missing = LIBRARY_EXERCISES.filter((e) => !e.picture);
+    const groups = [...new Set(missing.map((e) => e.category))].sort();
+    const section = (g: string) => {
+      const names = missing.filter((e) => e.category === g).map((e) => e.name);
+      return `## ${g[0].toUpperCase()}${g.slice(1)} (${names.length})\n\n${names.map((name) => `- ${name}`).join("\n")}\n`;
+    };
+    const page = `# Exercises without a picture
+
+${missing.length} of ${LIBRARY_EXERCISES.length.toLocaleString("en-GB")} exercises have no picture yet. The app shows their muscles on a body map instead.
+
+Want to help? [CONTRIBUTING.md](../CONTRIBUTING.md#exercise-pictures) says which pictures can be used and how to add
+one. Do not edit this list by hand: a test writes it from the library.
+
+${groups.map(section).join("\n")}`;
+    await expect(page).toMatchFileSnapshot("../../docs/exercises-without-a-picture.md");
+  });
+
+  /** The app says what a place lacks from this list, so an exercise must ask for what its own name says. */
+  it("lists the equipment an exercise's name mentions", () => {
+    const named: [RegExp, string][] = [
+      [/\bbands?\b/i, "band"],
+      [/\bdumbbells?\b/i, "dumbbell"],
+      [/\bkettlebells?\b/i, "kettlebell"],
+      [/\bbarbell\b/i, "barbell"],
+      [/\bcable\b/i, "cable"],
+      [/\bsmith\b/i, "machine"],
+      [/\bball\b/i, "ball"],
+      [/\bchains?\b/i, "other"],
+    ];
+    // The IT band is part of the leg.
+    const wrong = LIBRARY_EXERCISES.filter((e) => !e.name.startsWith("IT Band")).flatMap((e) =>
+      named.filter(([word, kit]) => word.test(e.name) && !(e.equipment as string[]).includes(kit)).map(([, kit]) => `${e.name}: ${kit}`),
+    );
+    expect(wrong).toEqual([]);
+  });
+
   it("knows every exercise the name list points at", () => {
     for (const [name, id] of Object.entries(NAMES)) expect(exerciseById(id), name).not.toBeNull();
   });

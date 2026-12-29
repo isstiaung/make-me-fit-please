@@ -37,6 +37,19 @@ Then open **Make Me Fit** on the emulator. `10.0.2.2` is how the emulator reache
 - **Guides match.** If a button, message or command changed, its page in `docs/runbooks` does too.
 - **Comments say why, not what.**
 
+## Exercise pictures
+
+[These exercises](docs/exercises-without-a-picture.md) still need a picture. To add one:
+
+1. **Use only a picture you made, or one that is CC0** (free for anyone to use). Say in the pull request where it
+   comes from. A picture found on the web or in another app is not fine, even if you redraw it closely.
+2. **Make two WebP files of the same size,** `0.webp` for the start and `1.webp` for the end, on a black background
+   and no more than 640 pixels on the longest side. A hold needs only `0.webp`.
+3. **Put them in a new folder** in `worker/public/exercises`, named after the exercise, like `cable-crunch`.
+4. **Point to them in `worker/src/library.json`:** set `picture` to the folder's name and `images` to 1 or 2.
+5. **Bring the list up to date:** run `npx vitest run library -u` in `worker`.
+6. **Add a line to [THIRD-PARTY.md](THIRD-PARTY.md)** if somebody else made the picture.
+
 ## Ground rules
 
 - **One person per server.** No accounts, and no central service.

@@ -1,0 +1,362 @@
+# Exercises without a picture
+
+335 of 1,098 exercises have no picture yet. The app shows their muscles on a body map instead.
+
+Want to help? [CONTRIBUTING.md](../CONTRIBUTING.md#exercise-pictures) says which pictures can be used and how to add
+one. Do not edit this list by hand: a test writes it from the library.
+
+## Cardio (10)
+
+- Aqua Jogging
+- Kickboard Swimming
+- Prowler Sprint
+- Recumbent Bike
+- Skating
+- Swimming, Backstroke
+- Swimming, Breaststroke
+- Swimming, Butterfly
+- Swimming, Freestyle
+- Trail Running/Walking
+
+## Olympic weightlifting (14)
+
+- Clean and Jerk
+- Clean Pull
+- Heaving Snatch Balance
+- Jerk Balance
+- Jerk Dip Squat
+- Kneeling Jump Squat
+- Muscle Snatch
+- Power Snatch from Blocks
+- Push Press (Behind the Neck)
+- Rack Delivery
+- Snatch Balance
+- Split Clean
+- Split Jerk
+- Split Snatch
+
+## Plyometrics (45)
+
+- Backward Medicine Ball Throw
+- Bench Jump
+- Bench Sprint
+- Box Skip
+- Carioca Quick Step
+- Catch and Overhead Throw
+- Chest Push from 3 point stance
+- Chest Push with Run Release
+- Depth Jump Leap
+- Double Leg Butt Kick
+- Drop Push
+- Dumbbell Seated Box Jump
+- Fast Skipping
+- Front Cone Hops (or hurdle hops)
+- Heavy Bag Thrust
+- Hurdle Hops
+- Incline Push-Up Depth Jump
+- Isometric Chest Squeezes
+- Kneeling Arm Drill
+- Lateral Box Jump
+- Lateral Cone Hops
+- Linear 3-Part Start Technique
+- Linear Acceleration Wall Drill
+- Linear Depth Jump
+- Medicine Ball Full Twist
+- Medicine Ball Scoop Throw
+- Moving Claw Series
+- Quick Leap
+- Side Hop-Sprint
+- Side Medicine Ball Throw
+- Side Standing Long Jump
+- Side to Side Box Shuffle
+- Single Leg Butt Kick
+- Single Leg Push-off
+- Single-Cone Sprint Drill
+- Single-Leg Hop Progression
+- Single-Leg Lateral Hop
+- Single-Leg Stride Jump
+- Sledgehammer Swings
+- Standing Two-Arm Overhead Throw
+- Star Jump
+- Stride Jump Crossover
+- Supine Chest Throw
+- Supine One-Arm Overhead Throw
+- Supine Two-Arm Overhead Throw
+
+## Powerlifting (2)
+
+- Kneeling Squat
+- Seated Good Mornings
+
+## Strength (167)
+
+- Alternating Deltoid Raise
+- Anti-Gravity Press
+- Around The Worlds
+- Balance Board
+- Band Hip Adductions
+- Band Pallof Press
+- Barbell Ab Rollout
+- Barbell Guillotine Bench Press
+- Barbell Hack Squat
+- Barbell Incline Shoulder Raise
+- Barbell Rear Delt Row
+- Barbell Rollout from Bench
+- Barbell Shrug Behind The Back
+- Bent Press
+- Bent-Arm Barbell Pullover
+- Bodyweight Flyes
+- Bodyweight Mid Row
+- Bosu Ball Cable Crunch With Side Bends
+- Bottoms Up
+- Bottoms-Up Clean From The Hang Position
+- Bradford/Rocky Presses
+- Butt-Ups
+- Cable Hip Adduction
+- Cable Incline Pushdown
+- Cable Incline Triceps Extension
+- Cable Iron Cross
+- Cable Judo Flip
+- Cable Rear Delt Fly
+- Cable Rope Rear-Delt Rows
+- Cable Russian Twists
+- Cable Seated Crunch
+- Cable Shrugs
+- Calf-Machine Shoulder Shrug
+- Car Drivers
+- Clean and Press
+- Clock Push-Up
+- Cocoons
+- Cross Over (With Bands)
+- Cuban Press
+- Decline Close-Grip Bench To Skull Crusher
+- Decline Oblique Crunch
+- Decline Sit-Up
+- Donkey Calf Raises
+- Downward Facing Balance
+- Drag Curl
+- Dumbbell Incline Shoulder Raise
+- Dumbbell Lying Pronation
+- Dumbbell Lying Supination
+- Dumbbell Raise
+- Elbow to Knee
+- Extended Range One-Arm Kettlebell Floor Press
+- External Rotation
+- Finger Curls
+- Flat Bench Leg Pull-In
+- Flutter Kicks
+- Frog Sit-Ups
+- Front Raise And Pullover
+- Full Range-Of-Motion Lat Pulldown
+- Gironda Sternum Chins
+- Gorilla Chin/Crunch
+- High Cable Curls
+- High Plank Opposite Limb Raise
+- Hip Flexion with Band
+- Incline Inner Biceps Curl
+- Iron Cross
+- Isometric Neck Exercise (Front And Back)
+- Isometric Neck Exercise (Sides)
+- Isometric Wipers
+- Jefferson Squats
+- JM Press
+- Kettlebell Figure 8
+- Kettlebell Halo
+- Kettlebell Halo with Overhead Extension
+- Kettlebell Pass Between The Legs
+- Kettlebell Pirate Ships
+- Kettlebell Sumo High Pull
+- Kettlebell Turkish Get-Up (Lunge style)
+- Kettlebell Turkish Get-Up (Squat style)
+- Kneeling Cable Crunch With Alternating Oblique Twists
+- Kneeling Cable Triceps Extension
+- Kneeling Kettlebell Swing and Snatch
+- Kneeling Wood Chop
+- Landmine Linear Jammer
+- Leg Pull-In
+- Leg-Over Floor Press
+- Leverage Decline Chest Press
+- London Bridges
+- Low Pulley Row To Neck
+- Lunge Pass Through
+- Lying Cable Curl
+- Lying Close-Grip Bar Curl On High Pulley
+- Lying Close-Grip Barbell Triceps Press To Chin
+- Lying High Bench Barbell Curl
+- Lying One-Arm Lateral Raise
+- Lying Supine Dumbbell Curl
+- Middle Back Shrug
+- Neck Press
+- Negative Pull-Up
+- Oblique Crunches
+- One-Arm High-Pulley Cable Side Bends
+- One-Arm Incline Lateral Raise
+- One-Arm Kettlebell Clean and Jerk
+- One-Arm Kettlebell Military Press To The Side
+- One-Arm Kettlebell Para Press
+- One-Arm Kettlebell Split Jerk
+- One-Arm Kettlebell Split Snatch
+- One-Arm Open Palm Kettlebell Clean
+- One-Arm Side Deadlift
+- Open Palm Kettlebell Clean
+- Otis-Up
+- Overhead Cable Curl
+- Pallof Press
+- Pallof Press With Rotation
+- Plank Pull-Through
+- Plank Reach
+- Plyo Kettlebell Pushups
+- Power Partials
+- Press Sit-Up
+- Push Up to Side Plank
+- Reverse Flyes With External Rotation
+- Rocking Standing Calf Raise
+- Rope Climb
+- Seated Barbell Twist
+- Seated Dumbbell Inner Biceps Curl
+- Seated Head Harness Neck Resistance
+- See-Saw Press (Alternating Side Press)
+- Side Jackknife
+- Side Laterals to Front Raise
+- Side To Side Chins
+- Side-to-Side Kettlebell Swing
+- Single-Arm Push-Up
+- Single-Leg High Box Squat
+- Sled Overhead Backward Walk
+- Sled Reverse Flye
+- Sled Row
+- Smith Incline Shoulder Raise
+- Smith Machine Behind the Back Shrug
+- Smith Machine Hip Raise
+- Smith Machine Leg Press
+- Snatch Pull
+- Spell Caster
+- Spider Crawl
+- Squat Jerk
+- Squat with Plate Movers
+- Standing Barbell Press Behind Neck
+- Standing Bradford Press
+- Standing Cable Lift
+- Standing Dumbbell Straight-Arm Front Delt Raise Above Head
+- Standing Front Barbell Raise Over Head
+- Standing Inner-Biceps Curl
+- Standing Olympic Plate Hand Squeeze
+- Standing Palms-Up Barbell Behind The Back Wrist Curl
+- Standing Rope Crunch
+- Straight Raises on Incline Bench
+- Suspended Fallout
+- Svend Press
+- Table Inverted Row
+- Tate Press
+- Tyson Push-Up
+- Weighted Ball Hyperextension
+- Weighted Ball Side Bend
+- Weighted Hollow Around the World
+- Weighted Hollow Crunch
+- Weighted Sit-Ups (With Bands)
+- Wide-Grip Pulldown Behind The Neck
+- Wide-Grip Rear Pull-Up
+- Wrist Rotations with Straight Bar
+
+## Stretching (82)
+
+- 90/90 Hamstring
+- Adductor
+- Adductor/Groin
+- All Fours Quad Stretch
+- Anterior Tibialis-SMR
+- Behind Head Chest Stretch
+- Brachialis-SMR
+- Calves-SMR
+- Chair Leg Extended Stretch
+- Chair Lower Back Stretch
+- Chair Upper Body Stretch
+- Chest Stretch on Stability Ball
+- Chin To Chest Stretch
+- Crossover Reverse Lunge
+- Dynamic Back Stretch
+- Elbow Circles
+- Elbows Back
+- Foot-SMR
+- Groiners
+- Hamstring Stretch
+- Hamstring-SMR
+- Hip Circles (prone)
+- Hug A Ball
+- Iliotibial Tract-SMR
+- Intermediate Groin Stretch
+- Intermediate Hip Flexor and Quad Stretch
+- Iron Crosses (stretch)
+- IT Band and Glute Stretch
+- Knee Circles
+- Kneeling Forearm Stretch
+- Latissimus Dorsi-SMR
+- Leg-Up Hamstring Stretch
+- Looking At Ceiling
+- Lower Back Curl
+- Lower Back-SMR
+- Lying Glute
+- Lying Hamstring
+- Lying Prone Quadriceps
+- Middle Back Stretch
+- Neck-SMR
+- On Your Side Quad Stretch
+- On-Your-Back Quad Stretch
+- One Arm Against Wall
+- One Half Locust
+- One Handed Hang
+- Overhead Lat
+- Overhead Stretch
+- Peroneals Stretch
+- Peroneals-SMR
+- Piriformis-SMR
+- Posterior Tibialis Stretch
+- Pyramid
+- Quad Stretch
+- Rocking Frog Stretch
+- Runner's Stretch
+- Seated Biceps
+- Seated Calf Stretch
+- Seated Front Deltoid
+- Seated Glute
+- Seated Overhead Stretch
+- Shoulder Circles
+- Shoulder Raise
+- Side Lying Groin Stretch
+- Side Wrist Pull
+- Side-Lying Floor Stretch
+- Spinal Stretch
+- Standing Biceps Stretch
+- Standing Elevated Quad Stretch
+- Standing Hip Circles
+- Standing Hip Flexors
+- Standing Pelvic Tilt
+- Standing Soleus And Achilles Stretch
+- Standing Toe Touches
+- Stomach Vacuum
+- The Straddle
+- Torso Rotation
+- Tricep Side Stretch
+- Upper Back Stretch
+- Upper Back-Leg Grab
+- Upward Stretch
+- World's Greatest Stretch
+- Wrist Circles
+
+## Strongman (15)
+
+- Atlas Stone Trainer
+- Atlas Stones
+- Backward Drag
+- Circus Bell
+- Conan's Wheel
+- Crucifix
+- Forward Drag with Press
+- Keg Load
+- Log Lift
+- Power Stairs
+- Sandbag Load
+- Sled Drag (Harness)
+- Sled Push
+- Tire Flip
+- Yoke Walk
