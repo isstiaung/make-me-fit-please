@@ -8,6 +8,7 @@ import { aimFor, type Aim } from "./progression";
 import { distance, load as loadWords } from "./units";
 import { recordEvents } from "./records";
 import { isLocked, validDate } from "./status";
+import { addDays } from "./streak";
 import type { SessionExercise, SetType } from "./workouts";
 
 export { keyOf };
@@ -50,7 +51,7 @@ type SetDbRow = {
 const SET_COLUMNS = "exercise_idx, set_idx, exercise_name, exercise_id, set_type, reps, weight_kg, seconds, distance_m, took_seconds";
 type PackedSet = [number, number, string, string | null, SetType | null, number | null, number | null, number | null, number | null, number | null];
 /** Every set of a workout as one row, so years of sets are quick to read: a row each took most of the request. */
-const packedSets = (table: string, owner: string) => `SELECT ${owner} AS owner, json_group_array(json_array(${SET_COLUMNS})) AS sets FROM ${table} GROUP BY ${owner} ORDER BY ${owner}`;
+const packedSets = (table: string, owner: string, where: string) => `SELECT ${owner} AS owner, json_group_array(json_array(${SET_COLUMNS})) AS sets FROM ${table} WHERE ${where} GROUP BY ${owner} ORDER BY ${owner}`;
 const unpack = (sets: string): SetDbRow[] =>
   (JSON.parse(sets) as PackedSet[]).map(([exercise_idx, set_idx, exercise_name, exercise_id, set_type, reps, weight_kg, seconds, distance_m, took_seconds]) => ({
     exercise_idx, set_idx, exercise_name, exercise_id, set_type, reps, weight_kg, seconds, distance_m, took_seconds,
@@ -77,17 +78,17 @@ function groupSets(rows: SetDbRow[]): HistoryExercise[] {
   return [...byIdx.values()];
 }
 
-/** Every workout on record with its sets, oldest first. */
-export async function loadWorkouts(db: D1Database): Promise<HistoryWorkout[]> {
+/** Every workout on record with its sets, oldest first. `since` leaves out those before that date. */
+export async function loadWorkouts(db: D1Database, since = ""): Promise<HistoryWorkout[]> {
   const [hevy, sets, briefs, activities, extras, extraSets, days] = await db.batch([
     // The import has no time of day, so two workouts on one date keep the order they were stored in.
-    db.prepare("SELECT id, date, title, exercises FROM hevy_workout ORDER BY date, rowid"),
-    db.prepare(packedSets("session_set", "date")),
-    db.prepare("SELECT date, json_extract(body, '$.session.title') AS title FROM brief"),
-    db.prepare("SELECT id, date, title, minutes, distance_m FROM activity ORDER BY started_at"),
-    db.prepare("SELECT id, date, title, started_at, finished_at FROM extra_workout ORDER BY date, created_at"),
-    db.prepare(packedSets("extra_set", "workout_id")),
-    db.prepare("SELECT date, session_started_at, session_finished_at FROM day WHERE session_started_at IS NOT NULL"),
+    db.prepare("SELECT id, date, title, exercises FROM hevy_workout WHERE date >= ? ORDER BY date, rowid").bind(since),
+    db.prepare(packedSets("session_set", "date", "date >= ?")).bind(since),
+    db.prepare("SELECT date, json_extract(body, '$.session.title') AS title FROM brief WHERE date >= ?").bind(since),
+    db.prepare("SELECT id, date, title, minutes, distance_m FROM activity WHERE date >= ? ORDER BY started_at").bind(since),
+    db.prepare("SELECT id, date, title, started_at, finished_at FROM extra_workout WHERE date >= ? ORDER BY date, created_at").bind(since),
+    db.prepare(packedSets("extra_set", "workout_id", "workout_id IN (SELECT id FROM extra_workout WHERE date >= ?)")).bind(since),
+    db.prepare("SELECT date, session_started_at, session_finished_at FROM day WHERE session_started_at IS NOT NULL AND date >= ?").bind(since),
   ]);
   const out: HistoryWorkout[] = [];
   for (const a of activities.results as { id: string; date: string; title: string; minutes: number; distance_m: number | null }[]) {
@@ -161,6 +162,16 @@ export function lastTimes(workouts: HistoryWorkout[], exercises: Pick<SessionExe
     }
   }
   return wanted.map((key) => found.get(key) ?? null);
+}
+
+/**
+ * The same, read from the database. A workout asks for it at every set, and nearly every exercise was
+ * done in the last two months, so the years before are read only when one is missing.
+ */
+export async function lastDone(db: D1Database, exercises: Pick<SessionExercise, "name" | "id">[], date: string, skipId: string, customs?: Customs) {
+  if (!exercises.length) return [];
+  const recent = lastTimes(await loadWorkouts(db, addDays(date, -60)), exercises, date, skipId, customs);
+  return recent.every(Boolean) ? recent : lastTimes(await loadWorkouts(db), exercises, date, skipId, customs);
 }
 
 /**

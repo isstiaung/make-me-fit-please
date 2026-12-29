@@ -7,7 +7,7 @@ import { plannedSets, type Brief } from "./brief";
 import { Config, type Asked, kitNow, kitOn, type PlannedExercise, type PlannedSession, type Training } from "./config";
 import { fitExercises } from "./swaps";
 import { fetchHevyRoutines, routineFromHevy } from "./hevy";
-import { aimsFrom, lastTimes, loadWorkouts } from "./history";
+import { aimsFrom, lastDone, loadWorkouts } from "./history";
 import {
   EQUIPMENT,
   exerciseById,
@@ -170,7 +170,7 @@ async function view(db: D1Database, w: Stored, day: DayView, today: string, cust
     const id = resolveId(e.name, e.id, customs);
     return { ...e, id, kind: kindFor(e, customs), info: infoOf(exerciseById(id, customs)) };
   });
-  const previous = lastTimes(await loadWorkouts(db), exercises, w.date, w.wid === "plan" ? `app:${w.date}` : `extra:${w.wid}`, customs);
+  const previous = await lastDone(db, exercises, w.date, w.wid === "plan" ? `app:${w.date}` : `extra:${w.wid}`, customs);
   const aims = aimsFrom(exercises, previous);
   const routine = w.routine_key ? sessionByKey(cfg.get("training", today), w.routine_key) : null;
   const locked = isLocked(w.date, today);
