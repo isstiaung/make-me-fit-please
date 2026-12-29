@@ -151,17 +151,13 @@ async function loadProgress(db: D1Database, today: string) {
 }
 
 /**
- * The Monday of the week a review written now is for. On a Monday, if last week was never
- * reviewed, it is last week's: it was simply written after midnight, and its targets start
- * today, not a week from now. The same when last week's wrote itself: asking for one on Monday
- * replaces it, with the waist and photos the person has since added.
+ * The Monday of the week a review written now is for. On a Monday it is always last week's: the
+ * new week has nothing in it yet, and the targets start today, not a week from now. However
+ * often it is asked for, it is written over with whatever the person has since added.
  */
-async function reviewWeek(db: D1Database, today: string): Promise<string> {
+function reviewWeek(today: string): string {
   const thisMonday = weekStart(today);
-  if (today !== thisMonday) return thisMonday;
-  const lastMonday = addDays(thisMonday, -7);
-  const last = await db.prepare("SELECT body FROM review WHERE week_start = ?").bind(lastMonday).first<{ body: string }>();
-  return last && !(JSON.parse(last.body) as { auto?: boolean }).auto ? thisMonday : lastMonday;
+  return today === thisMonday ? addDays(thisMonday, -7) : thisMonday;
 }
 
 type Failure = { error: string; status: 422 | 429 | 502 | 503 };
@@ -173,7 +169,7 @@ type Failure = { error: string; status: 422 | 429 | 502 | 503 };
 export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promise<Failure | null> {
   const db = env.DB;
   const today = deps.todayKey();
-  const monday = await reviewWeek(db, today);
+  const monday = reviewWeek(today);
   const from = addDays(today, -20);
   const progress = await loadProgress(db, today);
   const programStart = (await Config.load(db)).get("program", today).start;
@@ -302,9 +298,12 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
   if (progress.maintenance) review.diet_break = false;
   // Coming off a maintenance week, calories may return to the deficit in one step.
   // Judged by last week's review: an earlier run of this one says nothing about the week just ended.
+  // Two or more in a row count as one break: the way back is to where calories were before the first.
+  let beforeBreak: number | null = null;
+  for (let week = addDays(monday, -7); reviewOf(week)?.diet_break; week = addDays(week, -7)) beforeBreak = reviewOf(week)?.from?.kcal ?? null;
   const leavingBreak = !progress.maintenance && lastReview?.diet_break === true && !review.diet_break;
   // Without a coach the targets stay exactly where the person set them.
-  if (hasCoach(env)) review.targets = clampTargets(current, review.targets, review.diet_break, leavingBreak, { sex: person.sex, weight_kg: weight }, lastReview?.from?.kcal ?? null);
+  if (hasCoach(env)) review.targets = clampTargets(current, review.targets, review.diet_break, leavingBreak, { sex: person.sex, weight_kg: weight }, beforeBreak);
   // Next week's targets are always written, changed or not, so rewriting the review
   // replaces what an earlier run set and never removes a row it did not create.
   const nextMonday = addDays(monday, 7);
@@ -330,9 +329,7 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
 export async function reviewIfMissing(env: Env, deps: Deps): Promise<string> {
   const db = env.DB;
   const today = deps.todayKey();
-  const monday = await reviewWeek(db, today);
-  // On a Monday whose last week is reviewed, the week in question has only just begun.
-  if (monday === today) return "already reviewed";
+  const monday = reviewWeek(today);
   const sunday = addDays(monday, 6);
   if (sunday < (await Config.load(db)).get("program", today).start) return "practice";
   const [done, skipped, weighed] = await db.batch([

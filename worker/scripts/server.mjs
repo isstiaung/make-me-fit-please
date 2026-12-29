@@ -281,9 +281,18 @@ async function setup() {
     }
   }
 
-  const database = known.database_name ?? name;
-  const find = () => json(wrangler(["d1", "list", "--json"], { quiet: true }).out).find((d) => d.name === database);
+  const databases = () => json(wrangler(["d1", "list", "--json"], { quiet: true }).out);
+  let database = known.database_name ?? name;
+  if (exists && !known.name && !known.database_name) {
+    // Usually it has the server's name, but not after going back to a saved copy.
+    const names = databases().map((d) => d.name);
+    say(`\nDatabases in this account: ${names.join(", ") || "none"}.`);
+    database = await ask("Which one holds your data? If you ever went back to a saved copy, it is the one you made then:", names.includes(name) ? name : "");
+  }
+  const find = () => databases().find((d) => d.name === database);
   let found = find();
+  // Never a new, empty one behind a server that is already in use.
+  if (!found && exists) stop(`There is no database called "${database}" in this account, and your server needs the one it had. Nothing was changed.`);
   if (found && !known.database_id && !exists && !(await yes(`There is already a database called "${database}". Use it, with whatever is in it?`, "n"))) stop("Nothing was changed. Run this again and pick another name.");
   if (!found) {
     say(`Making the database "${database}"...`);
@@ -315,7 +324,7 @@ async function setup() {
 
   if (!key) {
     say();
-    say(`Your server is up to date at ${address}. Its app key is unchanged. To connect another phone, run \`npm run new-key\`.`);
+    say(`Your server is up to date at ${address}. Its app key is unchanged. If you never saw the key, or want to connect another phone, run \`npm run new-key\`.`);
     return;
   }
   showConnection(address, key);
@@ -338,7 +347,7 @@ async function update() {
   const values = own();
   const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8" });
   if (git("rev-parse", "--is-inside-work-tree").status !== 0) stop("This folder was not made with `git clone`, so it cannot update itself. Clone the project again and copy your server.json into its worker folder.");
-  if (git("status", "--porcelain", "--untracked-files=no").stdout.trim()) stop("Some of the project's files have been changed here, and an update would mix with them. Nothing was done. Commit or undo your changes first.");
+  if (git("status", "--porcelain", "--untracked-files=no").stdout.trim()) stop("Some of the project's files have been changed here, and an update would mix with them. Nothing was done. Undo your changes first. To keep them, see \"It did not work\" in the guide \"Update to a new version\".");
   say("Looking for a new release...");
   if (git("fetch", "--tags", "--quiet", "origin").status !== 0) stop("Could not reach GitHub. Nothing was done.");
   const latest = git("tag", "--list", "v*", "--sort=-v:refname").stdout.split("\n").find((t) => /^v\d+\.\d+(\.\d+)?$/.test(t));
@@ -346,6 +355,10 @@ async function update() {
   const now = git("rev-parse", "HEAD").stdout.trim();
   if (git("rev-list", "-n", "1", latest).stdout.trim() === now) return say(`You already have the latest release, ${latest}.`);
   if (git("merge-base", "--is-ancestor", latest, "HEAD").status === 0) return say(`This copy is newer than the latest release, ${latest}. To send it to your server, run \`npm run deploy\`.`);
+  // The new version is checked out in place of this one, which would leave the person's own commits behind.
+  if (git("rev-list", "-n", "1", "HEAD", "--not", "--tags=v*").stdout.trim()) {
+    stop(`This copy has commits of its own, and an update would leave them behind. Nothing was done. To keep them, run \`git merge ${latest}\`, \`npm ci\` and \`npm run deploy\`.`);
+  }
   if (!(await yes(`Update to ${latest}?`))) return;
 
   const folder = join(ROOT, "backups");
@@ -386,8 +399,10 @@ async function newKeyCommand() {
   const key = newKey();
   setSecret("APP_TOKEN", key);
   if (address) {
-    await prove(address, key);
+    // Shown first: it is in force already, and is kept nowhere else.
     showConnection(address, key);
+    say("\nChecking that it works. This can take a minute or two...");
+    say((await prove(address, key)) ? "It does." : "It has not answered yet.");
     say("\nFor a minute or two Cloudflare may still refuse the new key now and then. If the app says it is not");
     say("right, wait a moment and try again.");
   } else say(`\n  App key   ${key}\n`);
@@ -518,8 +533,10 @@ try {
   }
   await command();
 } catch (error) {
-  if (!(error instanceof Stop)) throw error;
-  console.error(`\n${error.message}`);
+  // Ctrl-C or Ctrl-D at a question is an answer too.
+  const left = error?.code === "ABORT_ERR";
+  if (!(error instanceof Stop) && !left) throw error;
+  console.error(`\n${left ? "Stopped." : error.message}`);
   process.exitCode = 1;
 } finally {
   questions?.close();

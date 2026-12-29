@@ -91,6 +91,22 @@ describe("anything else sent twice", () => {
     expect(await b.DB.prepare("SELECT COUNT(*) AS n FROM extra_workout").first()).toEqual({ n: 3 });
   });
 
+  it("saves one new routine, and adds one exercise, for one id", async () => {
+    await b.get(day);
+    await b.send("POST", `${day}/workouts/plan/start`, {});
+    const routine = (id?: string) => b.send("POST", `${day}/workouts/plan/routine`, { mode: "new", title: "Mine", id });
+    const exercise = (id?: string) => b.send("POST", "/v1/library/custom", { id, name: "My move", kind: "reps", equipment: [], primary: ["chest"], secondary: [] });
+    const [r, e] = [await routine("mk4x2abc-1a2b3c4d"), await exercise("mk4x2abc-1a2b3c4d")];
+    at("2026-12-24", "13:01");
+    expect((await routine("mk4x2abc-1a2b3c4d")).body.key).toBe(r.body.key);
+    expect((await exercise("mk4x2abc-1a2b3c4d")).body.exercise.id).toBe(e.body.exercise.id);
+    const saved = async () => (await b.get("/v1/settings")).training.sessions.filter((s: any) => s.title === "Mine").length;
+    expect(await saved()).toBe(1);
+    await routine();
+    expect(await saved()).toBe(2);
+    expect(await b.DB.prepare("SELECT COUNT(*) AS n FROM custom_exercise").first()).toEqual({ n: 1 });
+  });
+
   it("does not work out a day centuries ahead", async () => {
     expect((await b.send("GET", "/v1/day/9999-12-31")).status).toBe(400);
   });

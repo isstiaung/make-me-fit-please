@@ -8,7 +8,7 @@ import { forgetFastAlarm } from "./fastAlarm";
 import { running } from "./liveWorkout";
 import { forgetReminders } from "./notifications";
 import { stopTimer } from "./rest";
-import { forgetSupplements } from "./supplementReminders";
+import { forgetSupplements, syncReminders } from "./supplementReminders";
 import { clearWidget } from "./widget/task-handler";
 import { forgetWorkouts } from "./workoutSync";
 
@@ -24,6 +24,7 @@ export async function leaveServer(): Promise<void> {
   forgetFastAlarm();
   clearWidget();
   if (Platform.OS !== "android") return;
-  await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
+  // In turn with any rebuild still running, which stops by itself once the server is gone.
+  await syncReminders(null);
   await Notifications.dismissAllNotificationsAsync().catch(() => {});
 }

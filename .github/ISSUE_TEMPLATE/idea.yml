@@ -1,0 +1,23 @@
+name: Idea
+description: Something you would like it to do, or a bigger change you want to make yourself.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please leave out anything about your health you'd rather keep private: issues are public.
+  - type: textarea
+    id: what
+    attributes:
+      label: What you would like
+      description: What you want to be able to do, and why.
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: Would you build it?
+      options:
+        - "Yes"
+        - "No"
+        - Not sure

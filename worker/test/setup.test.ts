@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { nightTime, setZone, todayKey, validZone } from "../src/clock";
 import { DEFAULT_TRAINING } from "../src/config";
 import { plainReview, type WeekFacts } from "../src/summary";
-import { propose, weeklyLoss } from "../src/targets";
+import { propose, proteinRange, targetsProblem, weeklyLoss } from "../src/targets";
 import { evidence, startBackend, type Backend } from "./backend";
 
 let b: Backend;
@@ -189,7 +189,45 @@ describe("targets and goals set by hand", () => {
   });
 });
 
+describe("any weight setup takes", () => {
+  it("has targets that can be set, and the proposal is one of them", () => {
+    const people = [{ height_cm: null, birth_year: null, sex: null }, { height_cm: 200, birth_year: 1996, sex: "male" }, { height_cm: 150, birth_year: 1950, sex: "female" }] as const;
+    for (let kg = 35; kg <= 250; kg += 0.5) {
+      const { low, high } = proteinRange(kg);
+      expect(low, `${kg} kg`).toBeLessThan(high);
+      for (const person of people) for (const pace of [null, "gentle", "steady", "fast"] as const) expect(targetsProblem(propose(kg, person, pace, 2027).targets, person.sex, kg), `${kg} kg, ${pace}`).toBeNull();
+    }
+  });
+});
+
 describe("moving to another time zone", () => {
+  const LATER = { ...ANSWERS.person, time_zone: "Asia/Tokyo" };
+  const settings = () => b.get("/v1/settings");
+
+  it("keeps the last thing changed before and after, when it is yesterday again", async () => {
+    utc("2027-01-11T13:00:00Z");
+    await b.send("POST", "/v1/setup", { ...ANSWERS, person: LATER });
+    const goal = (weight_kg: number) => b.send("PUT", "/v1/settings/goal", { weight_kg, body_fat_pct: null, date: null, weekly_loss_kg: 0.3 });
+    utc("2027-01-23T22:00:00Z");
+    expect((await goal(70)).status).toBe(200);
+    await b.send("PUT", "/v1/settings/person", { ...LATER, time_zone: "America/Los_Angeles" });
+    expect((await settings()).goal.weight_kg).toBe(70);
+    expect((await goal(71)).status).toBe(200);
+    utc("2027-01-25T20:00:00Z");
+    expect((await settings()).goal.weight_kg).toBe(71);
+  });
+
+  it("keeps everything from setup, when that was the same day", async () => {
+    utc("2027-01-11T22:00:00Z");
+    await b.send("POST", "/v1/setup", { ...ANSWERS, person: LATER });
+    const { today: was, ...before } = await settings();
+    await b.send("PUT", "/v1/settings/person", { ...LATER, time_zone: "America/Los_Angeles" });
+    const { today, ...after } = await settings();
+    expect([was, today, after.person.set_up, after.program.start]).toEqual(["2027-01-12", "2027-01-11", "2027-01-11", "2027-01-11"]);
+    expect(after.targets).toEqual({ ...before.targets, effective_from: today });
+    for (const part of ["goal", "checklist", "training", "kit", "reminders"]) expect(after[part], part).toEqual(before[part]);
+  });
+
   it("is in force at once, also when it is yesterday again there", async () => {
     const move = async (time_zone: string) => (await b.send("PUT", "/v1/settings/person", { ...ANSWERS.person, time_zone })).body.person.time_zone;
     utc("2027-01-11T13:00:00Z");

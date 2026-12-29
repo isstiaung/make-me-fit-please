@@ -37,5 +37,6 @@ The old database stays where it is until you delete it.
 
 ## It did not work
 
-1. *"Some of the project's files have been changed here"*: you edited the code. Commit or undo your changes first. If you keep your own version, merge the release yourself and run `npm run deploy`.
-2. *"The update did not finish"*: your old version still works with your data. Run `npm run deploy` again, or go back with the three commands it prints.
+1. *"Some of the project's files have been changed here"*: you edited the code. To drop your changes, run `git checkout .` and update again. To keep them, commit them and see the next line.
+2. *"This copy has commits of its own"*: bring the release into your version yourself with `git merge` and the release's name, such as `git merge v1.1`, then run `npm ci` and `npm run deploy`.
+3. *"The update did not finish"*: your old version still works with your data. Run `npm run deploy` again, or go back with the three commands it prints.

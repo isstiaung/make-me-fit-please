@@ -1,4 +1,4 @@
-import { connection, type Connection, rememberZone } from "./connection";
+import { connection, type Connection, rememberZone, stillOn } from "./connection";
 
 /** A library exercise's photo: 0 is the start position, 1 the end. Served as a public static file. */
 export const exerciseImage = (id: string, n: 0 | 1) => `${connection()?.url ?? ""}/exercises/${encodeURIComponent(id)}/${n}.jpg`;
@@ -289,11 +289,17 @@ const WRONG_KEY = "Your server does not accept this phone's app key. Enter the n
 // Reads under way. Asking for the same thing twice at once is one request, but never across a
 // change: a read that began before a change was sent may not have that change in it.
 const reading = new Map<string, Promise<unknown>>();
+/** The connection those reads are for. They are never shared with another server, or another key. */
+let readingFor: Connection | null = null;
 
 async function request<T>(path: string, init?: RequestInit, timeoutMs = TIMEOUT_MS): Promise<T> {
   if (init?.method) {
     reading.clear();
     return ask<T>(path, init, timeoutMs).finally(() => reading.clear());
+  }
+  if (connection() !== readingFor) {
+    reading.clear();
+    readingFor = connection();
   }
   const same = reading.get(path) as Promise<T> | undefined;
   if (same) return same;
@@ -307,8 +313,12 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = TIMEOUT_
 async function ask<T>(path: string, init: RequestInit | undefined, timeoutMs: number): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const server = connection();
   try {
-    return await send<T>(path, { ...init, signal: controller.signal });
+    const answer = await send<T>(path, { ...init, signal: controller.signal });
+    // Another server's data must never be shown, or kept, as this one's.
+    if (!stillOn(server)) throw new ApiError("This phone has left that server.", null);
+    return answer;
   } catch (e) {
     if (controller.signal.aborted) throw new ApiError(TOO_SLOW, null);
     throw e;
@@ -597,7 +607,7 @@ export const api = {
   exercise: (name: string, id?: string | null) =>
     request<ExerciseSeries>(`/v1/exercise?name=${encodeURIComponent(name)}${id ? `&id=${encodeURIComponent(id)}` : ""}`),
   library: () => request<{ exercises: LibraryExercise[]; kit: Kit }>("/v1/library"),
-  addCustomExercise: (body: { name: string; kind: ExerciseKind; equipment: Equipment[]; primary: Muscle[]; secondary: Muscle[] }) =>
+  addCustomExercise: (body: { id: string; name: string; kind: ExerciseKind; equipment: Equipment[]; primary: Muscle[]; secondary: Muscle[] }) =>
     request<{ exercise: LibraryExercise }>("/v1/library/custom", { method: "POST", body: JSON.stringify(body) }),
   analytics: (weeks = 12) => request<Analytics>(`/v1/analytics?weeks=${weeks}`),
   /** A workout on a day: "plan" for the day's plan, or an extra workout's id. */
@@ -612,7 +622,7 @@ export const api = {
   /** An extra workout, from a routine or empty (key null). It starts at once. Asked for twice with one `id`, it is still one workout. */
   startExtra: (date: string, key: string | null, id: string) =>
     request<WorkoutReply>(`/v1/day/${date}/extras`, { method: "POST", body: JSON.stringify({ key, id }) }, WORKOUT_TIMEOUT_MS),
-  saveRoutine: (date: string, wid: string, body: { mode: "update" } | { mode: "new"; title: string }) =>
+  saveRoutine: (date: string, wid: string, body: { mode: "update" } | { mode: "new"; title: string; id: string }) =>
     request<WorkoutReply & { key: string }>(`/v1/day/${date}/workouts/${wid}/routine`, { method: "POST", body: JSON.stringify(body) }),
   /** Copies their Hevy routines into their own routines; one imported before is updated. */
   importHevyRoutines: () =>

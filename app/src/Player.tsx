@@ -13,7 +13,7 @@ import { useLibrary } from "./exerciseLibrary";
 import { ExercisePicker } from "./ExercisePicker";
 import { clock, useSecondsSince } from "./clock";
 import { noteRunning, running, setKey, useLiveWorkout } from "./liveWorkout";
-import { waitingText } from "./outbox";
+import { newId, waitingText } from "./outbox";
 import { clearRefused, flush, outbox, settled } from "./workoutSync";
 import { endSet, relabelRest, startRest, startSet, stopTimer, useRest, useTimer } from "./rest";
 import { c, f } from "./theme";
@@ -764,7 +764,9 @@ function Summary({ w, elapsed, onClose, onResume, error, waiting }: { w: LiveWor
   /** offer: nothing chosen yet. naming: typing a new routine's name. saved: done, with what was done. */
   const [keep, setKeep] = useState<{ status: "offer" } | { status: "naming" } | { status: "saved"; note: string }>({ status: "offer" });
   const [name, setName] = useState(w.routine_title ? `${w.routine_title} (mine)` : w.title === "Workout" ? "" : w.title);
-  const saveRoutine = (body: { mode: "update" } | { mode: "new"; title: string }) =>
+  /** The same for every try, so saving again after a lost answer does not make a second routine. */
+  const routineId = useRef(newId()).current;
+  const saveRoutine = (body: { mode: "update" } | { mode: "new"; title: string; id: string }) =>
     save.run(async () => {
       await settled();
       await api.saveRoutine(w.date, w.id, body);
@@ -827,9 +829,9 @@ function Summary({ w, elapsed, onClose, onResume, error, waiting }: { w: LiveWor
               maxLength={60}
               autoFocus
               returnKeyType="done"
-              onSubmitEditing={() => name.trim() && !save.busy && saveRoutine({ mode: "new", title: name.trim() })}
+              onSubmitEditing={() => name.trim() && !save.busy && saveRoutine({ mode: "new", title: name.trim(), id: routineId })}
             />
-            <Tap style={[s.primary, (!name.trim() || save.busy) && s.faded]} disabled={!name.trim() || save.busy} onPress={() => saveRoutine({ mode: "new", title: name.trim() })}>
+            <Tap style={[s.primary, (!name.trim() || save.busy) && s.faded]} disabled={!name.trim() || save.busy} onPress={() => saveRoutine({ mode: "new", title: name.trim(), id: routineId })}>
               <Text style={s.primaryText}>{save.busy ? "Saving" : "Save routine"}</Text>
             </Tap>
           </>

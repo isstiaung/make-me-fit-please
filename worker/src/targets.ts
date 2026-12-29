@@ -14,9 +14,11 @@ export const kcalFloor = (sex: Person["sex"]): number => (sex === "female" ? KCA
 const to5 = (n: number) => Math.round(n / 5) * 5;
 const to10 = (n: number) => Math.round(n / 10) * 10;
 
+/** Weight above this asks for no more protein. Without it the low limit would pass the high one. */
+const PROTEIN_KG_MOST = 110;
 /** The protein a person's target may move between, in grams, by bodyweight. */
 export function proteinRange(weightKg: number | null): { low: number; high: number } {
-  const kg = weightKg ?? 75;
+  const kg = Math.min(weightKg ?? 75, PROTEIN_KG_MOST);
   return { low: to5(Math.max(60, kg * 1.6)), high: to5(Math.min(230, kg * 2.1)) };
 }
 
@@ -81,7 +83,7 @@ export function propose(weightKg: number, person: Pick<Person, "height_cm" | "bi
   const loss = pace ? weeklyLoss(weightKg, pace) : 0;
   const cut = to10((loss * KCAL_PER_KG) / 7);
   const floor = kcalFloor(person.sex);
-  const kcal = Math.max(floor, hold.kcal - cut);
+  const kcal = Math.min(KCAL_MOST, Math.max(floor, hold.kcal - cut));
   const protein = to5(weightKg * 1.8);
   const { low, high } = proteinRange(weightKg);
   return {
@@ -91,8 +93,8 @@ export function propose(weightKg: number, person: Pick<Person, "height_cm" | "bi
       kcal:
         `${hold.how} That is ${hold.kcal.toLocaleString("en")} to hold your weight.` +
         (cut ? ` Losing ${loss} kg a week means ${cut} fewer a day.` : "") +
-        (hold.kcal - cut < floor ? ` It stops at ${floor.toLocaleString("en")}: the app never goes lower.` : ""),
-      protein_g: `${weightKg} kg × 1.8 grams, a common amount for keeping muscle while training.`,
+        (hold.kcal - cut < floor ? ` It stops at ${floor.toLocaleString("en")}: the app never goes lower.` : hold.kcal - cut > KCAL_MOST ? ` It stops at ${KCAL_MOST.toLocaleString("en")}: the app never goes higher.` : ""),
+      protein_g: `${weightKg} kg × 1.8 grams, a common amount for keeping muscle while training.${protein > high ? ` It stops at ${high}, which is plenty at any weight.` : ""}`,
       steps: "A common daily goal. The weekly review can change it.",
     },
   };

@@ -195,6 +195,31 @@ async function settingsWeight(db: D1Database, today: string): Promise<number | n
   return row?.kg == null ? lastWeight(db, today) : Math.round(row.kg * 10) / 10;
 }
 
+const personRow = (db: D1Database, person: Person, date: string) =>
+  db
+    .prepare("INSERT INTO config (key, effective_from, body) VALUES ('person', ?, ?) ON CONFLICT (key, effective_from) DO UPDATE SET body = excluded.body, updated_at = datetime('now')")
+    .bind(date, JSON.stringify(person));
+
+/**
+ * Moves the settings that started on `from` back to `to`, when a new time zone makes it that day
+ * again. What decides whether a day can be closed (the rules, the foods, the targets) stays where
+ * it is, because `to` has already been judged by its own; unless everything was only set up that day.
+ */
+function bringBack(db: D1Database, from: string, to: string, firstDay: boolean): D1PreparedStatement[] {
+  const which = firstDay ? "" : "AND key NOT IN ('rules', 'checklist')";
+  return [
+    db.prepare(`DELETE FROM config WHERE effective_from = ?1 AND key IN (SELECT key FROM config WHERE effective_from = ?2 ${which})`).bind(to, from),
+    db.prepare(`UPDATE config SET effective_from = ?1 WHERE effective_from = ?2 ${which}`).bind(to, from),
+    ...(firstDay
+      ? [
+          db.prepare("UPDATE config SET body = json_set(body, '$.start', ?1) WHERE key = 'program' AND json_extract(body, '$.start') = ?2").bind(to, from),
+          db.prepare("DELETE FROM target_set WHERE effective_from = ?1 AND EXISTS (SELECT 1 FROM target_set WHERE effective_from = ?2)").bind(to, from),
+          db.prepare("UPDATE target_set SET effective_from = ?1 WHERE effective_from = ?2").bind(to, from),
+        ]
+      : []),
+  ];
+}
+
 async function snapshot(db: D1Database, today: string) {
   const cfg = await Config.load(db);
   const targets = await db
@@ -399,7 +424,8 @@ export function settingsRoutes(deps: Deps) {
         return c.json({ error: "Weigh in first. Maintenance holds the weight you are at, so it needs a weigh-in from the last week." }, 409);
       }
       const average = Math.round((weights.results.reduce((sum, r) => sum + r.weight_kg, 0) / weights.results.length) * 10) / 10;
-      kcal = maintenanceKcal(average);
+      // Holding is never fewer calories than losing.
+      kcal = Math.max(maintenanceKcal(average), current.kcal);
       next = { ...program, maintenance_from: today, maintenance_hold_kg: average };
     } else {
       // The day maintenance began was still judged against the cutting target.
@@ -588,11 +614,25 @@ export function settingsRoutes(deps: Deps) {
       if (goal.weekly_loss_kg > most && goal.weekly_loss_kg !== before.weekly_loss_kg) return c.json({ error: `For your weight, aim to lose at most ${most}kg a week.` }, 400);
     }
     if (key === "person") {
-      // The new time zone decides what today is. Going west it can be yesterday again, and a row
-      // left with the later date would go on being the one in force.
-      setZone((cleaned as Person).time_zone);
+      // The new time zone decides what today is.
+      const person = cleaned as Person;
+      const zone = cfg.get("person", today).time_zone;
+      const before = today;
+      setZone(person.time_zone);
       today = deps.todayKey();
-      await c.env.DB.prepare("DELETE FROM config WHERE key = 'person' AND effective_from > ?").bind(today).run();
+      // Going west it can be yesterday again, and settings left with the later date would drop out
+      // of force until it comes round, and then win over anything changed in between.
+      if (today < before) {
+        const firstDay = person.set_up === before;
+        if (firstDay) person.set_up = today;
+        try {
+          await c.env.DB.batch([...bringBack(c.env.DB, before, today, firstDay), personRow(c.env.DB, person, today)]);
+        } catch (error) {
+          setZone(zone);
+          throw error;
+        }
+        return c.json(await snapshot(c.env.DB, today));
+      }
     }
     // Rules start next Monday and the checklist tomorrow, because both decide whether a day
     // can be closed. Everything else applies from today.

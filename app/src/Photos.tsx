@@ -11,19 +11,20 @@ import { useAction } from "./useAction";
 // private folder and are not uploaded, backed up to the server or shown on the partner page.
 // Android's own cloud backup is off for the app (`allowBackup` in app.json).
 type Angle = "front" | "side";
-type Photo = { date: string; angle: Angle; uri: string };
+type Photo = { date: string; angle: Angle; uri: string; saved: number };
 
 const folder = () => new Directory(Paths.document, "photos");
 
 function listPhotos(): Photo[] {
   const dir = folder();
   if (!dir.exists) return [];
+  finishKept(dir);
   return dir
     .list()
     .filter((f): f is File => f instanceof File)
     .map((f) => {
       const match = f.name.match(/^(\d{4}-\d{2}-\d{2})_(front|side)\.jpg$/);
-      return match ? { date: match[1], angle: match[2] as Angle, uri: f.uri } : null;
+      return match ? { date: match[1], angle: match[2] as Angle, uri: f.uri, saved: f.info().modificationTime ?? 0 } : null;
     })
     .filter((p): p is Photo => p !== null)
     .sort((a, b) => a.date.localeCompare(b.date));
@@ -99,16 +100,28 @@ async function bringPhotosIn(): Promise<{ added: number; skipped: number } | nul
   return { added, skipped };
 }
 
+/** A photo that is all there but has not taken its place yet. */
+const WHOLE = ".new";
+/** Puts in place any whole photo whose turn was cut off by the app closing. */
+function finishKept(dir: Directory) {
+  for (const entry of dir.list()) {
+    if (!(entry instanceof File) || !entry.name.endsWith(WHOLE)) continue;
+    entry.moveSync(new File(dir, entry.name.slice(0, -WHOLE.length)), { overwrite: true });
+  }
+}
+
 /**
- * Puts a photo in place only once all of it is there: `fill` writes a file beside it, which then
- * takes its name. If that fails, whatever was there before is untouched.
+ * Puts a photo in place only once all of it is there: `fill` writes a file beside it, which is
+ * renamed when it is whole, and then takes its place. Closing the app at any point leaves the
+ * photo there was, or the new one.
  */
 async function keep(target: File, fill: (part: File) => Promise<void>) {
   const part = new File(folder(), `${target.name}.part`);
   if (part.exists) part.delete();
   try {
     await fill(part);
-    await part.move(target, { overwrite: true });
+    part.moveSync(new File(folder(), `${target.name}${WHOLE}`), { overwrite: true });
+    finishKept(folder());
   } catch (e) {
     if (part.exists) part.delete();
     throw e;
@@ -222,7 +235,8 @@ export function Photos({ today }: { today: string }) {
 function Frame({ photo, caption }: { photo: Photo; caption: string }) {
   return (
     <View style={s.frameWrap}>
-      <Image source={{ uri: photo.uri }} style={s.frame} resizeMode="cover" />
+      {/* Android remembers a picture by its address, so one taken again needs a new one. */}
+      <Image source={{ uri: `${photo.uri}?saved=${photo.saved}` }} style={s.frame} resizeMode="cover" />
       <Text style={s.dim}>
         {caption} · {short(photo.date)}
       </Text>

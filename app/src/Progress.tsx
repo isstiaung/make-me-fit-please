@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import { api, type Benchmark, type Progress as Data } from "./api";
 import { useDay } from "./DayContext";
-import { fromKey } from "./dates";
+import { fromKey, shift } from "./dates";
 import { Photos } from "./Photos";
 import { RecapCard } from "./Recap";
 import { money } from "./money";
@@ -363,8 +363,9 @@ function ReviewCard({ data, onWrite }: { data: Data; onWrite: () => Promise<bool
   const review = data.reviews[0];
   const isThisWeek = review?.week_start === data.week_start;
   const write = () => runAction(onWrite);
-  // On Monday, one that wrote itself can still be redone for the week that ended.
-  const redoLast = !isThisWeek && !!review?.auto && data.today === data.week_start;
+  // On Monday it is always for the week that ended.
+  const isMonday = data.today === data.week_start;
+  const lastDone = review?.week_start === shift(data.week_start, -7);
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>Sunday review</Text>
@@ -398,7 +399,7 @@ function ReviewCard({ data, onWrite }: { data: Data; onWrite: () => Promise<bool
         {busy ? (
           <ActivityIndicator color={c.accentInk} />
         ) : (
-          <Text style={s.buttonText}>{isThisWeek ? "Rewrite this week's review" : redoLast ? "Rewrite last week's review" : "Write this week's review"}</Text>
+          <Text style={s.buttonText}>{isMonday ? `${lastDone ? "Rewrite" : "Write"} last week's review` : isThisWeek ? "Rewrite this week's review" : "Write this week's review"}</Text>
         )}
       </Tap>
       {!review && <Text style={s.dim}>{data.coach === false ? "A plain summary of your week: days kept, weight and protein. Your targets stay as you set them." : "The coach reads the week, sets next week's targets and says what it changed."} If you do not ask, it writes itself on Sunday night.</Text>}

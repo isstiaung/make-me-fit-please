@@ -55,7 +55,7 @@ The key is long and capital letters matter, so copy it to your phone instead of 
 
 ## If server.json is lost
 
-Run `npm run setup` again and give the same name as before. It finds your server and your database, asks about your weekly backups, and leaves your key alone.
+Run `npm run setup` again and give the same name as before. It finds your server, asks which database is yours and whether to keep your weekly backups, and leaves your key alone. The database has the same name as your server, unless you once went [back to a saved copy](./update.md): then it is the one you made for that.
 
 It cannot find what was only written in that file: your own domain, the `workers.dev` address switched off, and anything under `vars`. If you had any of those, put them in a new `server.json` before you run setup, for example:
 

@@ -1,7 +1,8 @@
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import type { Day, ReminderId, Reminders, Supplements } from "./api";
-import { shift, todayKey } from "./dates";
+import { connection, stillOn } from "./connection";
+import { shift, todayKey, toKey } from "./dates";
 import { DAYS_AHEAD, dayOf, isDaily, isLoud, LOUD_MINUTES, NUDGE, nudgeId, nudges, nudgeText, quietAhead, quietDay, reminderOn, ringOn, ringTimes, SPARSE_DAYS, type OpenItem, type Ring } from "./cadence";
 import { REMINDER_LINK, SUPPLEMENT_LINK } from "./links";
 import { deleteSaved, readSaved as readFile, writeSaved } from "./savedFile";
@@ -331,9 +332,13 @@ function openItems(dateKey: string, day: Day | null, moments: DueMoment[]): Open
 async function scheduleNudges(dateKey: string, day: Day | null, moments: DueMoment[], now: number) {
   // Nothing is still to do on a day off.
   if (quietDay(day)) return;
+  await layNudges(dateKey, openItems(dateKey, day, moments), now);
+}
+
+async function layNudges(dateKey: string, items: OpenItem[], now: number) {
   const [y, m, d] = dateKey.split("-").map(Number);
   await Promise.all(
-    nudges(openItems(dateKey, day, moments)).map((nudge) => {
+    nudges(items).map((nudge) => {
       const at = new Date(y, m - 1, d, 0, nudge.at);
       if (at.getTime() <= now) return null;
       return Notifications.scheduleNotificationAsync({
@@ -367,8 +372,10 @@ const SKIPPABLE: ReminderId[] = ["whey", "meal", "check", "sunday"];
 async function tidyShade(today: Day) {
   const shown = await Notifications.getPresentedNotificationsAsync();
   const quiet = quietDay(today);
-  const answered = new Set(anchors().filter((a) => quiet || a.cleared(today)).map((a) => `${today.date}:${a.id}:`));
-  const taken = today.supplements.moments.filter((moment) => quiet || moment.answered).map((moment) => `${today.date}:supp:${moment.key}:`);
+  // What is showing rang on the phone's date, which abroad may not be the person's own.
+  const dates = [...new Set([today.date, toKey(new Date())])];
+  const answered = new Set(anchors().filter((a) => quiet || a.cleared(today)).flatMap((a) => dates.map((date) => `${date}:${a.id}:`)));
+  const taken = today.supplements.moments.filter((moment) => quiet || moment.answered).flatMap((moment) => dates.map((date) => `${date}:supp:${moment.key}:`));
   await Promise.all(
     shown
       .map((n) => n.request.identifier)
@@ -409,6 +416,7 @@ async function schedule(anchor: Anchor, id: string, at: Date, day: Day | null) {
 export async function syncNotifications(today: Day, list: Supplements | null = null): Promise<void> {
   if (!enabled || today.date !== todayKey()) return;
   const now = Date.now();
+  const server = connection();
   // A different plan ahead (a skip, a session done early) changes what the days ahead say.
   const plannedBefore = JSON.stringify([...sessions]);
   rememberSessions(today);
@@ -435,7 +443,7 @@ export async function syncNotifications(today: Day, list: Supplements | null = n
   await cancelWhere((id) => id.includes(NUDGE) && dayOf(id) === today.date);
   await scheduleNudges(today.date, today, dueToday(today), now);
 
-  if (futureScheduledFor === today.date) return;
+  if (futureScheduledFor === today.date) return settlePhoneDay(today, list, quiet, now);
   // Once a day (and on every launch) the days ahead are laid down afresh. What was there is
   // cleared first, so a day that had first rings only and is now within reach gets its full
   // set, and nothing scheduled by an older version of the app is left behind at its old times.
@@ -444,9 +452,10 @@ export async function syncNotifications(today: Day, list: Supplements | null = n
   for (let n = 1; n < DAYS_AHEAD; n++) {
     const dateKey = shift(today.date, n);
     if (quiet.includes(dateKey)) continue;
+    if (!stillOn(server)) return;
     await Promise.all(
       anchors().flatMap((anchor) =>
-        occurrences(dateKey, anchor, ringOn(n)).map((o) => schedule(anchor, o.id, o.at, null)),
+        occurrences(dateKey, anchor, ringOn(n)).filter((o) => o.at.getTime() > now).map((o) => schedule(anchor, o.id, o.at, null)),
       ),
     );
     // Nothing is known about a day that has not come, so its nudges assume nothing is done yet.
@@ -458,6 +467,7 @@ export async function syncNotifications(today: Day, list: Supplements | null = n
   for (let n = DAYS_AHEAD; n < DAYS_AHEAD + SPARSE_DAYS; n++) {
     const dateKey = shift(today.date, n);
     if (quiet.includes(dateKey)) continue;
+    if (!stillOn(server)) return;
     await Promise.all(
       sparse.map((anchor) => {
         const first = occurrences(dateKey, anchor, "once")[0];
@@ -466,4 +476,36 @@ export async function syncNotifications(today: Day, list: Supplements | null = n
     );
   }
   futureScheduledFor = today.date;
+  await settlePhoneDay(today, list, quiet, now);
+}
+
+/** Something done now also answers a reminder due this soon on the phone's date. Not later ones: they are for the day to come. */
+export const COUNTS_FOR_MS = 2 * 60 * 60_000;
+
+/**
+ * Reminders ring by the phone's clock, so that seven in the morning is morning wherever the
+ * person is. Days are counted at home. Abroad the two dates differ for part of each day, and
+ * then the reminders on the phone's date have to follow what is logged on the person's own.
+ */
+async function settlePhoneDay(today: Day, list: Supplements | null, quiet: string[], now: number) {
+  const here = toKey(new Date(now));
+  if (here === today.date) return;
+  // West of home: the person's day has moved on, and the rest of the last one has nothing left to say.
+  await cancelWhere((id) => dayOf(id) < today.date);
+  if (here < today.date || quiet.includes(here)) return;
+  // East of home: this morning's weigh-in went on yesterday's date, and still has to stop this morning's alarm.
+  const soon = now + COUNTS_FOR_MS;
+  const off = quietDay(today);
+  await Promise.all(
+    anchors().flatMap((anchor) => {
+      const rings = occurrences(here, anchor, "full");
+      if (!rings.length || rings[0].at.getTime() > soon || !(off || anchor.cleared(today))) return [];
+      return rings.map((o) => Notifications.cancelScheduledNotificationAsync(o.id).catch(() => {}));
+    }),
+  );
+  const [y, m, d] = here.split("-").map(Number);
+  const done = new Set(openItems(today.date, today, dueToday(today)).filter((item) => item.done).map((item) => item.label));
+  const items = openItems(here, null, list ? dueOn(list, here) : []).map((item) => ({ ...item, done: (off || done.has(item.label)) && new Date(y, m - 1, d, 0, item.from).getTime() <= soon }));
+  await cancelWhere((id) => id.includes(NUDGE) && dayOf(id) === here);
+  await layNudges(here, items, now);
 }

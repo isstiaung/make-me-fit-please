@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const phone = vi.hoisted(() => ({ files: new Map<string, string>() }));
-vi.mock("../src/connection", () => ({ connection: () => ({ url: "http://server.test", key: "k" }) }));
+vi.mock("../src/connection", () => ({ connection: () => ({ url: "http://server.test", key: "k" }), stillOn: () => true }));
 vi.mock("expo-file-system", () => ({
   Paths: { document: "doc" },
   File: class {

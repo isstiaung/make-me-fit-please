@@ -113,7 +113,10 @@ export function SetupGate({ children }: { children: ReactNode }) {
       .settings()
       // A server from before setup existed has no person, and is in use already.
       .then((s) => (s.person && !s.person.set_up ? setGate({ status: "setup" }) : ready()))
-      .catch((e) => setGate({ status: "failed", error: (e as Error).message }));
+      .catch((e) =>
+        // Settings cannot be reached from here, so its advice to go there would lead nowhere.
+        setGate({ status: "failed", error: e instanceof ApiError && e.status === 401 ? "Your server does not accept this app key. A new one can take a minute or two to work, so wait a moment and try again. If it still fails, connect again with the right key." : (e as Error).message }),
+      );
   }, [gate.status]);
   if (gate.status === "ready") return children;
   if (gate.status === "setup") return <Setup onDone={ready} />;
@@ -201,6 +204,9 @@ function Setup({ onDone }: { onDone: () => void }) {
       const now = toNum(weight);
       if (now == null || now < 35 || now > 250) return "Enter your weight now in kilograms.";
       if (losing && !(toNum(goal) != null && toNum(goal)! < now)) return "Enter a goal below your weight now, or choose to hold your weight.";
+      // The same limit as the server's, said here and not four steps later.
+      const tall = toNum(height);
+      if (losing && tall && toNum(goal)! / (tall / 100) ** 2 < 18.5) return "That goal is below a healthy weight for your height. Pick a higher one.";
     }
     if (step === 2 && !days.length) return "Pick at least one training day.";
     if (step === 3 && foods.length < 3) return `Pick ${3 - foods.length} more. On a bad day, ticking three of these still counts.`;

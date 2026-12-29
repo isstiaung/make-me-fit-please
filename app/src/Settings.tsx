@@ -962,7 +962,7 @@ function RulesCard({ data, save, onCancel }: CardProps & { onCancel: () => void 
 function ProgramCard({ data, save, onRestart }: CardProps & { onRestart: (start: string) => Promise<void> }) {
   const [start, setStart] = useState(data.program.start);
   if (data.program_started) {
-    const tomorrow = toKey(new Date(fromKey(data.today).getTime() + 86_400_000));
+    const tomorrow = shift(data.today, 1);
     const restart = () =>
       Alert.alert(
         "Restart counting from tomorrow?",

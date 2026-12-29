@@ -21,7 +21,11 @@ export function readSaved(name: string): string | null {
 export function writeSaved(name: string, text: string): boolean {
   try {
     const next = fresh(name);
-    if (next.exists) next.delete();
+    if (next.exists) {
+      // Left by a save that was cut off. If it is all there is, it is put in place, never thrown away.
+      if (at(name).exists) next.delete();
+      else next.moveSync(at(name));
+    }
     next.create();
     next.writeSync(text);
     next.moveSync(at(name), { overwrite: true });

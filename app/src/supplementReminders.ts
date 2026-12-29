@@ -5,10 +5,10 @@ import * as Notifications from "expo-notifications";
 import * as TaskManager from "expo-task-manager";
 import { Platform } from "react-native";
 import { api, ApiError, type Day, type Supplements } from "./api";
-import { shift, todayKey } from "./dates";
+import { connection, stillOn } from "./connection";
+import { shift, todayKey, toKey } from "./dates";
 import { dayOf, NUDGE, nudgeAt, nudgeLabels, nudgeText, quietAhead, quietDay, supplementDays } from "./cadence";
-import { useSavedReminderSettings } from "./notifications";
-import { syncNotifications } from "./notifications";
+import { COUNTS_FOR_MS, syncNotifications, useSavedReminderSettings } from "./notifications";
 import { deleteSaved, readSaved as readFile, writeSaved } from "./savedFile";
 import { serial } from "./serial";
 import { SUPPLEMENT_LINK } from "./links";
@@ -116,9 +116,11 @@ async function cancelMoment(dateKey: string, momentKey: string) {
 /**
  * The one way reminders are rebuilt from a day. Rebuilds run one at a time, newest day last, so
  * a slow rebuild started from an older state (the app's launch, say) can never finish after a
- * newer one and put back reminders for something already done or skipped.
+ * newer one and put back reminders for something already done or skipped. With null, for when
+ * the phone leaves its server, every reminder goes.
  */
-export const syncReminders = serial(async (day: Day) => {
+export const syncReminders = serial(async (day: Day | null) => {
+  if (!day) return Notifications.cancelAllScheduledNotificationsAsync();
   // Supplements first: they are a handful of reminders, and today's must be in place even if
   // the app is closed again before the long daily schedule has finished being laid down.
   await syncSupplementReminders(day).catch(() => {});
@@ -163,6 +165,7 @@ export const currentSupplements = (): Supplements | null => config ?? readSaved(
 export async function syncSupplementReminders(today: Day): Promise<void> {
   if (!enabled || today.date !== todayKey()) return;
   const now = Date.now();
+  const server = connection();
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   await Promise.all(
     dueToday(today).map(async (moment) => {
@@ -183,7 +186,7 @@ export async function syncSupplementReminders(today: Day): Promise<void> {
   // Marking or undoing a day off ahead lays the days ahead down again.
   if (quiet.join() !== quietBefore) futureScheduledFor = null;
   quietBefore = quiet.join();
-  if (!list || futureScheduledFor === today.date) return;
+  if (!list || futureScheduledFor === today.date) return settlePhoneDay(today, now);
   // The days ahead are laid down afresh: cleared first, so nothing from an older schedule is left at its old times.
   await Promise.all(
     scheduled.filter((n) => n.identifier.includes(":supp:") && dayOf(n.identifier) > today.date).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})),
@@ -191,9 +194,29 @@ export async function syncSupplementReminders(today: Day): Promise<void> {
   for (let n = 1; n < supplementDays(list.moments.length); n++) {
     const dateKey = shift(today.date, n);
     if (quiet.includes(dateKey)) continue;
-    await Promise.all(dueOn(list, dateKey).flatMap((moment) => momentOccurrences(dateKey, moment, "once").map((o) => schedule(o.id, o.at, dateKey, moment))));
+    if (!stillOn(server)) return;
+    await Promise.all(dueOn(list, dateKey).flatMap((moment) => momentOccurrences(dateKey, moment, "once").filter((o) => o.at.getTime() > now).map((o) => schedule(o.id, o.at, dateKey, moment))));
   }
   futureScheduledFor = today.date;
+  await settlePhoneDay(today, now);
+}
+
+/** Abroad, the phone's date can be a day away from the person's own: see the one in notifications.ts. */
+async function settlePhoneDay(today: Day, now: number) {
+  const here = toKey(new Date(now));
+  if (here === today.date) return;
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  await Promise.all(
+    scheduled
+      .filter((n) => n.identifier.includes(":supp:") && !n.identifier.includes(":later:") && dayOf(n.identifier) < today.date)
+      .map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier).catch(() => {})),
+  );
+  if (here < today.date) return;
+  await Promise.all(
+    dueToday(today)
+      .filter((moment) => (moment.answered || quietDay(today)) && momentOccurrences(here, moment, "once")[0].at.getTime() <= now + COUNTS_FOR_MS)
+      .map((moment) => cancelMoment(here, moment.key)),
+  );
 }
 
 // A press can reach both the background task and the in-app listener; it is handled once.

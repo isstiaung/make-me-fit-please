@@ -64,6 +64,8 @@ async function sendNext(): Promise<boolean> {
     update({ entries: rest(), stuck: false, seen: saw(workoutKey(entry), reply.workout) });
     listeners.forEach((l) => l(reply.day));
   } catch (e) {
+    // Dropped while it was being sent: the phone has left that server.
+    if (!outbox.get().entries.some((x) => x.id === entry.id)) return true;
     const status = e instanceof ApiError ? e.status : null;
     // Only failures of the backend itself count toward giving a change up; no signal never does.
     failingSince = status != null && status >= 500 ? (failingSince ?? Date.now()) : null;

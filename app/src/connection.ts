@@ -67,6 +67,9 @@ export async function disconnect() {
   changed();
 }
 
+/** Whether the phone is still on the server it was on at the start of something slow. A new key is the same server. */
+export const stillOn = (then: Connection | null): boolean => current?.url === then?.url;
+
 export const serverReady = (): boolean => read(READY) === "yes";
 export const markReady = () => SecureStore.setItem(READY, "yes");
 

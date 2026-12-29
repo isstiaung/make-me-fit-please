@@ -190,6 +190,30 @@ describe("asking for the same review again", () => {
     expect(await next("2027-01-04")).toBe(1700);
   });
 
+  it("on a Monday is always for the week that ended, and leaves the next Sunday's to be written", async () => {
+    at("2026-12-27", "23:30");
+    await b.cron();
+    at("2026-12-28", "08:00");
+    await ask(1700);
+    await ask(1700);
+    expect((await b.DB.prepare("SELECT week_start FROM review").all()).results).toEqual([{ week_start: "2026-12-21" }]);
+    expect(await next("2027-01-04")).toBeUndefined();
+    await on.weigh("2026-12-30");
+    at("2027-01-03", "23:30");
+    await b.cron();
+    expect(await b.DB.prepare("SELECT COUNT(*) AS n FROM review").first()).toEqual({ n: 2 });
+  });
+
+  it("goes back to the deficit in one step after two maintenance weeks as well", async () => {
+    await b.run("INSERT INTO target_set (effective_from, kcal, protein_g, steps, source) VALUES ('2026-12-21', 1900, 150, 8000, 'hand')");
+    for (const [sunday, kcal, breaking] of [["2026-12-27", 2500, true], ["2027-01-03", 2500, true], ["2027-01-10", 1900, false]] as const) {
+      await on.weigh(sunday);
+      at(sunday, "18:00");
+      await ask(kcal, breaking);
+    }
+    expect(await next("2027-01-11")).toBe(1900);
+  });
+
   it("still follows a change the person makes between the two", async () => {
     await ask(1700);
     await b.send("PUT", "/v1/settings/targets", { kcal: 2300, protein_g: 150, steps: 8000 });
