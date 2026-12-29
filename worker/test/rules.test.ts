@@ -389,7 +389,7 @@ describe("maintenance", () => {
   });
   it("tells the coach the person is holding a band, not losing weight", () => {
     const text = profileText(DEFAULT_PROFILE, GOAL, { low_kg: 61.4, high_kg: 63.4 });
-    expect(text).toMatch(/between 61.4kg and 63.4kg/);
+    expect(text).toMatch(/between 61.4 kg and 63.4 kg/);
     expect(text).not.toMatch(/losing about/);
     expect(profileText(DEFAULT_PROFILE, GOAL)).toMatch(/roughly 75kg, losing about 0.5kg a week/);
     // With nothing filled in, the coach is told nothing rather than something made up.

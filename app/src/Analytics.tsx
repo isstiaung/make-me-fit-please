@@ -1,5 +1,5 @@
 // Training analytics: which muscles have had the work, on a body and as sets per muscle, and the
-// weekly picture (workouts, sets, kilograms, minutes). Across the Hevy history and this app.
+// weekly picture (workouts, sets, weight, minutes). Across the Hevy history and this app.
 // Worked out by the backend (worker/src/analytics.ts).
 import { useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
@@ -10,11 +10,12 @@ import { MUSCLE_NAME } from "./exerciseLibrary";
 import { c, f } from "./theme";
 import { IconButton, LoadNotice, Tap } from "./ui";
 import { useLoad } from "./useLoad";
+import { volume } from "./units";
 
 type Measure = "sets" | "volume_kg" | "workouts" | "minutes";
 const MEASURE: Record<Measure, { title: string; unit: (n: number) => string }> = {
   sets: { title: "Sets", unit: (n) => `${Math.round(n)} sets` },
-  volume_kg: { title: "Kilograms", unit: (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)} t` : `${Math.round(n)} kg`) },
+  volume_kg: { title: "Weight", unit: volume },
   workouts: { title: "Workouts", unit: (n) => `${n} ${n === 1 ? "workout" : "workouts"}` },
   minutes: { title: "Minutes", unit: (n) => `${Math.round(n)} min` },
 };

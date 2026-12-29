@@ -1,5 +1,6 @@
 // The "You" tab: lifetime training history and the month calendar, built from the imported
 // Hevy workouts and the sessions logged in this app.
+import { inWords } from "./units";
 import { Hono } from "hono";
 import { Config } from "./config";
 import { pastLifts, type LiftSummary } from "./hevy";
@@ -71,7 +72,7 @@ export function profileRoutes(deps: Deps) {
       years: [...years].sort().map(([year, n]) => ({ year, workouts: n })),
       months: last12,
       weekdays,
-      top_exercises: (lifts?.lifts ?? []).slice(0, 12),
+      top_exercises: (lifts?.lifts ?? []).slice(0, 12).map((l) => ({ ...l, best: inWords(l.best), last: inWords(l.last) })),
       recent: workouts.slice(-6).reverse(),
     });
   });

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ask, type Credentials } from "./coach";
 import { voiceText } from "./config";
+import { forCoach, unitsRule } from "./units";
 import type { SessionExercise } from "./workouts";
 
 /** What the coach writes each morning. The session itself comes from the plan (plan.ts), never from the coach. */
@@ -121,9 +122,9 @@ export type BriefContext = {
 export async function writeNote(creds: Credentials, ctx: BriefContext): Promise<Note> {
   return ask(creds, {
     name: "morning_note",
-    system: `${noteSystem(ctx.voice)}\n\n${ctx.profile}`,
+    system: `${noteSystem(ctx.voice)}${unitsRule()}\n\n${ctx.profile}`,
     text: `Write today's note.\n\n<today>\n${JSON.stringify(
-      {
+      forCoach({
         date: ctx.date,
         weekday: ctx.weekday,
         weight_kg: ctx.weight_kg,
@@ -139,11 +140,11 @@ export async function writeNote(creds: Credentials, ctx: BriefContext): Promise<
         streak_days: ctx.streak,
         consecutive_misses_before_today: ctx.misses_before_today,
         emergency_floors_used_this_week: ctx.floors_this_week,
-      },
+      }),
       null,
       1,
     )}\n</today>\n\n<last_7_days>\n${
-      ctx.history.length ? JSON.stringify(ctx.history, null, 1) : "No history yet. This is their first day."
+      ctx.history.length ? JSON.stringify(forCoach(ctx.history), null, 1) : "No history yet. This is their first day."
     }\n</last_7_days>`,
     schema: NoteSchema,
     effort: "medium",

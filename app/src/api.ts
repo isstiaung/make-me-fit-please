@@ -1,4 +1,5 @@
-import { connection, type Connection, rememberZone, stillOn } from "./connection";
+import { connection, type Connection, rememberUnits, rememberZone, stillOn } from "./connection";
+import type { Units } from "./units";
 
 /** An exercise picture: 0 is the start position, 1 the end. Served as a public static file. */
 export const exerciseImage = (picture: string, n: 0 | 1) => `${connection()?.url ?? ""}/exercises/${encodeURIComponent(picture)}/${n}.webp`;
@@ -243,7 +244,7 @@ export type Day = {
   workout: { status: "planned" | "active" | "finished"; started_at: string | null; finished_at: string | null; elapsed_seconds: number };
   plan: DayPlan;
   /** Who the app is for, and whether the server has an AI coach. Missing from a server older than this app. */
-  person?: Pick<Person, "name" | "partner" | "currency" | "paid_to">;
+  person?: Pick<Person, "name" | "partner" | "currency" | "paid_to" | "units">;
   coach?: boolean;
   /** What the day would close itself as if left now, and why not light when only movement is missing. */
   auto_close: { type: KeptType | null; held_back: string | null };
@@ -323,6 +324,8 @@ async function ask<T>(path: string, init: RequestInit | undefined, timeoutMs: nu
     const answer = await send<T>(path, { ...init, signal: controller.signal });
     // Another server's data must never be shown, or kept, as this one's.
     if (!stillOn(server)) throw new ApiError("This phone has left that server.", null);
+    // The day, the settings and progress all say who they are about.
+    rememberUnits((answer as { person?: { units?: Units } } | null)?.person?.units);
     return answer;
   } catch (e) {
     if (controller.signal.aborted) throw new ApiError(TOO_SLOW, null);
@@ -378,6 +381,8 @@ export type Person = {
   sex: "male" | "female" | null;
   time_zone: string;
   currency: string;
+  /** Missing from a server older than this app: metric. */
+  units?: Units;
   partner: string;
   paid_to: string;
   set_up: string | null;
@@ -427,7 +432,7 @@ export type Benchmark = {
 };
 
 export type Progress = {
-  person?: Pick<Person, "name" | "partner" | "currency" | "paid_to" | "sex">;
+  person?: Pick<Person, "name" | "partner" | "currency" | "paid_to" | "sex" | "units">;
   /** Whether fines are on, and what the second miss in a row costs. */
   fines?: boolean;
   second_miss?: number;

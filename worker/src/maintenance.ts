@@ -1,5 +1,6 @@
 // The maintenance phase: what changes once the goal is reached. Day rules, streak and stake do
 // not change; only what weight is aiming for.
+import { roundKg } from "./units";
 import type { Goal, Program } from "./config";
 
 /** Weight is held within this many kilograms either side of the weight maintenance began at. */
@@ -20,7 +21,6 @@ export type MaintenanceState = {
   position: BandPosition;
 };
 
-const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /** The first calorie target of maintenance, before the coach has a week of data to tune it. */
 export function maintenanceKcal(weightKg: number): number {
@@ -32,10 +32,10 @@ export function maintenanceState(program: Program, today: string, average7d: num
   if (!program.maintenance_from || today < program.maintenance_from) return null;
   const hold = program.maintenance_hold_kg ?? goal.weight_kg;
   if (hold == null) return null;
-  const low = round1(hold - MAINTENANCE_BAND_KG);
-  const high = round1(hold + MAINTENANCE_BAND_KG);
+  const low = roundKg(hold - MAINTENANCE_BAND_KG);
+  const high = roundKg(hold + MAINTENANCE_BAND_KG);
   const position: BandPosition = average7d == null ? "unknown" : average7d > high ? "above" : average7d < low ? "below" : "inside";
-  return { since: program.maintenance_from, hold_kg: round1(hold), low_kg: low, high_kg: high, position };
+  return { since: program.maintenance_from, hold_kg: roundKg(hold), low_kg: low, high_kg: high, position };
 }
 
 /** True when the 7-day average, on enough weigh-ins, is at or under the goal weight and the person is still cutting. */

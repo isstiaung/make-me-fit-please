@@ -28,6 +28,7 @@ import { skippable } from "./notifications";
 import { useAction } from "./useAction";
 import { Icon, Meter, Pop, Tap } from "./ui";
 import { TodayWorkout, type TrainLinks } from "./TrainTab";
+import { bodyNumber, bodyWeight, distance, readBodyWeight, weightText, weightUnit } from "./units";
 
 export function Restart({ day }: { day: Day }) {
   if (day.day_type || day.standing.misses_before_today < 2) return null;
@@ -110,7 +111,7 @@ export function FromWatch({ day, canAsk, onConnect }: { day: Day; canAsk: boolea
         <View key={a.id}>
           <Text style={s.body}>{a.title}</Text>
           <Text style={s.avg}>
-            {a.distance_m ? `${(a.distance_m / 1000).toFixed(1)} km · ` : ""}
+            {a.distance_m ? `${distance(a.distance_m)} · ` : ""}
             {duration(a.minutes)}
           </Text>
         </View>
@@ -337,7 +338,7 @@ function dayMessage(day: Day): string {
   }
   return [
     `${longDate(day.date)}: ${type}.`,
-    day.weight_kg != null ? `Weight ${day.weight_kg.toFixed(1)} kg${day.weight_avg_7d != null ? ` (7-day average ${day.weight_avg_7d.toFixed(1)})` : ""}.` : null,
+    day.weight_kg != null ? `Weight ${bodyWeight(day.weight_kg)}${day.weight_avg_7d != null ? ` (7-day average ${bodyNumber(day.weight_avg_7d)})` : ""}.` : null,
     `Protein ${day.totals.protein_g}/${day.targets.protein_g}g, ${day.totals.kcal} kcal.`,
     p.planned ? `Session: ${p.done} of ${p.planned} sets.` : null,
     day.standing.streak ? `${day.standing.streak} day${day.standing.streak === 1 ? "" : "s"} in a row.` : null,
@@ -478,12 +479,12 @@ export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => void
   const [value, setValue] = useState("");
 
   const save = () => {
-    const kg = Number(value.replace(",", "."));
-    if (!(kg > 30 && kg < 250)) {
-      Alert.alert("Check the weight", "Enter your weight in kg, for example 70.5.");
+    const kg = readBodyWeight(value);
+    if (kg == null || !(kg > 30 && kg < 250)) {
+      Alert.alert("Check the weight", `Enter your weight in ${weightUnit()}, for example ${weightText(70.5)}.`);
       return;
     }
-    onSave(Math.round(kg * 10) / 10);
+    onSave(kg);
     setEditing(false);
   };
 
@@ -496,7 +497,7 @@ export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => void
             style={[s.input, s.flex]}
             value={value}
             onChangeText={setValue}
-            placeholder="kg"
+            placeholder={weightUnit()}
             placeholderTextColor={c.dim}
             keyboardType="decimal-pad"
             returnKeyType="done"
@@ -515,19 +516,19 @@ export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => void
     <Tap
       style={s.card}
       onPress={() => {
-        setValue(String(day.weight_kg));
+        setValue(weightText(day.weight_kg));
         setEditing(true);
       }}
     >
       <Text style={s.cardTitle}>Weigh-in</Text>
       <View style={s.rowBetween}>
         <Text style={s.big}>
-          {day.weight_kg.toFixed(1)}
-          <Text style={s.unit}> kg</Text>
+          {bodyNumber(day.weight_kg)}
+          <Text style={s.unit}> {weightUnit()}</Text>
         </Text>
         {day.weight_avg_7d != null && (
           <View style={s.right}>
-            <Text style={s.avg}>{day.weight_avg_7d.toFixed(1)} kg</Text>
+            <Text style={s.avg}>{bodyWeight(day.weight_avg_7d)}</Text>
             <Text style={s.dim}>
               {day.weight_days_in_avg >= 7 ? "7-day average" : `average of ${day.weight_days_in_avg}`}
             </Text>
@@ -536,7 +537,7 @@ export function Weight({ day, onSave }: { day: Day; onSave: (kg: number) => void
       </View>
       {day.maintenance && (
         <Text style={[s.dim, (day.maintenance.position === "above" || day.maintenance.position === "below") && s.warnText]}>
-          Maintaining: hold {day.maintenance.low_kg.toFixed(1)} to {day.maintenance.high_kg.toFixed(1)} kg.
+          Maintaining: hold {bodyNumber(day.maintenance.low_kg)} to {bodyWeight(day.maintenance.high_kg)}.
           {day.maintenance.position === "above"
             ? " Your average is above it."
             : day.maintenance.position === "below"

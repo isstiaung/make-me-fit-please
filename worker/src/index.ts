@@ -9,6 +9,7 @@ import { carriedKcal, suggestedToday } from "./budget";
 import { Config, eveningTimes, kitNow, profileText, type Person, type PlannedSession, type Rules } from "./config";
 import { signedIn, type AccessApp } from "./access";
 import { dateKey, nightTime, setZone, todayKey } from "./clock";
+import { distance, roundKg, setUnits, unitsRule, weightRange } from "./units";
 import { credentials, hasCoach, server, type CoachEnv } from "./server";
 import { FALLBACK_TARGETS, kcalFloor, proteinRange } from "./targets";
 import { BACKUP_JSON, BACKUP_TABLES, backupRoutes, exportAll, saveBackup } from "./backup";
@@ -355,11 +356,13 @@ app.get("/r/:token", async (c) => {
   );
 });
 
-/** Reads what every request needs to know first: the person's time zone, and whether there is a coach. */
+/** Reads what every request needs to know first: the person's time zone and units, and whether there is a coach. */
 async function wake(env: Env): Promise<Config> {
   const cfg = await Config.load(env.DB);
   // The person row that is in force: their zone is not known yet, so the latest one is used.
-  setZone(cfg.get("person", "9999-12-31").time_zone);
+  const person = cfg.get("person", "9999-12-31");
+  setZone(person.time_zone);
+  setUnits(person.units);
   server.coach = hasCoach(env);
   return cfg;
 }
@@ -484,7 +487,7 @@ async function ensurePlan(db: D1Database, date: string): Promise<void> {
 }
 
 /** The parts of the person the app's screens use. */
-export const shownPerson = (p: Person) => ({ name: p.name, partner: p.partner, currency: p.currency, paid_to: p.paid_to });
+export const shownPerson = (p: Person) => ({ name: p.name, partner: p.partner, currency: p.currency, paid_to: p.paid_to, units: p.units });
 
 async function loadDay(db: D1Database, date: string) {
   const cfg = await Config.load(db);
@@ -547,7 +550,7 @@ async function loadDay(db: D1Database, date: string) {
   const done = new Set(rows.map((r) => r.checklist_key).filter(Boolean));
   const recent = weights.results as { date: string; weight_kg: number }[];
   const avg = recent.length
-    ? Math.round((recent.reduce((s, r) => s + r.weight_kg, 0) / recent.length) * 10) / 10
+    ? roundKg(recent.reduce((s, r) => s + r.weight_kg, 0) / recent.length)
     : null;
 
   const dayRow = day.results[0] as
@@ -797,7 +800,7 @@ app.put("/v1/day/:date", async (c) => {
   }>().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ error: "Send the fields to change as an object." }, 400);
   if (body.weight_kg != null && !(body.weight_kg > 30 && body.weight_kg < 250)) {
-    return c.json({ error: "weight_kg out of range" }, 400);
+    return c.json({ error: `Enter a weight from ${weightRange(30, 250)}.` }, 400);
   }
   if (
     (body.steps != null && !(body.steps >= 0 && body.steps < 200000)) ||
@@ -928,8 +931,8 @@ app.get("/v1/coach/told", async (c) => {
   const about = profileText(cfg.get("profile", today), cfg.get("goal", today), day.maintenance, eveningTimes(cfg, today), kitNow(cfg, today), person);
   return c.json({
     about,
-    note: noteSystem(voice),
-    review: reviewSystem(person, { floor: kcalFloor(person.sex), ...proteinRange(day.weight_avg_7d) }, voice),
+    note: noteSystem(voice) + unitsRule(),
+    review: reviewSystem(person, { floor: kcalFloor(person.sex), ...proteinRange(day.weight_avg_7d) }, voice) + unitsRule(),
     food: FOOD_SYSTEM,
   });
 });
@@ -1012,7 +1015,7 @@ app.post("/v1/day/:date/brief", async (c) => {
   const describeWatched = (on: string) =>
     watched.results
       .filter((a) => a.date === on)
-      .map((a) => `${a.title}: ${Math.round(a.minutes)} min${a.distance_m ? `, ${(a.distance_m / 1000).toFixed(1)} km` : ""}`);
+      .map((a) => `${a.title}: ${Math.round(a.minutes)} min${a.distance_m ? `, ${distance(a.distance_m)}` : ""}`);
 
   // Only days the app knows something about; an untouched day before the person started is not a miss.
   const history = [];

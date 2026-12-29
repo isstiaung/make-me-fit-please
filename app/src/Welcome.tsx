@@ -14,6 +14,7 @@ import { STARTER_LIST } from "./starters";
 import { c, f } from "./theme";
 import { Tap } from "./ui";
 import { useAction } from "./useAction";
+import { heightText, readBodyWeight, readHeight, setUnits, type Units, unitsFor, weightText, weightUnit, weightWords } from "./units";
 
 const GUIDE = "https://github.com/isstiaung/make-me-fit-please#readme";
 const toNum = (v: string): number | null => {
@@ -179,6 +180,11 @@ function Setup({ onDone }: { onDone: () => void }) {
   const [goal, setGoal] = useState("");
   const [pace, setPace] = useState<Pace>("steady");
   const [equipment, setEquipment] = useState<Equipment[]>([]);
+  const [units, setPicked] = useState<Units>(() => {
+    const guess = unitsFor(Intl.DateTimeFormat().resolvedOptions().locale);
+    setUnits(guess);
+    return guess;
+  });
   const [plan, setPlan] = useState<StarterId>("home");
   const [days, setDays] = useState([1, 2, 4, 6]);
   const [foods, setFoods] = useState<Food[]>([]);
@@ -204,7 +210,16 @@ function Setup({ onDone }: { onDone: () => void }) {
     return () => subscription.remove();
   }, [step, busy, goBack]);
 
-  const person: Partial<Person> = { name: name.trim(), height_cm: toNum(height), birth_year: toNum(year), sex, time_zone: zone, currency: currencyFor(zone) };
+  /** Changes the units, and says what is already typed again in the new ones. */
+  const changeUnits = (next: Units) => {
+    const [tall, now, aim] = [readHeight(height), readBodyWeight(weight), readBodyWeight(goal)];
+    setUnits(next);
+    setPicked(next);
+    setHeight(heightText(tall));
+    setWeight(weightText(now));
+    setGoal(weightText(aim));
+  };
+  const person: Partial<Person> = { name: name.trim(), height_cm: readHeight(height), birth_year: toNum(year), sex, time_zone: zone, currency: currencyFor(zone), units };
   const time = wake.trim().match(/^([01]?\d|2[0-3])[:.]([0-5]\d)$/);
   const flip = <T,>(list: T[], x: T) => (list.includes(x) ? list.filter((y) => y !== x) : [...list, x]);
 
@@ -212,17 +227,18 @@ function Setup({ onDone }: { onDone: () => void }) {
   const missing = (): string | null => {
     const thisYear = new Date().getFullYear();
     if (step === 0) {
-      if (height.trim() && !(toNum(height)! >= 100 && toNum(height)! <= 230)) return "Height is in centimetres, 100 to 230.";
+      if (height.trim() && !(readHeight(height)! >= 100 && readHeight(height)! <= 230)) return units === "imperial" ? "Write your height like 5'7\"." : "Height is in centimetres, 100 to 230.";
       if (year.trim() && !(toNum(year)! >= 1900 && toNum(year)! <= thisYear)) return "Enter the year you were born, such as 1990.";
       if (year.trim() && thisYear - toNum(year)! < 18) return "This app is for adults only.";
     }
     if (step === 1) {
-      const now = toNum(weight);
-      if (now == null || now < 35 || now > 250) return "Enter your weight now in kilograms.";
-      if (losing && !(toNum(goal) != null && toNum(goal)! < now)) return "Enter a goal below your weight now, or choose to hold your weight.";
+      const now = readBodyWeight(weight);
+      const aim = readBodyWeight(goal);
+      if (now == null || now < 35 || now > 250) return `Enter your weight now in ${units === "imperial" ? "pounds" : "kilograms"}.`;
+      if (losing && !(aim != null && aim < now)) return "Enter a goal below your weight now, or choose to hold your weight.";
       // The same limit as the server's, said here and not four steps later.
-      const tall = toNum(height);
-      if (losing && tall && toNum(goal)! / (tall / 100) ** 2 < 18.5) return "That goal is below a healthy weight for your height. Pick a higher one.";
+      const tall = readHeight(height);
+      if (losing && tall && aim! / (tall / 100) ** 2 < 18.5) return "That goal is below a healthy weight for your height. Pick a higher one.";
     }
     if (step === 2 && plan !== "empty" && !days.length) return "Pick at least one training day.";
     if (step === 3 && foods.length < 3) return `Pick ${3 - foods.length} more. On a bad day, ticking three of these still counts.`;
@@ -234,7 +250,7 @@ function Setup({ onDone }: { onDone: () => void }) {
     if (problem) return fail(problem);
     run(async () => {
       if (step === 4) {
-        const p = await api.propose({ weight_kg: toNum(weight)!, pace: losing ? pace : null, person });
+        const p = await api.propose({ weight_kg: readBodyWeight(weight)!, pace: losing ? pace : null, person });
         setProposal(p);
         setNumbers({ kcal: String(p.targets.kcal), protein: String(p.targets.protein_g), steps: String(p.targets.steps) });
       }
@@ -245,8 +261,8 @@ function Setup({ onDone }: { onDone: () => void }) {
     run(async () => {
       await api.setup({
         person,
-        weight_kg: toNum(weight)!,
-        ...(losing ? { goal_kg: toNum(goal)!, pace } : {}),
+        weight_kg: readBodyWeight(weight)!,
+        ...(losing ? { goal_kg: readBodyWeight(goal)!, pace } : {}),
         equipment,
         plan,
         days,
@@ -297,8 +313,13 @@ function Setup({ onDone }: { onDone: () => void }) {
         <View style={w.card}>
           <Text style={w.dim}>Everything here can be left empty. Height, birth year and sex make the calorie and body-fat sums closer. They stay on your own server.</Text>
           <Field label="What should the app call you?" value={name} onChange={setName} hint="Your name" />
+          <Text style={w.label}>Weights and lengths</Text>
+          <View style={w.chips}>
+            <Chip label="Kilograms, centimetres" on={units === "metric"} onPress={() => changeUnits("metric")} />
+            <Chip label="Pounds, inches" on={units === "imperial"} onPress={() => changeUnits("imperial")} />
+          </View>
           <View style={w.row}>
-            <Field label="Height, cm" value={height} onChange={setHeight} hint="170" numeric />
+            {units === "imperial" ? <Field label="Height, feet and inches" value={height} onChange={setHeight} hint={heightText(170)} /> : <Field label="Height, cm" value={height} onChange={setHeight} hint="170" numeric />}
             <Field label="Year of birth" value={year} onChange={setYear} hint="1990" numeric />
           </View>
           <Text style={w.label}>Sex, for the formulas</Text>
@@ -313,7 +334,7 @@ function Setup({ onDone }: { onDone: () => void }) {
 
       {step === 1 && (
         <View style={w.card}>
-          <Field label="Your weight now, kg" value={weight} onChange={setWeight} hint="75" numeric />
+          <Field label={`Your weight now, ${weightUnit()}`} value={weight} onChange={setWeight} hint={String(Math.round(Number(weightText(75))))} numeric />
           <Text style={w.label}>What do you want?</Text>
           <View style={w.chips}>
             <Chip label="Lose weight" on={losing} onPress={() => setLosing(true)} />
@@ -321,14 +342,14 @@ function Setup({ onDone }: { onDone: () => void }) {
           </View>
           {losing && (
             <>
-              <Field label="Goal weight, kg" value={goal} onChange={setGoal} hint="68" numeric />
+              <Field label={`Goal weight, ${weightUnit()}`} value={goal} onChange={setGoal} hint={String(Math.round(Number(weightText(68))))} numeric />
               <Text style={w.label}>How fast?</Text>
               <View style={w.chips}>
                 {PACES.map((p) => (
                   <Chip key={p.id} label={p.label} detail={p.detail} on={pace === p.id} onPress={() => setPace(p.id)} />
                 ))}
               </View>
-              <Text style={w.dim}>Never more than 1 kg a week, and calories never go below a safe floor, whatever you pick.</Text>
+              <Text style={w.dim}>Never more than {weightWords(1)} a week, and calories never go below a safe floor, whatever you pick.</Text>
             </>
           )}
         </View>

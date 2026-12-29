@@ -6,6 +6,7 @@ import { fromKey } from "./dates";
 import { c, f } from "./theme";
 import { useLoad } from "./useLoad";
 import { Icon, IconButton, LoadNotice, Tap } from "./ui";
+import { bodyWeight, volume } from "./units";
 
 const monthName = (key: string, style: "long" | "short" = "long") =>
   new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1).toLocaleDateString(undefined, {
@@ -75,7 +76,7 @@ function Lifetime({ data }: { data: ProfileData }) {
       )}
       <View style={s.stats}>
         <Stat value={t.sets.toLocaleString()} label="sets" />
-        <Stat value={`${Math.round(t.volume_kg / 1000).toLocaleString()} t`} label="lifted" />
+        <Stat value={volume(t.volume_kg)} label="lifted" />
         <Stat value={`${t.longest_week_run}`} label="weeks in a row, best" />
       </View>
       {t.best_month && (
@@ -179,7 +180,7 @@ function Calendar({ today, first, openDay, openWorkout }: { today: string; first
               {picked.workout
                 ? `${picked.workout.title}: ${picked.workout.exercises} exercises, ${picked.workout.sets} sets`
                 : "No workout recorded"}
-              {picked.weight_kg != null ? `. Weighed ${picked.weight_kg.toFixed(1)} kg` : ""}
+              {picked.weight_kg != null ? `. Weighed ${bodyWeight(picked.weight_kg)}` : ""}
             </Text>
           </View>
           {picked.workout && <IconButton name="dumbbell" label="See this workout, set by set" onPress={() => openWorkout(picked.workout!.id)} />}

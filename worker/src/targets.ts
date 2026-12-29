@@ -1,6 +1,7 @@
 // The numbers a person starts from, and the limits nothing in the app goes past. These are
 // ordinary published rules of thumb, kept in code so no setting and no coach can loosen them.
 // Each proposed number comes with the sum behind it, so the app can show where it came from.
+import { imperial, weight } from "./units";
 import type { Person } from "./config";
 
 /** For a server with no targets saved yet. Setup saves the person's own. */
@@ -63,7 +64,7 @@ export const weeklyLoss = (weightKg: number, pace: Pace): number => Math.min(MAX
  * when height and age are known; otherwise 30 a kilogram.
  */
 export function maintenanceEstimate(weightKg: number, person: Pick<Person, "height_cm" | "birth_year" | "sex">, year: number): { kcal: number; how: string } {
-  if (!person.height_cm || !person.birth_year) return { kcal: to10(weightKg * 30), how: `${weightKg} kg × 30 calories, a common estimate for someone who trains. Add your height and birth year for a closer one.` };
+  if (!person.height_cm || !person.birth_year) return { kcal: to10(weightKg * 30), how: `${imperial() ? `${weight(weightKg)} × 13.6` : `${weightKg} kg × 30`} calories, a common estimate for someone who trains. Add your height and birth year for a closer one.` };
   const age = year - person.birth_year;
   const offset = person.sex === "male" ? 5 : person.sex === "female" ? -161 : -78;
   const rest = 10 * weightKg + 6.25 * person.height_cm - 5 * age + offset;
@@ -92,9 +93,9 @@ export function propose(weightKg: number, person: Pick<Person, "height_cm" | "bi
     how: {
       kcal:
         `${hold.how} That is ${hold.kcal.toLocaleString("en")} to hold your weight.` +
-        (cut ? ` Losing ${loss} kg a week means ${cut} fewer a day.` : "") +
+        (cut ? ` Losing ${weight(loss)} a week means ${cut} fewer a day.` : "") +
         (hold.kcal - cut < floor ? ` It stops at ${floor.toLocaleString("en")}: the app never goes lower.` : hold.kcal - cut > KCAL_MOST ? ` It stops at ${KCAL_MOST.toLocaleString("en")}: the app never goes higher.` : ""),
-      protein_g: `${weightKg} kg × 1.8 grams, a common amount for keeping muscle while training.${protein > high ? ` It stops at ${high}, which is plenty at any weight.` : ""}`,
+      protein_g: `${imperial() ? `${weight(weightKg)} × 0.82` : `${weightKg} kg × 1.8`} grams, a common amount for keeping muscle while training.${protein > high ? ` It stops at ${high}, which is plenty at any weight.` : ""}`,
       steps: "A common daily goal. The weekly review can change it.",
     },
   };

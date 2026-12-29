@@ -1,5 +1,6 @@
 // The Sunday review when there is no AI coach: the week's own numbers in plain sentences. It
 // changes no targets; the person does that in Settings. Pure, so it is tested.
+import { bodyWeight } from "./units";
 import type { Review } from "./review";
 
 export type WeekFacts = {
@@ -21,7 +22,7 @@ const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
 
 export function plainReview(f: WeekFacts, targets: Review["targets"]): Review {
   const change = f.weight_change_kg;
-  const moved = change == null ? null : Math.abs(change) < 0.05 ? "Your average weight did not change." : `Your average weight went ${change < 0 ? "down" : "up"} ${Math.abs(change).toFixed(1)} kg.`;
+  const moved = change == null ? null : Math.abs(change) < 0.05 ? "Your average weight did not change." : `Your average weight went ${change < 0 ? "down" : "up"} ${bodyWeight(Math.abs(change))}.`;
   const verdict: Review["verdict"] =
     change == null || f.weigh_ins < 3
       ? "not_enough_data"

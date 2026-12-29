@@ -1,3 +1,4 @@
+import { distance, imperial, roundKg } from "./units";
 import { Hono } from "hono";
 import { plannedSets, type Brief } from "./brief";
 import { Config, eveningTimes, kitNow, money, profileText, type Person } from "./config";
@@ -107,11 +108,11 @@ async function loadProgress(db: D1Database, today: string) {
   const trend = w.map((row) => {
     const from = addDays(row.date, -6);
     const win = w.filter((x) => x.date >= from && x.date <= row.date);
-    return { date: row.date, weight_kg: row.weight_kg, avg_7d: Math.round((win.reduce((s, x) => s + x.weight_kg, 0) / win.length) * 10) / 10 };
+    return { date: row.date, weight_kg: row.weight_kg, avg_7d: roundKg(win.reduce((s, x) => s + x.weight_kg, 0) / win.length) };
   });
   // The same 7-day average the day screen shows: weigh-ins from the last seven days, today included.
   const lastWeek = w.filter((x) => x.date > addDays(today, -7) && x.date <= today);
-  const average = lastWeek.length ? Math.round((lastWeek.reduce((s, x) => s + x.weight_kg, 0) / lastWeek.length) * 10) / 10 : null;
+  const average = lastWeek.length ? roundKg(lastWeek.reduce((s, x) => s + x.weight_kg, 0) / lastWeek.length) : null;
   const monday = weekStart(today);
   const week = [];
   for (let d = monday; d <= addDays(monday, 6); d = addDays(d, 1)) {
@@ -231,7 +232,7 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
       sets_done: setsBy.get(d) ?? 0,
       sets_planned: brief ? plannedSets(brief) : 0,
       extra_workouts: trained.get(d)?.extra ?? [],
-      from_watch: watched.results.filter((a) => a.date === d).map((a) => `${a.title}: ${Math.round(a.minutes)} min${a.distance_m ? `, ${(a.distance_m / 1000).toFixed(1)} km` : ""}`),
+      from_watch: watched.results.filter((a) => a.date === d).map((a) => `${a.title}: ${Math.round(a.minutes)} min${a.distance_m ? `, ${distance(a.distance_m)}` : ""}`),
     });
   }
   // What next week's targets are judged against: the latest targets before the Monday this
@@ -259,7 +260,7 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
         kept: inWeek.filter((d) => ["full", "light", "floor"].includes(d.closed_as)).length,
         missed: inWeek.filter((d) => d.closed_as === "miss").length,
         off: inWeek.filter((d) => d.closed_as === "off").length,
-        weight_change_kg: thisAvg == null || lastAvg == null ? null : Math.round((thisAvg - lastAvg) * 10) / 10,
+        weight_change_kg: thisAvg == null || lastAvg == null ? null : roundKg(thisAvg - lastAvg),
         weigh_ins: inWeek.filter((d) => d.weight_kg != null).length,
         protein_avg_g: logged.length ? Math.round(logged.reduce((n, d) => n + d.protein_logged_g, 0) / logged.length) : null,
         sets: inWeek.reduce((n, d) => n + d.sets_done, 0),
@@ -358,7 +359,7 @@ export function progressRoutes(deps: Deps) {
     const neck = num(body.neck_cm, 25, 60);
     const hip = num(body.hip_cm, 60, 180);
     if (!DATE_RE.test(date) || waist === undefined || neck === undefined || hip === undefined) {
-      return c.json({ error: "Enter the measurements in centimetres." }, 400);
+      return c.json({ error: imperial() ? "Enter the measurements in inches." : "Enter the measurements in centimetres." }, 400);
     }
     await c.env.DB.prepare(
       "INSERT INTO measurement (date, waist_cm, neck_cm, hip_cm) VALUES (?, ?, ?, ?) ON CONFLICT (date) DO UPDATE SET waist_cm = excluded.waist_cm, neck_cm = excluded.neck_cm, hip_cm = COALESCE(excluded.hip_cm, hip_cm)",
@@ -486,9 +487,9 @@ export function buildRecap(input: {
     volume_kg: lifted.reduce((n, w) => n + w.volume_kg, 0),
     watch_minutes: Math.round(watched.reduce((n, s) => n + (s.seconds ?? 0), 0) / 60),
     watch_km: Math.round(watched.reduce((n, s) => n + (s.distance_m ?? 0), 0) / 100) / 10,
-    weight_avg_kg: thisWeek == null ? null : Math.round(thisWeek * 10) / 10,
+    weight_avg_kg: thisWeek == null ? null : roundKg(thisWeek),
     /** This week's average against last week's. Null unless both weeks have a weigh-in. */
-    weight_change_kg: thisWeek == null || lastWeek == null ? null : Math.round((thisWeek - lastWeek) * 10) / 10,
+    weight_change_kg: thisWeek == null || lastWeek == null ? null : roundKg(thisWeek - lastWeek),
     records: recordEvents(workouts).filter((r) => r.date >= monday && r.date <= sunday),
     streak: input.streak,
   };

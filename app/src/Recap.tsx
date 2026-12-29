@@ -11,10 +11,10 @@ import { c, f } from "./theme";
 import { Icon, LoadNotice, Tap } from "./ui";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
+import { bodyWeight, distance, volume } from "./units";
 
 const short = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "long" });
 const letter = (key: string) => fromKey(key).toLocaleDateString(undefined, { weekday: "narrow" });
-const tonnes = (kg: number) => (kg >= 1000 ? `${(kg / 1000).toFixed(1)} t` : `${kg.toLocaleString()} kg`);
 
 export function RecapCard() {
   const { state, data, reload } = useLoad(api.recap);
@@ -51,11 +51,11 @@ function Picture({ data }: { data: Data }) {
   const facts: { value: string; label: string }[] = [];
   if (data.sessions) facts.push({ value: String(data.sessions), label: data.sessions === 1 ? "session" : "sessions" });
   if (data.sets) facts.push({ value: String(data.sets), label: data.sets === 1 ? "set" : "sets" });
-  if (data.volume_kg) facts.push({ value: tonnes(data.volume_kg), label: "lifted" });
-  if (data.watch_km) facts.push({ value: `${data.watch_km} km`, label: "on foot" });
+  if (data.volume_kg) facts.push({ value: volume(data.volume_kg), label: "lifted" });
+  if (data.watch_km) facts.push({ value: distance(data.watch_km * 1000), label: "on foot" });
   else if (data.watch_minutes) facts.push({ value: duration(data.watch_minutes), label: "on the watch" });
   if (data.weight_change_kg != null) {
-    facts.push({ value: `${data.weight_change_kg > 0 ? "+" : ""}${data.weight_change_kg.toFixed(1)} kg`, label: "against last week" });
+    facts.push({ value: `${data.weight_change_kg > 0 ? "+" : ""}${bodyWeight(data.weight_change_kg)}`, label: "against last week" });
   }
   const counted = data.days.filter((d) => d.status === "kept" || d.status === "miss").length;
   return (

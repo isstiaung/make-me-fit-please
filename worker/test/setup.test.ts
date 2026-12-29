@@ -185,7 +185,7 @@ describe("targets and goals set by hand", () => {
     const goal = { weight_kg: 47, body_fat_pct: null, date: null, weekly_loss_kg: 0.3 };
     expect((await put("goal", goal)).status).toBe(200);
     expect((await put("goal", { ...goal, weight_kg: 40 })).body.error).toMatch(/below a healthy weight/);
-    expect((await put("goal", { ...goal, weekly_loss_kg: 1 })).body.error).toMatch(/at most 0.48kg a week/);
+    expect((await put("goal", { ...goal, weekly_loss_kg: 1 })).body.error).toMatch(/at most 0.48 kg a week/);
   });
 });
 

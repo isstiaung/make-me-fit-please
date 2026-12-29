@@ -1,3 +1,4 @@
+import { forCoach, load, unitsRule } from "./units";
 import { z } from "zod";
 import { ask, type Credentials } from "./coach";
 
@@ -42,7 +43,7 @@ What you are given: up to three weeks of daily data (weight, how each day was cl
 
 How to judge the week:
 - Use the trend of the 7-day average weight, not single days. Under about 10 weigh-ins in the data there is not enough to judge the rate, so say so and leave calories alone.
-- On pace is within about 0.2kg a week of their target rate. Under half the target rate for two weeks running, with food logged on most days, is a stall. Faster than 1kg a week, or 1% of bodyweight, for two weeks is too fast and costs muscle.
+- On pace is within about ${load(0.2)} a week of their target rate. Under half the target rate for two weeks running, with food logged on most days, is a stall. Faster than ${load(1)} a week, or 1% of bodyweight, for two weeks is too fast and costs muscle.
 - Their food log is made of estimates, so logged calories can be well off. When the scale and the log disagree, believe the scale and adjust portions rather than lecturing about logging.
 - Extra workouts and watch sessions never count toward closing a day, but they are real training: include them when you judge how much they trained, and never call a day with one a day they did nothing.
 - Sleep and steps are null on days the watch did not sync or when they have none; do not read those as zero. If the week's nights were short or late, say so with the numbers. If four or more nights that week were under 6.5 hours and they train in the morning, make the one change for next week about sleep and not calories: tell them to switch on evening training (Settings, Reminders and alarm), which moves the wake-up and the session later together, until they are sleeping seven hours. If evening training is already on, make the change about bedtime instead.
@@ -51,8 +52,8 @@ How to judge the week:
 
 When the data includes "maintenance", they have reached their goal and the job has changed from losing weight to holding it, permanently. The rate-of-loss rules above no longer apply and there are no diet breaks. Judge the week like this instead:
 - The band in the data is where their 7-day average should stay. Inside it is "holding", and calories stay where they are. A single week at the edge is not drift.
-- "drifting_up" is the average above the top of the band, or rising by more than about 0.3kg a week for two weeks running. Lower calories by 100 to 150. "drifting_down" is the mirror image: raise them by 100 to 150.
-- Their first maintenance calories were an estimate from bodyweight, so expect to correct them once or twice in the first month. Weight usually rises by up to a kilogram in the first fortnight as food volume and glycogen return; that is not fat and not drift, so say so and hold.
+- "drifting_up" is the average above the top of the band, or rising by more than about ${load(0.3)} a week for two weeks running. Lower calories by 100 to 150. "drifting_down" is the mirror image: raise them by 100 to 150.
+- Their first maintenance calories were an estimate from bodyweight, so expect to correct them once or twice in the first month. Weight usually rises by up to ${load(1)} in the first fortnight as food volume and glycogen return; that is not fat and not drift, so say so and hold.
 - Training and the daily habits matter more now, not less: strength benchmarks should hold or rise, and the waist should stay where it was. A rising waist with a steady weight means the weight is coming from the wrong place; say so.
 - This is the phase where people stop tracking and regain. If days were missed or food went unlogged, name that as the risk, without moralising.
 
@@ -67,8 +68,8 @@ How to write: ${voice.trim() ? `${voiceText(voice)}\n` : `blunt and forward-look
 export async function writeReview(creds: Credentials, data: unknown, profile: string, person: Pick<Person, "partner" | "sex"> = { partner: "", sex: null }, weightKg: number | null = null, voice = ""): Promise<Review> {
   return ask(creds, {
     name: "weekly_review",
-    system: `${reviewSystem(person, { floor: kcalFloor(person.sex), ...proteinRange(weightKg) }, voice)}\n\n${profile}`,
-    text: `Write this week's review.\n\n<data>\n${JSON.stringify(data, null, 1)}\n</data>`,
+    system: `${reviewSystem(person, { floor: kcalFloor(person.sex), ...proteinRange(weightKg) }, voice)}${unitsRule()}\n\n${profile}`,
+    text: `Write this week's review.\n\n<data>\n${JSON.stringify(forCoach(data), null, 1)}\n</data>`,
     schema: ReviewSchema,
     effort: "high",
     refused: "The coach declined to write the review.",

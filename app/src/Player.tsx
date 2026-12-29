@@ -24,9 +24,10 @@ import { useLoad } from "./useLoad";
 import { ease, ms, tick, useReducedMotion } from "./motion";
 import { RestBar } from "./Workout";
 import { ShareWorkoutButton } from "./WorkoutShare";
+import { distanceText, distanceUnit, loadStep, readDistance, readWeight, volume as volumeWords, weightText, weightUnit } from "./units";
 
 type Props = { date: string; wid: string; onClose: () => void; openExercise: (name: string, id: string | null) => void };
-/** What is typed into a set. `min` keeps minutes as typed ("25." on the way to "25.5"); `sec` is what is saved. */
+/** What is typed into a set, in the person's units (`kg` may be pounds, `km` miles). `min` keeps minutes as typed ("25." on the way to "25.5"); `sec` is what is saved. */
 type Draft = { kg?: string; reps?: string; sec?: string; km?: string; min?: string };
 type Change = ReturnType<typeof useLiveWorkout>["change"];
 
@@ -41,8 +42,6 @@ function targetSeconds(target: string): number | null {
   const m = target.match(/(\d+)\s*(?:-|to)?\s*\d*\s*(sec|min)/i);
   return m ? Number(m[1]) * (/min/i.test(m[2]) ? 60 : 1) : null;
 }
-/** How much one press of + or − moves the weight. */
-const kgStep = (e: WorkoutExercise) => (e.info?.equipment.includes("barbell") ? 2.5 : e.info?.equipment.includes("kettlebell") ? 4 : 1);
 
 const loggedOf = (w: LiveWorkout, i: number) => w.sets.filter((s) => s.exercise_idx === i);
 const doneCount = (w: LiveWorkout, i: number) => loggedOf(w, i).length;
@@ -85,7 +84,7 @@ function guessFor(w: LiveWorkout, i: number, set: number) {
   const reps = mine?.reps ?? before?.reps ?? aim?.reps ?? last?.reps ?? (Number.isFinite(targetReps) ? targetReps : null);
   const sec = mine?.seconds ?? (e.kind === "duration" ? (aim?.reps ?? secs) : secs);
   const km = mine?.distance_m ?? last?.distance_m ?? null;
-  return { kg, reps, sec, km: km != null ? km / 1000 : null };
+  return { kg, reps, sec, metres: km };
 }
 
 const TYPE_MARK: Record<SetType, string> = { normal: "", warmup: "W", drop: "D", failure: "F" };
@@ -542,10 +541,10 @@ function SetCard(props: {
   const key = `${i}|${set}`;
   const draft = props.drafts[key] ?? {};
   const guess = useMemo(() => guessFor(w, i, set), [w, i, set]);
-  const kg = draft.kg ?? (guess.kg != null ? short(guess.kg) : "");
+  const kg = draft.kg ?? weightText(guess.kg);
   const reps = draft.reps ?? (guess.reps != null ? String(guess.reps) : "");
   const sec = draft.sec ?? (guess.sec != null ? String(guess.sec) : "");
-  const km = draft.km ?? (guess.km != null ? short(guess.km) : "");
+  const km = draft.km ?? distanceText(guess.metres);
   const minutes = draft.min ?? (sec ? short(num(sec)! / 60) : "");
   const typeMinutes = (v: string) => props.setDraft(key, { min: v, sec: num(v) != null ? String(Math.round(num(v)! * 60)) : "" });
   const isDone = w.sets.some((x) => x.exercise_idx === i && x.set_idx === set);
@@ -581,12 +580,12 @@ function SetCard(props: {
     const took = timing ? Math.round((Date.now() - startedAt) / 1000) : null;
     const values =
       e.kind === "weight_reps"
-        ? { weight_kg: num(kg), reps: num(reps) }
+        ? { weight_kg: readWeight(kg), reps: num(reps) }
         : e.kind === "reps"
           ? { reps: num(reps) }
           : e.kind === "duration"
             ? { seconds: took ?? num(sec) }
-            : { seconds: took ?? num(sec), distance_m: num(km) != null ? Math.round(num(km)! * 1000) : null };
+            : { seconds: took ?? num(sec), distance_m: readDistance(km) };
     endSet();
     tick();
     change({ op: "set", exercise: i, set, done: true, took_seconds: took, ...values });
@@ -624,7 +623,7 @@ function SetCard(props: {
       )}
       {!(timing && e.kind === "duration") && (
         <View style={s.steppers}>
-          {e.kind === "weight_reps" && <Stepper label="kg" value={kg} onText={(v) => props.setDraft(key, { kg: v })} onStep={(d) => step("kg", d * kgStep(e))} decimal />}
+          {e.kind === "weight_reps" && <Stepper label={weightUnit()} value={kg} onText={(v) => props.setDraft(key, { kg: v })} onStep={(d) => step("kg", d * loadStep(e.info?.equipment ?? []))} decimal />}
           {(e.kind === "weight_reps" || e.kind === "reps") && <Stepper label="reps" value={reps} onText={(v) => props.setDraft(key, { reps: v })} onStep={(d) => step("reps", d)} />}
           {e.kind === "duration" &&
             (inMinutes ? (
@@ -635,7 +634,7 @@ function SetCard(props: {
           {e.kind === "cardio" && (
             <>
               {!timing && <Stepper label="minutes" value={minutes} onText={typeMinutes} onStep={(d) => step("sec", d * 60)} decimal />}
-              <Stepper label="km" value={km} onText={(v) => props.setDraft(key, { km: v })} onStep={(d) => step("km", d * 0.5)} decimal />
+              <Stepper label={distanceUnit()} value={km} onText={(v) => props.setDraft(key, { km: v })} onStep={(d) => step("km", d * 0.5)} decimal />
             </>
           )}
         </View>
@@ -782,7 +781,7 @@ function Summary({ w, elapsed, onClose, onResume, error, waiting }: { w: LiveWor
       <View style={s.stats}>
         <Stat value={clock(elapsed)} label="time" />
         <Stat value={String(w.sets.length)} label={w.sets.length === 1 ? "set" : "sets"} />
-        {volume > 0 && <Stat value={`${Math.round(volume).toLocaleString()} kg`} label="lifted" />}
+        {volume > 0 && <Stat value={volumeWords(volume)} label="lifted" />}
       </View>
       {w.progress && (
         <Text style={w.progress.done >= w.progress.needed_for_full ? s.aim : s.note}>

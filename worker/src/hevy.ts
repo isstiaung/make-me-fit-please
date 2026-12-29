@@ -1,3 +1,4 @@
+import { distance, imperial } from "./units";
 import { dateKey } from "./clock";
 import { Hono } from "hono";
 import type { PlannedExercise, PlannedSession } from "./config";
@@ -176,7 +177,7 @@ function targetOf(sets: HevyRoutineSet[]): string {
   const secs = from.map((s) => s.duration_seconds).find((d): d is number => typeof d === "number" && d > 0);
   if (secs) return seconds(secs);
   const metres = from.map((s) => s.distance_meters).find((d): d is number => typeof d === "number" && d > 0);
-  if (metres) return metres >= 1000 ? `${Math.round(metres / 100) / 10} km` : `${metres} m`;
+  if (metres) return imperial() ? distance(metres) : metres >= 1000 ? `${Math.round(metres / 100) / 10} km` : `${metres} m`;
   return "8-12 reps";
 }
 

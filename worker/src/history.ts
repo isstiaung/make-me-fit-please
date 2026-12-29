@@ -5,6 +5,7 @@ import type { Brief } from "./brief";
 import { exerciseById, loadCustoms, resolveId, type Customs, type ExerciseKind } from "./library";
 import { keyOf } from "./names";
 import { aimFor, type Aim } from "./progression";
+import { distance, load as loadWords } from "./units";
 import { recordEvents } from "./records";
 import { isLocked, validDate } from "./status";
 import type { SessionExercise, SetType } from "./workouts";
@@ -178,10 +179,10 @@ export function aimsFrom(
 
 /** One set in words for the coach: "60kg x 5", "45 sec", "12", or "done" when no number was logged. */
 function setWords(s: StoredSet): string {
-  const load = [s.weight_kg != null ? `${s.weight_kg}kg` : null, s.reps != null ? `${s.reps}` : null].filter(Boolean).join(" x ");
+  const load = [s.weight_kg != null ? loadWords(s.weight_kg) : null, s.reps != null ? `${s.reps}` : null].filter(Boolean).join(" x ");
   if (load) return load;
   const time = s.seconds != null ? (s.seconds >= 120 ? `${Math.round(s.seconds / 60)} min` : `${s.seconds} sec`) : null;
-  return [time, s.distance_m ? `${(s.distance_m / 1000).toFixed(1)} km` : null].filter(Boolean).join(", ") || "done";
+  return [time, s.distance_m ? distance(s.distance_m) : null].filter(Boolean).join(", ") || "done";
 }
 
 export type DayTraining = {

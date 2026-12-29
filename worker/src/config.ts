@@ -1,4 +1,5 @@
 // Everything the user can change in Settings, with the defaults used until they do.
+import { height, weight, type Units } from "./units";
 import { EQUIPMENT_NAME, type Equipment, type ExerciseKind } from "./library";
 import { DEFAULT_ZONE } from "./clock";
 import { addDays, weekStart } from "./streak";
@@ -91,11 +92,13 @@ export type Person = {
   sex: "male" | "female" | null;
   time_zone: string;
   currency: string;
+  /** What weights and lengths are shown and typed in. They are always stored in metric. */
+  units: Units;
   partner: string;
   paid_to: string;
   set_up: string | null;
 };
-export const DEFAULT_PERSON: Person = { name: "", height_cm: null, birth_year: null, sex: null, time_zone: DEFAULT_ZONE, currency: "USD", partner: "", paid_to: "", set_up: null };
+export const DEFAULT_PERSON: Person = { name: "", height_cm: null, birth_year: null, sex: null, time_zone: DEFAULT_ZONE, currency: "USD", units: "metric", partner: "", paid_to: "", set_up: null };
 
 /** An amount in the person's currency, such as "₹1,500" or "$20". */
 export const money = (amount: number, currency: string): string => new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
@@ -448,20 +451,20 @@ export function profileText(
     person.name && `Their name is ${person.name}.`,
     person.birth_year && `${year - person.birth_year} years old.`,
     person.sex && `${person.sex === "male" ? "Male" : "Female"}.`,
-    person.height_cm && `${person.height_cm}cm tall.`,
+    person.height_cm && `${height(person.height_cm)} tall.`,
     profile.about.trim(),
   ].filter(Boolean);
   const aims = [
     goal.body_fat_pct != null && `about ${goal.body_fat_pct}% body fat`,
-    goal.weight_kg != null && `roughly ${goal.weight_kg}kg`,
+    goal.weight_kg != null && `roughly ${weight(goal.weight_kg)}`,
     goal.date != null && `by ${goal.date}`,
   ].filter(Boolean);
   return [
     facts.length ? `Who they are: ${facts.join(" ")}` : null,
     holding
-      ? `They have reached their goal and are now maintaining: the aim is to hold their 7-day average weight between ${holding.low_kg}kg and ${holding.high_kg}kg, keep training, and keep the habits. They are no longer trying to lose weight.`
+      ? `They have reached their goal and are now maintaining: the aim is to hold their 7-day average weight between ${weight(holding.low_kg)} and ${weight(holding.high_kg)}, keep training, and keep the habits. They are no longer trying to lose weight.`
       : aims.length
-        ? `Their goal: ${aims.join(", ")}, losing about ${goal.weekly_loss_kg}kg a week while keeping muscle.`
+        ? `Their goal: ${aims.join(", ")}, losing about ${weight(goal.weekly_loss_kg)} a week while keeping muscle.`
         : null,
     profile.equipment.trim() ? `What they have to train with: ${profile.equipment}` : null,
     kitNow

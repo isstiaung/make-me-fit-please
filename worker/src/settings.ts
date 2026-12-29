@@ -30,6 +30,7 @@ import { EQUIPMENT, EQUIPMENT_NAME, exerciseById, loadCustoms, missingKit, resol
 import { fitExercise } from "./swaps";
 import { minutesOf, setZone, todayKey as clockToday, validZone } from "./clock";
 import { server } from "./server";
+import { imperial, isUnits, roundKg, setUnits, weight, weightRange } from "./units";
 import { FALLBACK_TARGETS, GOAL_TOO_LOW, goalTooLow, kcalFloor, mostWeeklyLoss, PACES, proteinRange, propose, targetsProblem, type Pace } from "./targets";
 import { trainingProblem } from "./plan";
 import { isStarter, STARTERS, starterPlan, switchPlan } from "./starters";
@@ -53,19 +54,21 @@ function cleanPerson(v: Partial<Person> | null, today: string, current: Person):
   const year = Number(today.slice(0, 4));
   const next = { ...current, ...v, set_up: current.set_up };
   if (!text(next.name, 40) || !text(next.partner, 40) || !text(next.paid_to, 40)) return "Names can be up to 40 characters.";
-  if (next.height_cm != null && !between(next.height_cm, 100, 230)) return "Height must be 100 to 230 cm.";
+  if (next.height_cm != null && !between(next.height_cm, 100, 230)) return imperial() ? "Height must be 3 ft 4 in to 7 ft 6 in." : "Height must be 100 to 230 cm.";
   if (next.birth_year != null && !between(next.birth_year, 1900, year)) return "Enter the year you were born.";
   if (next.birth_year != null && year - next.birth_year < 18) return "This app is for adults only.";
   if (next.sex != null && next.sex !== "male" && next.sex !== "female") return "Pick male, female, or leave it unset.";
   if (!validZone(next.time_zone)) return "That time zone is not one the server knows. Use a name such as Europe/London.";
   if (typeof next.currency !== "string" || !/^[A-Z]{3}$/.test(next.currency)) return "The currency is a three-letter code, such as USD or INR.";
+  if (!isUnits(next.units)) return "Pick kilograms or pounds.";
   return {
     name: next.name.trim(),
-    height_cm: next.height_cm == null ? null : Math.round(next.height_cm),
+    height_cm: next.height_cm == null ? null : Math.round(next.height_cm * 10) / 10,
     birth_year: next.birth_year == null ? null : Math.round(next.birth_year),
     sex: next.sex ?? null,
     time_zone: next.time_zone,
     currency: next.currency,
+    units: next.units,
     partner: next.partner.trim(),
     paid_to: next.paid_to.trim(),
     set_up: current.set_up,
@@ -126,7 +129,7 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
     between(v?.weekly_loss_kg, 0, 1) &&
     (v?.date == null || (validDate(v.date) && v.date > today))
       ? { weight_kg: v.weight_kg ?? null, body_fat_pct: v.body_fat_pct ?? null, date: v.date ?? null, weekly_loss_kg: v.weekly_loss_kg }
-      : "Goal weight must be 35 to 250kg, body fat 5 to 50%, weekly loss 0 to 1kg, and the date in the future. Any but the weekly loss can be left empty.",
+      : `Goal weight must be ${weightRange(35, 250)}, body fat 5 to 50%, weekly loss 0 to ${weight(1)}, and the date in the future. Any but the weekly loss can be left empty.`,
   person: (v: Person, today, current) => cleanPerson(v, today, current),
   profile: (v: Profile) =>
     text(v?.about, 600) && text(v?.equipment, 800) && text(v?.diet, 600) && text(v?.schedule, 600) && text(v?.notes, 600)
@@ -196,7 +199,7 @@ const lastWeight = async (db: D1Database, today: string): Promise<number | null>
 /** The same weight the page's own limits go by: the 7-day average, or the last weigh-in without one. */
 async function settingsWeight(db: D1Database, today: string): Promise<number | null> {
   const row = await db.prepare("SELECT AVG(weight_kg) AS kg FROM day WHERE weight_kg IS NOT NULL AND date > date(?, '-7 days') AND date <= ?").bind(today, today).first<{ kg: number | null }>();
-  return row?.kg == null ? lastWeight(db, today) : Math.round(row.kg * 10) / 10;
+  return row?.kg == null ? lastWeight(db, today) : roundKg(row.kg);
 }
 
 const personRow = (db: D1Database, person: Person, date: string) =>
@@ -245,7 +248,7 @@ async function snapshot(db: D1Database, today: string) {
     .bind(today, today)
     .all<{ weight_kg: number }>();
   const average = weights.results.length
-    ? Math.round((weights.results.reduce((sum, r) => sum + r.weight_kg, 0) / weights.results.length) * 10) / 10
+    ? roundKg(weights.results.reduce((sum, r) => sum + r.weight_kg, 0) / weights.results.length)
     : null;
   const program = cfg.get("program", today);
   const goal = cfg.get("goal", today);
@@ -429,7 +432,7 @@ export function settingsRoutes(deps: Deps) {
       if (!weights.results.length) {
         return c.json({ error: "Weigh in first. Maintenance holds the weight you are at, so it needs a weigh-in from the last week." }, 409);
       }
-      const average = Math.round((weights.results.reduce((sum, r) => sum + r.weight_kg, 0) / weights.results.length) * 10) / 10;
+      const average = roundKg(weights.results.reduce((sum, r) => sum + r.weight_kg, 0) / weights.results.length);
       // Holding is never fewer calories than losing.
       kcal = Math.max(maintenanceKcal(average), current.kcal);
       next = { ...program, maintenance_from: today, maintenance_hold_kg: average };
@@ -512,11 +515,13 @@ export function settingsRoutes(deps: Deps) {
   // each part is changed in its own place in Settings.
   app.post("/setup/propose", async (c) => {
     const body = await c.req.json<{ weight_kg?: unknown; pace?: unknown; person?: Partial<Person> }>().catch(() => null);
+    // The sums are explained in the units just picked, which are not saved yet.
+    if (body?.person?.units !== undefined) setUnits(body.person.units);
     const today = deps.todayKey();
     const cfg = await Config.load(c.env.DB);
     const person = cleanPerson(body?.person ?? {}, today, cfg.get("person", today));
     if (typeof person === "string") return c.json({ error: person }, 400);
-    if (!between(body?.weight_kg, 35, 250)) return c.json({ error: "Enter your weight, 35 to 250 kg." }, 400);
+    if (!between(body?.weight_kg, 35, 250)) return c.json({ error: `Enter your weight, ${weightRange(35, 250)}.` }, 400);
     if (body?.pace != null && !(typeof body.pace === "string" && body.pace in PACES)) return c.json({ error: "Pick a pace." }, 400);
     return c.json(propose(body!.weight_kg as number, person, (body?.pace as Pace | null) ?? null, Number(today.slice(0, 4))));
   });
@@ -532,14 +537,15 @@ export function settingsRoutes(deps: Deps) {
     // The new time zone decides what today is, so it is taken first.
     if (b.person?.time_zone !== undefined && !validZone(b.person.time_zone)) return c.json({ error: "That time zone is not one the server knows." }, 400);
     if (b.person?.time_zone) setZone(b.person.time_zone);
+    if (b.person?.units !== undefined) setUnits(b.person.units);
     const today = clockToday();
     const person = cleanPerson(b.person ?? {}, today, before.get("person", today));
     if (typeof person === "string") return c.json({ error: person }, 400);
-    const weight = b.weight_kg;
-    if (!between(weight, 35, 250)) return c.json({ error: "Enter your weight, 35 to 250 kg." }, 400);
+    const weighs = b.weight_kg;
+    if (!between(weighs, 35, 250)) return c.json({ error: `Enter your weight, ${weightRange(35, 250)}.` }, 400);
     const losing = b.pace != null;
     if (losing && !(typeof b.pace === "string" && b.pace in PACES)) return c.json({ error: "Pick a pace." }, 400);
-    if (losing && !(between(b.goal_kg, 35, 250) && b.goal_kg < weight)) return c.json({ error: "Your goal weight should be below your weight now. To hold your weight, pick that instead." }, 400);
+    if (losing && !(between(b.goal_kg, 35, 250) && b.goal_kg < weighs)) return c.json({ error: "Your goal weight should be below your weight now. To hold your weight, pick that instead." }, 400);
     if (losing && goalTooLow(b.goal_kg as number, person.height_cm)) return c.json({ error: GOAL_TOO_LOW }, 400);
     const has = Array.isArray(b.equipment) ? EQUIPMENT.filter((x) => (b.equipment as unknown[]).includes(x)) : [];
     // An app from before there was a choice does not send a plan.
@@ -550,9 +556,9 @@ export function settingsRoutes(deps: Deps) {
     if (typeof foods === "string") return c.json({ error: foods }, 400);
     if (foods.length < 3) return c.json({ error: "Pick at least three protein foods: a bad day still counts when three are ticked." }, 400);
     const year = Number(today.slice(0, 4));
-    const proposal = propose(weight, person, losing ? (b.pace as Pace) : null, year);
+    const proposal = propose(weighs, person, losing ? (b.pace as Pace) : null, year);
     const t = b.targets ?? proposal.targets;
-    const wrong = targetsProblem(t, person.sex, weight);
+    const wrong = targetsProblem(t, person.sex, weighs);
     if (wrong) return c.json({ error: wrong }, 400);
     const wake = { hour: b.wake?.hour ?? 7, minute: b.wake?.minute ?? 0 };
     if (!between(wake.hour, 0, 23) || !between(wake.minute, 0, 59)) return c.json({ error: "Enter a wake-up time." }, 400);
@@ -563,8 +569,8 @@ export function settingsRoutes(deps: Deps) {
     const next: Partial<typeof DEFAULTS> = {
       person: { ...person, set_up: today },
       // After midday a day is mostly gone, so counting starts tomorrow and today is practice.
-      program: { start: minutesOf(new Date()) < 12 * 60 ? today : addDays(today, 1), maintenance_from: losing ? null : today, maintenance_hold_kg: losing ? null : weight },
-      goal: { weight_kg: losing ? (b.goal_kg as number) : weight, body_fat_pct: null, date: null, weekly_loss_kg: proposal.weekly_loss_kg },
+      program: { start: minutesOf(new Date()) < 12 * 60 ? today : addDays(today, 1), maintenance_from: losing ? null : today, maintenance_hold_kg: losing ? null : weighs },
+      goal: { weight_kg: losing ? (b.goal_kg as number) : weighs, body_fat_pct: null, date: null, weekly_loss_kg: proposal.weekly_loss_kg },
       kit: { home: has, gym: ["barbell", "dumbbell", "bench", "band"], park: [], anywhere: [] },
       training,
       checklist: foods,
@@ -575,7 +581,7 @@ export function settingsRoutes(deps: Deps) {
         db.prepare("INSERT INTO config (key, effective_from, body) VALUES (?, ?, ?) ON CONFLICT (key, effective_from) DO UPDATE SET body = excluded.body, updated_at = datetime('now')").bind(key, today, JSON.stringify(value)),
       ),
       db.prepare("INSERT INTO target_set (effective_from, kcal, protein_g, steps, reason, source) VALUES (?, ?, ?, ?, 'From setup', 'hand') ON CONFLICT (effective_from) DO UPDATE SET kcal = excluded.kcal, protein_g = excluded.protein_g, steps = excluded.steps, reason = excluded.reason, source = 'hand'").bind(today, Math.round(t.kcal as number), Math.round(t.protein_g as number), Math.round(t.steps as number)),
-      db.prepare("INSERT INTO day (date, weight_kg) VALUES (?, ?) ON CONFLICT (date) DO UPDATE SET weight_kg = excluded.weight_kg").bind(today, weight),
+      db.prepare("INSERT INTO day (date, weight_kg) VALUES (?, ?) ON CONFLICT (date) DO UPDATE SET weight_kg = excluded.weight_kg").bind(today, weighs),
       // A plan handed out before setup was not theirs.
       db.prepare("DELETE FROM brief WHERE date = ?").bind(today),
     ]);
@@ -649,7 +655,7 @@ export function settingsRoutes(deps: Deps) {
       const before = cfg.get("goal", today);
       if (goal.weight_kg != null && goal.weight_kg !== before.weight_kg && goalTooLow(goal.weight_kg, cfg.get("person", today).height_cm)) return c.json({ error: GOAL_TOO_LOW }, 400);
       const most = mostWeeklyLoss(await settingsWeight(c.env.DB, today));
-      if (goal.weekly_loss_kg > most && goal.weekly_loss_kg !== before.weekly_loss_kg) return c.json({ error: `For your weight, aim to lose at most ${most}kg a week.` }, 400);
+      if (goal.weekly_loss_kg > most && goal.weekly_loss_kg !== before.weekly_loss_kg) return c.json({ error: `For your weight, aim to lose at most ${weight(most)} a week.` }, 400);
     }
     if (key === "person") {
       // The new time zone decides what today is.
@@ -657,6 +663,7 @@ export function settingsRoutes(deps: Deps) {
       const zone = cfg.get("person", today).time_zone;
       const before = today;
       setZone(person.time_zone);
+      setUnits(person.units);
       today = deps.todayKey();
       // Going west it can be yesterday again, and settings left with the later date would drop out
       // of force until it comes round, and then win over anything changed in between.

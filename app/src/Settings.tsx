@@ -21,6 +21,7 @@ import { useLoad } from "./useLoad";
 import { closeDay, flush, outbox } from "./workoutSync";
 import type { SettingsSection } from "./nav";
 import { Icon, IconButton, LoadNotice, Notice, Tap, type IconName } from "./ui";
+import { bodyNumber, bodyWeight, heightText, readHeight, readWeight, weightText, weightUnit, weightWords } from "./units";
 
 const day = (key: string) =>
   fromKey(key).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
@@ -56,7 +57,7 @@ const SECTIONS: { id: SettingsSection; title: string; icon: IconName; group: str
     group: "Your plan",
     summary: (d) => `${d.targets.kcal.toLocaleString()} kcal, ${d.targets.protein_g}g protein, ${d.targets.steps.toLocaleString()} steps`,
   },
-  { id: "goal", title: "Goal", icon: "flag-checkered", group: "Your plan", summary: (d) => (d.goal.weight_kg == null ? "Not set" : `${d.goal.weight_kg} kg${d.goal.body_fat_pct != null ? ` and ${d.goal.body_fat_pct}% body fat` : ""}${d.goal.date ? ` by ${shortDay(d.goal.date)}` : ""}`) },
+  { id: "goal", title: "Goal", icon: "flag-checkered", group: "Your plan", summary: (d) => (d.goal.weight_kg == null ? "Not set" : `${weightWords(d.goal.weight_kg)}${d.goal.body_fat_pct != null ? ` and ${d.goal.body_fat_pct}% body fat` : ""}${d.goal.date ? ` by ${shortDay(d.goal.date)}` : ""}`) },
   {
     id: "program",
     title: "Program and maintenance",
@@ -64,7 +65,7 @@ const SECTIONS: { id: SettingsSection; title: string; icon: IconName; group: str
     group: "Your plan",
     summary: (d) =>
       d.maintenance
-        ? `Maintaining ${d.maintenance.low_kg.toFixed(1)} to ${d.maintenance.high_kg.toFixed(1)} kg`
+        ? `Maintaining ${bodyNumber(d.maintenance.low_kg)} to ${bodyWeight(d.maintenance.high_kg)}`
         : d.program_started
           ? `Started ${shortDay(d.program.start)}, losing weight`
           : `Starts ${shortDay(d.program.start)}`,
@@ -317,7 +318,7 @@ function Card(props: { title: string; hint?: string; children: ReactNode; onSave
   );
 }
 
-function Num(props: { label: string; value: string; onChange: (v: string) => void; unit?: string }) {
+function Num(props: { label: string; value: string; onChange: (v: string) => void; unit?: string; words?: boolean }) {
   return (
     <View style={s.field}>
       <Text style={s.dim}>{props.label}</Text>
@@ -327,7 +328,7 @@ function Num(props: { label: string; value: string; onChange: (v: string) => voi
         onChangeText={props.onChange}
         placeholder={props.unit}
         placeholderTextColor={c.dim}
-        keyboardType="decimal-pad"
+        keyboardType={props.words ? "default" : "decimal-pad"}
       />
     </View>
   );
@@ -368,8 +369,10 @@ const optional = (text: string) => (text.trim() ? num(text) : null);
 
 function PersonCard({ data, save }: CardProps) {
   const p = data.person;
-  const [v, setV] = useState({ ...p, height_cm: String(p.height_cm ?? ""), birth_year: String(p.birth_year ?? "") });
+  const [v, setV] = useState({ ...p, units: p.units ?? "metric", height_cm: heightText(p.height_cm), birth_year: String(p.birth_year ?? "") });
   const set = (k: keyof typeof v) => (value: string) => setV({ ...v, [k]: value });
+  /** The height in the box, or exactly as it was if nobody changed it: feet and inches are shown rounded. */
+  const height = () => (v.height_cm === heightText(p.height_cm, v.units) ? p.height_cm : readHeight(v.height_cm, v.units));
   const words = (label: string, key: "name" | "time_zone" | "currency" | "partner" | "paid_to", placeholder: string, capitals: "words" | "none" | "characters" = "words") => (
     <View style={s.field}>
       <Text style={s.label}>{label}</Text>
@@ -381,17 +384,36 @@ function PersonCard({ data, save }: CardProps) {
       title="About you"
       hint="Kept on your own server. Your birth year and height make the calorie sums closer, and your height and sex the body-fat estimate."
       onSave={() =>
-        save(
+        v.height_cm.trim() && height() == null
+          ? Alert.alert("Check the height", "Write it like 5'7\".")
+          : save(
           "person",
-          { ...v, height_cm: optional(v.height_cm), birth_year: optional(v.birth_year), currency: v.currency.trim().toUpperCase(), time_zone: v.time_zone.trim() },
+          { ...v, height_cm: height(), birth_year: optional(v.birth_year), currency: v.currency.trim().toUpperCase(), time_zone: v.time_zone.trim() },
           "Saved.",
         )
       }
     >
       {words("Name", "name", "Your name")}
       <View style={s.row}>
-        <Num label="Height" value={v.height_cm} onChange={set("height_cm")} unit="cm" />
+        <Num label="Height" value={v.height_cm} onChange={set("height_cm")} unit={v.units === "imperial" ? "5'7\"" : "cm"} words={v.units === "imperial"} />
         <Num label="Year of birth" value={v.birth_year} onChange={set("birth_year")} />
+      </View>
+      <Text style={s.label}>Weights and lengths</Text>
+      <View style={s.chips}>
+        {([["metric", "Kilograms, centimetres"], ["imperial", "Pounds, inches"]] as const).map(([id, label]) => (
+          <Tap
+            key={id}
+            style={[s.chip, v.units === id && s.chipOn]}
+            onPress={() => {
+              // The height in the box is said again in the new units; nothing else here has any.
+              setV({ ...v, units: id, height_cm: heightText(height(), id) });
+            }}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: v.units === id }}
+          >
+            <Text style={[s.chipText, v.units === id && s.chipTextOn]}>{label}</Text>
+          </Tap>
+        ))}
       </View>
       <Text style={s.label}>Sex, for the formulas</Text>
       <View style={s.chips}>
@@ -485,11 +507,14 @@ function ServerCard({ settings, onNewKey }: { settings: Settings | null; onNewKe
   );
 }
 
+/** A weight as typed, or as it was if nobody changed it: pounds are shown rounded. */
+const kept = (text: string, was: number | null): number | null => (text === weightText(was) ? was : readWeight(text));
+
 function GoalCard({ data, save }: CardProps) {
   const [v, setV] = useState({
-    weight_kg: String(data.goal.weight_kg ?? ""),
+    weight_kg: weightText(data.goal.weight_kg),
     body_fat_pct: String(data.goal.body_fat_pct ?? ""),
-    weekly_loss_kg: String(data.goal.weekly_loss_kg),
+    weekly_loss_kg: weightText(data.goal.weekly_loss_kg),
     date: data.goal.date ?? "",
   });
   return (
@@ -499,15 +524,15 @@ function GoalCard({ data, save }: CardProps) {
       onSave={() =>
         save(
           "goal",
-          { weight_kg: optional(v.weight_kg), body_fat_pct: optional(v.body_fat_pct), weekly_loss_kg: num(v.weekly_loss_kg), date: v.date.trim() || null },
+          { weight_kg: kept(v.weight_kg, data.goal.weight_kg), body_fat_pct: optional(v.body_fat_pct), weekly_loss_kg: kept(v.weekly_loss_kg, data.goal.weekly_loss_kg) ?? 0, date: v.date.trim() || null },
           "Goal saved. The coach uses it from the next brief.",
         )
       }
     >
       <View style={s.row}>
-        <Num label="Weight" value={v.weight_kg} onChange={(weight_kg) => setV({ ...v, weight_kg })} unit="kg" />
+        <Num label="Weight" value={v.weight_kg} onChange={(weight_kg) => setV({ ...v, weight_kg })} unit={weightUnit()} />
         <Num label="Body fat" value={v.body_fat_pct} onChange={(body_fat_pct) => setV({ ...v, body_fat_pct })} unit="%" />
-        <Num label="Loss a week" value={v.weekly_loss_kg} onChange={(weekly_loss_kg) => setV({ ...v, weekly_loss_kg })} unit="kg" />
+        <Num label="Loss a week" value={v.weekly_loss_kg} onChange={(weekly_loss_kg) => setV({ ...v, weekly_loss_kg })} unit={weightUnit()} />
       </View>
       <View style={s.field}>
         <Text style={s.dim}>By (year-month-day), if you have a date in mind</Text>
@@ -1207,7 +1232,7 @@ function MaintenanceCard({ data, onChange }: { data: Settings; onChange: (on: bo
     Alert.alert(
       on ? "Start maintenance?" : "Go back to losing weight?",
       on
-        ? `From tomorrow calories go to about ${estimate?.toLocaleString()} kcal, and the aim becomes holding your weight within a kilogram either side of today's 7-day average. The day rules, streak and stake do not change.`
+        ? `From tomorrow calories go to about ${estimate?.toLocaleString()} kcal, and the aim becomes holding your weight within ${weightWords(1)} either side of today's 7-day average. The day rules, streak and stake do not change.`
         : "From tomorrow calories return to what they were before maintenance began, and the coach goes back to judging your rate of loss.",
       [
         { text: "Cancel", style: "cancel" },
@@ -1218,7 +1243,7 @@ function MaintenanceCard({ data, onChange }: { data: Settings; onChange: (on: bo
     return (
       <Card title="Maintenance">
         <Text style={s.body}>
-          Maintaining since {day(m.since)}. The aim is to keep your 7-day average between {m.low_kg.toFixed(1)} and {m.high_kg.toFixed(1)} kg. The coach
+          Maintaining since {day(m.since)}. The aim is to keep your 7-day average between {bodyNumber(m.low_kg)} and {bodyWeight(m.high_kg)}. The coach
           adjusts calories on Sundays to keep it there.
         </Text>
         <Text style={s.dim}>Days still have to be closed, and misses still cost what they did.</Text>
@@ -1233,8 +1258,8 @@ function MaintenanceCard({ data, onChange }: { data: Settings; onChange: (on: bo
       title="Maintenance"
       hint={
         data.goal_reached
-          ? `Your 7-day average has reached ${data.goal.weight_kg} kg. When your waist and photos agree, start holding here.`
-          : `For when you reach ${data.goal.weight_kg} kg. Calories rise to maintenance and the aim becomes holding your weight, with the same daily rules.`
+          ? `Your 7-day average has reached ${weightWords(data.goal.weight_kg ?? 0)}. When your waist and photos agree, start holding here.`
+          : `For when you reach ${weightWords(data.goal.weight_kg ?? 0)}. Calories rise to maintenance and the aim becomes holding your weight, with the same daily rules.`
       }
     >
       {estimate == null ? (

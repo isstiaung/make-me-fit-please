@@ -12,13 +12,14 @@ import { c, f } from "./theme";
 import { Icon, IconButton, LoadNotice, Tap } from "./ui";
 import { useLoad } from "./useLoad";
 import { ShareWorkoutButton } from "./WorkoutShare";
+import { volume as volumeWords } from "./units";
 
 const longDate = (key: string) => fromKey(key).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 const dayDate = (key: string) => fromKey(key).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 const shortDate = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const monthTitle = (key: string) => fromKey(`${key}-01`).toLocaleDateString(undefined, { month: "long", year: "numeric" });
 const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
-const volume = (kg: number) => (kg >= 1000 ? `${(kg / 1000).toFixed(1)} t` : kg > 0 ? `${kg.toLocaleString()} kg` : "");
+const volume = (kg: number) => (kg > 0 ? volumeWords(kg) : "");
 
 type Nav = { onBack: () => void; openWorkout: (id: string) => void; openExercise: (name: string, id?: string | null) => void };
 

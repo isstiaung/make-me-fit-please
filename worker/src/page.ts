@@ -1,3 +1,4 @@
+import { bodyWeight } from "./units";
 import { money, type Rules } from "./config";
 import type { StakeWeek } from "./stake";
 import { esc } from "./esc";
@@ -82,9 +83,9 @@ export function renderPage(d: PageData): string {
       : `${d.streak} day${d.streak === 1 ? "" : "s"} in a row`;
   const HOLDING = { inside: "inside it", above: "above it", below: "below it", unknown: "no weigh-ins this week" } as Record<string, string>;
   const change = d.maintenance
-    ? `Holding ${d.maintenance.low_kg.toFixed(1)} to ${d.maintenance.high_kg.toFixed(1)} kg since ${fmt(d.maintenance.since)}: ${HOLDING[d.maintenance.position]}`
+    ? `Holding ${bodyWeight(d.maintenance.low_kg)} to ${bodyWeight(d.maintenance.high_kg)} since ${fmt(d.maintenance.since)}: ${HOLDING[d.maintenance.position]}`
     : d.weight_avg_7d != null && d.weight_first != null
-      ? `${(d.weight_avg_7d - d.weight_first >= 0 ? "+" : "")}${(d.weight_avg_7d - d.weight_first).toFixed(1)} kg since the start`
+      ? `${(d.weight_avg_7d - d.weight_first >= 0 ? "+" : "")}${bodyWeight(d.weight_avg_7d - d.weight_first)} since the start`
       : "";
 
   const rows = d.days
@@ -92,7 +93,7 @@ export function renderPage(d: PageData): string {
       const label = day.status === "kept" ? TYPE[day.day_type ?? ""] : STATUS_LABEL[day.status];
       const cls = day.status === "kept" ? "kept" : day.status === "miss" ? "miss" : "open";
       const evidence = [
-        day.weight_kg != null ? `${day.weight_kg.toFixed(1)} kg` : "No weigh-in",
+        day.weight_kg != null ? bodyWeight(day.weight_kg) : "No weigh-in",
         `Protein ${day.protein_g}/${day.protein_target}g`,
         day.sets_planned ? `${day.sets_done}/${day.sets_planned} sets` : day.status === "off" ? "Nothing expected" : "No session planned",
         ...(day.habits_total ? [`Habits ${day.habits_done}/${day.habits_total}`] : []),
@@ -111,7 +112,7 @@ export function renderPage(d: PageData): string {
 <h1>${esc(whose)}</h1>
 <p class="big${d.misses_in_a_row > 0 ? " bad" : ""}">${esc(headline)}</p>
 <div class="stats">
-<div class="stat"><b>${d.weight_avg_7d != null ? `${d.weight_avg_7d.toFixed(1)} kg` : "No data"}</b><span>7-day average weight${change ? `<br>${esc(change)}` : ""}</span></div>
+<div class="stat"><b>${d.weight_avg_7d != null ? bodyWeight(d.weight_avg_7d) : "No data"}</b><span>7-day average weight${change ? `<br>${esc(change)}` : ""}</span></div>
 ${fines || d.owed_inr > 0 ? `<div class="stat"><b>${esc(inr(d.owed_inr))}</b><span>Owed so far</span></div>` : ""}
 </div>
 ${owedWeeks ? `<h2>What is owed</h2><ul class="owed">${owedWeeks}</ul>` : ""}

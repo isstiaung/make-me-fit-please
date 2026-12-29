@@ -20,9 +20,11 @@ import { c, f } from "./theme";
 import { useAction } from "./useAction";
 import { useLoad } from "./useLoad";
 import { LoadNotice, Tap, WeekStrip } from "./ui";
+import { bodyNumber, bodyWeight, distance, distanceUnit, lengthText, lengthUnit, lengthWords, readDistance, readLength, weightUnit, weightWords } from "./units";
 
 const short = (key: string) => fromKey(key).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const toNum = (v: string) => (v.trim() && !Number.isNaN(Number(v.replace(",", "."))) ? Number(v.replace(",", ".")) : null);
+const toKm = (v: string) => { const m = readDistance(v); return m == null ? null : m / 1000; };
 
 const VERDICT = {
   on_track: "On track",
@@ -119,13 +121,13 @@ function Weight({ data }: { data: Data }) {
       <Text style={s.cardTitle}>Weight, 7-day average</Text>
       <View style={s.rowBetween}>
         <Text style={s.big}>
-          {last.avg_7d.toFixed(1)}
-          <Text style={s.unit}> kg</Text>
+          {bodyNumber(last.avg_7d)}
+          <Text style={s.unit}> {weightUnit()}</Text>
         </Text>
         <View style={s.right}>
           <Text style={[s.strong, change > 0 && s.warn]}>
             {change > 0 ? "+" : ""}
-            {change.toFixed(1)} kg
+            {bodyWeight(change)}
           </Text>
           <Text style={s.dim}>since {short(first.date)}</Text>
         </View>
@@ -141,12 +143,12 @@ function Weight({ data }: { data: Data }) {
       )}
       {data.maintenance ? (
         <Text style={[s.dim, (data.maintenance.position === "above" || data.maintenance.position === "below") && s.warn]}>
-          Maintaining since {short(data.maintenance.since)}: holding {data.maintenance.low_kg.toFixed(1)} to {data.maintenance.high_kg.toFixed(1)} kg. Your
+          Maintaining since {short(data.maintenance.since)}: holding {bodyNumber(data.maintenance.low_kg)} to {bodyWeight(data.maintenance.high_kg)}. Your
           average is {BAND[data.maintenance.position]}.
         </Text>
       ) : (
         <Text style={s.dim}>
-          {recent.length} weigh-in{recent.length === 1 ? "" : "s"} shown{data.goal.weight_kg != null ? `, goal ${data.goal.weight_kg} kg` : ""}
+          {recent.length} weigh-in{recent.length === 1 ? "" : "s"} shown{data.goal.weight_kg != null ? `, goal ${weightWords(data.goal.weight_kg)}` : ""}
         </Text>
       )}
     </View>
@@ -160,7 +162,7 @@ function GoalReached({ data, onStarted }: { data: Data; onStarted: () => void })
   const start = () =>
     Alert.alert(
       "Start maintenance?",
-      "From tomorrow your calories go up to an estimate of maintenance, and the coach tunes them each Sunday. The aim becomes holding your weight within a kilogram either side of today's average. The day rules, streak and stake stay exactly as they are. You can go back in Settings.",
+      `From tomorrow your calories go up to an estimate of maintenance, and the coach tunes them each Sunday. The aim becomes holding your weight within ${weightWords(1)} either side of today's average. The day rules, streak and stake stay exactly as they are. You can go back in Settings.`,
       [
         { text: "Not yet", style: "cancel" },
         {
@@ -176,7 +178,7 @@ function GoalReached({ data, onStarted }: { data: Data; onStarted: () => void })
     );
   return (
     <View style={[s.card, s.reached]}>
-      <Text style={s.reachedTitle}>You are at {data.goal.weight_kg} kg</Text>
+      <Text style={s.reachedTitle}>You are at {weightWords(data.goal.weight_kg ?? 0)}</Text>
       <Text style={s.body}>
         Your 7-day average has reached your goal weight. If your waist and photos agree, this is where losing stops and holding starts.
       </Text>
@@ -210,10 +212,10 @@ function Measurements(props: {
   const latest = props.data.measurements[0];
   const first = props.data.measurements[props.data.measurements.length - 1];
   const [waist, setWaist] = useState("");
-  const [neck, setNeck] = useState(latest?.neck_cm ? String(latest.neck_cm) : "");
+  const [neck, setNeck] = useState(lengthText(latest?.neck_cm));
   // The body-fat formula for women needs the hips too.
   const hips = props.data.person?.sex === "female";
-  const [hip, setHip] = useState(latest?.hip_cm ? String(latest.hip_cm) : "");
+  const [hip, setHip] = useState(lengthText(latest?.hip_cm));
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>Waist and body fat</Text>
@@ -221,13 +223,13 @@ function Measurements(props: {
         <View style={s.rowBetween}>
           <View>
             <Text style={s.mid}>
-              {latest.waist_cm ?? "–"}
-              <Text style={s.unit}> cm waist</Text>
+              {lengthText(latest.waist_cm) || "–"}
+              <Text style={s.unit}> {lengthUnit()} waist</Text>
             </Text>
             <Text style={s.dim}>
               {short(latest.date)}
               {first && first !== latest && first.waist_cm && latest.waist_cm
-                ? ` · ${(latest.waist_cm - first.waist_cm).toFixed(1)} cm since ${short(first.date)}`
+                ? ` · ${lengthWords(latest.waist_cm - first.waist_cm)} since ${short(first.date)}`
                 : ""}
             </Text>
           </View>
@@ -245,14 +247,14 @@ function Measurements(props: {
         <Text style={s.body}>Measure at the navel, relaxed, once a week.</Text>
       )}
       <View style={s.fields}>
-        <Field label="Waist" value={waist} onChange={setWaist} unit="cm" />
-        <Field label="Neck" value={neck} onChange={setNeck} unit="cm" />
-        {hips && <Field label="Hips" value={hip} onChange={setHip} unit="cm" />}
+        <Field label="Waist" value={waist} onChange={setWaist} unit={lengthUnit()} />
+        <Field label="Neck" value={neck} onChange={setNeck} unit={lengthUnit()} />
+        {hips && <Field label="Hips" value={hip} onChange={setHip} unit={lengthUnit()} />}
         <Tap
           style={[s.button, !toNum(waist) && s.off]}
           disabled={!toNum(waist)}
           onPress={async () => {
-            if (await props.onSave({ waist_cm: toNum(waist), neck_cm: toNum(neck), ...(hips ? { hip_cm: toNum(hip) } : {}) })) setWaist("");
+            if (await props.onSave({ waist_cm: readLength(waist), neck_cm: readLength(neck), ...(hips ? { hip_cm: readLength(hip) } : {}) })) setWaist("");
           }}
         >
           <Text style={[s.buttonText, !toNum(waist) && s.offText]}>Save</Text>
@@ -277,7 +279,7 @@ function Benchmarks(props: { data: Data; onSave: (b: Omit<Benchmark, "date">) =>
               latest.pushups != null && `${latest.pushups} push-ups`,
               latest.pullups != null && `${latest.pullups} pull-ups`,
               latest.plank_sec != null && `${latest.plank_sec}s plank`,
-              latest.run_km != null && latest.run_min != null && `${latest.run_km} km in ${latest.run_min} min`,
+              latest.run_km != null && latest.run_min != null && `${distance(latest.run_km * 1000)} in ${latest.run_min} min`,
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -295,7 +297,7 @@ function Benchmarks(props: { data: Data; onSave: (b: Omit<Benchmark, "date">) =>
             <Field label="Plank" value={v.plank_sec} onChange={set("plank_sec")} unit="sec" />
           </View>
           <View style={s.fields}>
-            <Field label="Run distance" value={v.run_km} onChange={set("run_km")} unit="km" />
+            <Field label="Run distance" value={v.run_km} onChange={set("run_km")} unit={distanceUnit()} />
             <Field label="Run time" value={v.run_min} onChange={set("run_min")} unit="min" />
             <Tap
               style={s.button}
@@ -304,7 +306,7 @@ function Benchmarks(props: { data: Data; onSave: (b: Omit<Benchmark, "date">) =>
                   pushups: toNum(v.pushups),
                   pullups: toNum(v.pullups),
                   plank_sec: toNum(v.plank_sec),
-                  run_km: toNum(v.run_km),
+                  run_km: toKm(v.run_km),
                   run_min: toNum(v.run_min),
                 });
                 if (ok) setOpen(false);

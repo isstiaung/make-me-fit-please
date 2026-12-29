@@ -7,6 +7,7 @@ import type { Day } from "./api";
 import { CIRCUIT, CIRCUIT_SECONDS, circuitLeft, circuitState, minimum, minimumStage } from "./minimum";
 import { c, f } from "./theme";
 import { Icon, Tap } from "./ui";
+import { bodyWeight } from "./units";
 
 /** What is still to do, by stage. A blocked floor shows the backend's own reason. */
 const NEXT: Partial<Record<ReturnType<typeof minimumStage>, string>> = {
@@ -67,7 +68,7 @@ export function MinimumDay(props: { day: Day; isToday: boolean; onTick: (key: st
         Three things, then close the day as an emergency floor. {m.floorsLeft} left this week.
       </Text>
 
-      <Step done={m.weighed} title="Weigh in" detail={m.weighed ? `${day.weight_kg?.toFixed(1)} kg` : "The weigh-in card is just above."} />
+      <Step done={m.weighed} title="Weigh in" detail={m.weighed ? bodyWeight(day.weight_kg!) : "The weigh-in card is just above."} />
 
       <Step done={ticksDone} title={`${m.ticksNeeded} protein items`} detail={`${Math.min(m.ticks, m.ticksNeeded)} of ${m.ticksNeeded} ticked`}>
         {!ticksDone && (
