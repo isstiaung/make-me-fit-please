@@ -19,7 +19,7 @@ export const FoodLogSchema = z.object({
 const MOST_ENTRIES = 30;
 export type FoodLog = z.infer<typeof FoodLogSchema>;
 
-const SYSTEM = `You turn what one person says or photographs about their food into log entries with estimated calories and protein.
+export const FOOD_SYSTEM = `You turn what one person says or photographs about their food into log entries with estimated calories and protein.
 
 They are watching their weight. What they eat and who they are are described at the end, where they have said.
 
@@ -48,7 +48,7 @@ export async function estimateFood(
   ].filter(Boolean);
   const { entries, note } = await ask(creds, {
     name: "food_log",
-    system: `${SYSTEM}\n\n${profile}`,
+    system: `${FOOD_SYSTEM}\n\n${profile}`,
     text:
       (input.text?.trim() || "Log the food in this photo.") +
       (counted.length ? `\n\n<already_counted>\n${counted.join("\n")}\n</already_counted>` : ""),

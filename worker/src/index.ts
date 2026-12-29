@@ -1,15 +1,16 @@
 import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
-import { plannedSets, workingSetCount, writeNote, type Brief } from "./brief";
+import { plannedSets, workingSetCount, noteSystem, writeNote, type Brief } from "./brief";
 import { ahead, choices, firstPlan, position, roundOf, atPosition, REST, sessionAt, sessionByKey, type PlanRecord } from "./plan";
 import { coachFailure, type FoodImage } from "./coach";
-import { estimateFood } from "./food";
+import { estimateFood, FOOD_SYSTEM } from "./food";
+import { reviewSystem } from "./review";
 import { carriedKcal, suggestedToday } from "./budget";
 import { Config, eveningTimes, kitNow, profileText, type Person, type PlannedSession, type Rules } from "./config";
 import { signedIn, type AccessApp } from "./access";
 import { dateKey, nightTime, setZone, todayKey } from "./clock";
 import { credentials, hasCoach, server, type CoachEnv } from "./server";
-import { FALLBACK_TARGETS, kcalFloor } from "./targets";
+import { FALLBACK_TARGETS, kcalFloor, proteinRange } from "./targets";
 import { BACKUP_JSON, BACKUP_TABLES, backupRoutes, exportAll, saveBackup } from "./backup";
 import { renderPage, type PageDay } from "./page";
 import { fastingRoutes, runningFast } from "./fasting";
@@ -916,6 +917,23 @@ app.post("/v1/day/:date/log", async (c) => {
   return c.json({ added: result.entries, note: result.note, day: await reopenIfUnearned(c.env.DB, date) });
 });
 
+// Everything the coach is told besides the day's numbers, word for word, to read and not to change.
+// The one part that can be changed is its voice, in Settings.
+app.get("/v1/coach/told", async (c) => {
+  const today = todayKey();
+  const cfg = await Config.load(c.env.DB);
+  const day = await loadDay(c.env.DB, today);
+  const person = cfg.get("person", today);
+  const voice = cfg.get("voice", today).text;
+  const about = profileText(cfg.get("profile", today), cfg.get("goal", today), day.maintenance, eveningTimes(cfg, today), kitNow(cfg, today), person);
+  return c.json({
+    about,
+    note: noteSystem(voice),
+    review: reviewSystem(person, { floor: kcalFloor(person.sex), ...proteinRange(day.weight_avg_7d) }, voice),
+    food: FOOD_SYSTEM,
+  });
+});
+
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const weekday = (date: string) => WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()];
 
@@ -1037,6 +1055,7 @@ app.post("/v1/day/:date/brief", async (c) => {
         weight_kg: today.weight_kg,
         weight_avg_7d: today.weight_avg_7d,
         week_budget: today.week_budget,
+        voice: briefCfg.get("voice", date).text,
         profile: profileText(briefCfg.get("profile", date), briefCfg.get("goal", date), today.maintenance, eveningTimes(briefCfg, date), kitNow(briefCfg, date), briefCfg.get("person", date)),
         maintenance: today.maintenance,
         watch_today: describeWatched(date),

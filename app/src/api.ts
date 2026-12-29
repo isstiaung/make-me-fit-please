@@ -384,12 +384,18 @@ export type Person = {
 };
 export type Pace = "gentle" | "steady" | "fast";
 export type Proposal = { targets: { kcal: number; protein_g: number; steps: number }; weekly_loss_kg: number; how: { kcal: string; protein_g: string; steps: string } };
+export type StarterId = "home" | "bodyweight" | "gym" | "running" | "empty";
+/** A plan to start from, as this person would get it. */
+export type StarterPlan = { id: StarterId; days: number[]; order: string[]; sessions: Training["sessions"]; current: boolean };
+/** What the coach is told, word for word. */
+export type CoachTold = { about: string; note: string; review: string; food: string };
 export type SetupAnswers = {
   person: Partial<Person>;
   weight_kg: number;
   goal_kg?: number;
   pace?: Pace;
   equipment: Equipment[];
+  plan: StarterId;
   days: number[];
   foods: { label: string; quantity: string; protein_g: number; kcal: number }[];
   wake: { hour: number; minute: number };
@@ -488,6 +494,8 @@ export type Settings = {
   next_day: string;
   goal: Goal;
   profile: Profile;
+  /** How the coach talks: empty for the usual voice, which is `usual`. Missing from a server older than this app. */
+  voice?: { text: string; usual: string; max: number };
   checklist: ChecklistDef[];
   reminders: Reminders;
   /** Evening training: the day it was switched on, or null while the person trains in the morning. */
@@ -645,6 +653,9 @@ export const api = {
     request<Day>(`/v1/day/${date}/food`, { method: "POST", body: JSON.stringify(body) }),
   propose: (body: { weight_kg: number; pace: Pace | null; person: Partial<Person> }) => request<Proposal>("/v1/setup/propose", { method: "POST", body: JSON.stringify(body) }),
   setup: (body: SetupAnswers) => settingsFrom(request<Settings>("/v1/setup", { method: "POST", body: JSON.stringify(body) })),
+  starters: () => request<{ starters: StarterPlan[] }>("/v1/starters"),
+  chooseStarter: (plan: StarterId) => settingsFrom(request<Settings>("/v1/settings/starter", { method: "POST", body: JSON.stringify({ plan }) })),
+  coachTold: () => request<CoachTold>("/v1/coach/told"),
   setEvening: (on: boolean) => request<Settings>("/v1/settings/evening", { method: "POST", body: JSON.stringify({ on }) }),
   /** Says what the person has to train with right now (`until` null runs until switched off), or goes back to the usual kit. */
   setKitNow: (body: { on: true; has: Equipment[]; until: string | null } | { on: false }) =>
@@ -655,7 +666,7 @@ export const api = {
   editEntry: (id: number, body: { description?: string; quantity?: string | null; kcal?: number; protein_g?: number }) =>
     request<Day>(`/v1/food/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   exportAll: () => request<Record<string, unknown>>("/v1/export", undefined, SLOW_TIMEOUT_MS),
-  saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "habits" | "supplements" | "reminders" | "rules" | "program" | "training" | "kit" | "person", body: unknown) =>
+  saveSetting: (key: "targets" | "goal" | "profile" | "checklist" | "habits" | "supplements" | "reminders" | "rules" | "program" | "training" | "kit" | "person" | "voice", body: unknown) =>
     settingsFrom(request<Settings>(`/v1/settings/${key}`, { method: "PUT", body: JSON.stringify(body) })),
   cancelRuleChange: () => request<Settings>("/v1/settings/rules/pending", { method: "DELETE" }),
   progress: () => request<Progress>("/v1/progress"),

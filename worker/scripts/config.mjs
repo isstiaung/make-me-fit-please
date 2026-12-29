@@ -56,6 +56,24 @@ export function providerAddress(typed) {
   return url.href.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
 }
 
+/** What the code to scan says. The app reads it the same way as a paste of what setup prints. */
+export const connectText = (address, key) => `${address} key ${key}`;
+
+/**
+ * A square code drawn with half-height blocks, black on white whatever the terminal's colours, or
+ * "" when it would not fit in `columns`.
+ */
+export function drawCode({ size, data }, columns) {
+  if (size > columns) return "";
+  const lines = [];
+  for (let y = 0; y < size; y += 2) {
+    let line = "";
+    for (let x = 0; x < size; x++) line += data[y][x] ? (data[y + 1]?.[x] ? "█" : "▀") : data[y + 1]?.[x] ? "▄" : " ";
+    lines.push(`\x1b[38;5;16m\x1b[48;5;231m${line}\x1b[0m`);
+  }
+  return lines.join("\n");
+}
+
 /** Where the app finds the server, from its settings and the addresses Cloudflare reported. */
 export const addressOf = (own, reported) =>
   own.workers_dev === false ? `https://${own.domain}` : (reported.find((a) => a.includes(".workers.dev")) ?? own.address ?? reported[0]);

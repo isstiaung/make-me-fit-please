@@ -18,11 +18,13 @@ import {
   type Reminders,
   type Rules,
   type Supplements,
-  DEFAULT_TRAINING,
   type Kit,
   type Person,
   type KitNow,
   type Training,
+  USUAL_VOICE,
+  VOICE_MAX,
+  type Voice,
 } from "./config";
 import { EQUIPMENT, EQUIPMENT_NAME, exerciseById, loadCustoms, missingKit, resolveId, type Customs, type Equipment } from "./library";
 import { fitExercise } from "./swaps";
@@ -30,6 +32,7 @@ import { minutesOf, setZone, todayKey as clockToday, validZone } from "./clock";
 import { server } from "./server";
 import { FALLBACK_TARGETS, GOAL_TOO_LOW, goalTooLow, kcalFloor, mostWeeklyLoss, PACES, proteinRange, propose, targetsProblem, type Pace } from "./targets";
 import { trainingProblem } from "./plan";
+import { isStarter, STARTERS, starterPlan, switchPlan } from "./starters";
 
 type Env = { DB: D1Database };
 type Deps = {
@@ -129,6 +132,7 @@ const VALIDATE: { [K in ConfigKey]: (v: any, today: string, current: (typeof DEF
     text(v?.about, 600) && text(v?.equipment, 800) && text(v?.diet, 600) && text(v?.schedule, 600) && text(v?.notes, 600)
       ? { about: v.about, equipment: v.equipment, diet: v.diet, schedule: v.schedule, notes: v.notes }
       : "Each section can be up to about 600 characters.",
+  voice: (v: Voice) => (text(v?.text, VOICE_MAX) ? { text: v.text.trim() === USUAL_VOICE ? "" : v.text.trim() } : `Describe the voice in up to ${VOICE_MAX} characters.`),
   reminders: (v: Partial<Reminders>, _today, current) => {
     const ids = Object.keys(DEFAULTS.reminders) as (keyof Reminders)[];
     // A reminder the sender does not know about keeps its current setting, so an app build
@@ -261,6 +265,8 @@ async function snapshot(db: D1Database, today: string) {
     /** The limits no target goes past, for this person. */
     limits: { kcal_floor: kcalFloor(cfg.get("person", today).sex), protein: proteinRange(await settingsWeight(db, today)) },
     profile: cfg.get("profile", today),
+    /** How they asked the coach to talk, empty for the usual voice; and the usual voice, to start from or go back to. */
+    voice: { ...cfg.get("voice", today), usual: USUAL_VOICE, max: VOICE_MAX },
     checklist: cfg.get("checklist", today),
     habits: cfg.get("habits", today),
     supplements: cfg.get("supplements", today),
@@ -520,7 +526,7 @@ export function settingsRoutes(deps: Deps) {
     const before = await Config.load(db);
     if (before.get("person", "9999-12-31").set_up) return c.json({ error: "This server is already set up. Change things in Settings." }, 409);
     const b = await c.req
-      .json<{ person?: Partial<Person>; weight_kg?: unknown; goal_kg?: unknown; pace?: unknown; equipment?: unknown; days?: unknown; foods?: unknown; wake?: { hour?: unknown; minute?: unknown }; evening?: unknown; targets?: { kcal?: unknown; protein_g?: unknown; steps?: unknown } }>()
+      .json<{ person?: Partial<Person>; weight_kg?: unknown; goal_kg?: unknown; pace?: unknown; equipment?: unknown; plan?: unknown; days?: unknown; foods?: unknown; wake?: { hour?: unknown; minute?: unknown }; evening?: unknown; targets?: { kcal?: unknown; protein_g?: unknown; steps?: unknown } }>()
       .catch(() => null);
     if (!b) return c.json({ error: "Send the setup answers." }, 400);
     // The new time zone decides what today is, so it is taken first.
@@ -536,7 +542,10 @@ export function settingsRoutes(deps: Deps) {
     if (losing && !(between(b.goal_kg, 35, 250) && b.goal_kg < weight)) return c.json({ error: "Your goal weight should be below your weight now. To hold your weight, pick that instead." }, 400);
     if (losing && goalTooLow(b.goal_kg as number, person.height_cm)) return c.json({ error: GOAL_TOO_LOW }, 400);
     const has = Array.isArray(b.equipment) ? EQUIPMENT.filter((x) => (b.equipment as unknown[]).includes(x)) : [];
-    const days = Array.isArray(b.days) ? [...new Set(b.days)].sort() : DEFAULT_TRAINING.days;
+    // An app from before there was a choice does not send a plan.
+    const plan = b.plan ?? "home";
+    if (!isStarter(plan)) return c.json({ error: "Pick a plan to start from." }, 400);
+    const days = Array.isArray(b.days) ? [...new Set(b.days)].sort() : undefined;
     const foods = VALIDATE.checklist(b.foods, today, before.get("checklist", today));
     if (typeof foods === "string") return c.json({ error: foods }, 400);
     if (foods.length < 3) return c.json({ error: "Pick at least three protein foods: a bad day still counts when three are ticked." }, 400);
@@ -547,8 +556,7 @@ export function settingsRoutes(deps: Deps) {
     if (wrong) return c.json({ error: wrong }, 400);
     const wake = { hour: b.wake?.hour ?? 7, minute: b.wake?.minute ?? 0 };
     if (!between(wake.hour, 0, 23) || !between(wake.minute, 0, 59)) return c.json({ error: "Enter a wake-up time." }, 400);
-    // The plan, with every exercise they lack the equipment for replaced for good.
-    const training: Training = { ...DEFAULT_TRAINING, days: days as number[], optional: has.includes("barbell") ? DEFAULT_TRAINING.optional : [], sessions: DEFAULT_TRAINING.sessions.map((s) => ({ ...s, exercises: s.key === "gym" ? s.exercises : s.exercises.map((e) => fitExercise(e, has, undefined, true)) })) };
+    const training = starterPlan(plan, has, days as number[]);
     const problem = trainingProblem(training);
     if (problem) return c.json({ error: problem }, 400);
     const reminders = before.get("reminders", today);
@@ -591,6 +599,36 @@ export function settingsRoutes(deps: Deps) {
       "INSERT INTO config (key, effective_from, body) VALUES ('program', ?, ?) ON CONFLICT (key, effective_from) DO UPDATE SET body = excluded.body, updated_at = datetime('now')",
     )
       .bind(today, JSON.stringify({ ...program, start: body.start }))
+      .run();
+    return c.json(await snapshot(c.env.DB, today));
+  });
+
+  // The starter plans as this person would get them, to read before choosing one.
+  app.get("/starters", async (c) => {
+    const today = deps.todayKey();
+    const cfg = await Config.load(c.env.DB);
+    const now = cfg.get("training", today);
+    return c.json({
+      starters: STARTERS.map((id) => {
+        const training = switchPlan(now, id, cfg.get("kit", today).home);
+        const inPlan = new Set([...training.order, ...training.optional]);
+        // The routines that stay whatever is chosen are not part of what is being offered.
+        return { id, days: training.days, order: training.order, sessions: training.sessions.filter((s) => inPlan.has(s.key)), current: JSON.stringify(training.order) === JSON.stringify(now.order) };
+      }),
+    });
+  });
+
+  // Moves to another starter plan. Every routine stays, and today keeps the session it already has.
+  app.post("/settings/starter", async (c) => {
+    const body = await c.req.json<{ plan?: unknown }>().catch(() => null);
+    if (!isStarter(body?.plan)) return c.json({ error: "Pick a plan to start from." }, 400);
+    const today = deps.todayKey();
+    const cfg = await Config.load(c.env.DB);
+    const training = switchPlan(cfg.get("training", today), body.plan, cfg.get("kit", today).home);
+    const problem = trainingProblem(training);
+    if (problem) return c.json({ error: problem }, 400);
+    await c.env.DB.prepare("INSERT INTO config (key, effective_from, body) VALUES ('training', ?, ?) ON CONFLICT (key, effective_from) DO UPDATE SET body = excluded.body, updated_at = datetime('now')")
+      .bind(today, JSON.stringify(training))
       .run();
     return c.json(await snapshot(c.env.DB, today));
   });

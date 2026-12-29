@@ -2,13 +2,15 @@ import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useCallback, useState, type ReactNode } from "react";
 import { Alert, Linking, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
-import { api, tryConnection, type ChecklistDef, type Equipment, type ReminderId, type Rules, type Settings } from "./api";
+import { api, tryConnection, type ChecklistDef, type Equipment, type ReminderId, type Rules, type StarterId, type Settings } from "./api";
 import { openAppSettings, setPhoneAlarm } from "./alarm";
 import { useDay } from "./DayContext";
 import { fromKey, shift, todayKey, toKey } from "./dates";
 import { EQUIPMENT_LIST, EQUIPMENT_NAME, loadLibrary } from "./exerciseLibrary";
 import { c, f } from "./theme";
 import { readPaste } from "./address";
+import { ToldList, voiceShown, voiceToSave } from "./CoachSettings";
+import { STARTER_LIST } from "./starters";
 import { connect, connection } from "./connection";
 import { leaveServer } from "./leave";
 import { money } from "./money";
@@ -73,7 +75,7 @@ const SECTIONS: { id: SettingsSection; title: string; icon: IconName; group: str
     icon: "dumbbell",
     group: "Your plan",
     summary: (d) =>
-      `${d.training.order.length} sessions in order, on ${d.training.days.map((n) => WEEKDAYS[n].slice(0, 3)).join(", ")}`,
+      !d.training.order.length ? "Nothing planned: put your routines in an order" : `${d.training.order.length} sessions in order, on ${d.training.days.map((n) => WEEKDAYS[n].slice(0, 3)).join(", ")}`,
   },
   { id: "checklist", title: "Protein checklist", icon: "food-drumstick-outline", group: "Your day", summary: (d) => `${d.checklist.length} items you tick on the Eat tab` },
   { id: "habits", title: "Daily habits", icon: "checkbox-marked-circle-outline", group: "Your day", summary: (d) => `${d.habits.length} habits you tick on Home` },
@@ -94,7 +96,7 @@ const SECTIONS: { id: SettingsSection; title: string; icon: IconName; group: str
       return `${on} on. Wake-up at ${pad(d.reminders.wake.hour)}:${pad(d.reminders.wake.minute)}${d.evening_since ? ", training in the evening" : ""}`;
     },
   },
-  { id: "coach", title: "What the coach knows", icon: "account-voice", group: "Coach and rules", summary: () => "You, your equipment, food, schedule and anything temporary" },
+  { id: "coach", title: "What the coach knows", icon: "account-voice", group: "Coach and rules", summary: (d) => `You, your equipment, food and schedule${d.voice ? (d.voice.text ? ", and the voice you gave it" : ", and how it talks") : ""}` },
   {
     id: "rules",
     title: "Rules and stake",
@@ -170,6 +172,8 @@ export function SettingsScreen(props: {
       )}
       {data && section === "reminders" && <RemindersCard key={`reminders-${JSON.stringify(data.reminders)}`} data={data} save={save} />}
       {data && section === "coach" && <ProfileCard key={`profile-${JSON.stringify(data.profile)}`} data={data} save={save} />}
+      {data?.voice && section === "coach" && <VoiceCard key={`voice-${data.voice.text}`} data={data} save={save} />}
+      {data?.voice && section === "coach" && <ToldCard />}
       {data && section === "checklist" && <ChecklistCard key={`checklist-${JSON.stringify(data.checklist_pending ?? data.checklist)}`} data={data} save={save} />}
       {data && section === "supplements" && (
         <SupplementsSettings
@@ -229,7 +233,17 @@ export function SettingsScreen(props: {
           }}
         />
       )}
-      {data && section === "training" && <TrainingCard key={`training-${JSON.stringify(data.training.days)}`} data={data} save={save} />}
+      {data && section === "training" && <TrainingCard key={`training-${JSON.stringify([data.training.days, data.training.order])}`} data={data} save={save} />}
+      {data?.voice && section === "training" && (
+        <StarterCard
+          key={`starter-${JSON.stringify(data.training.order)}`}
+          onChoose={async (plan, title) => {
+            const ok = await run(() => api.chooseStarter(plan));
+            setSaved(ok ? `Your plan is now ${title}. Today keeps the session it has.` : null);
+            if (ok) await reload();
+          }}
+        />
+      )}
       {section === "backup" && <BackupCard />}
       {data?.person && section === "person" && <PersonCard key={`person-${JSON.stringify(data.person)}`} data={data} save={save} />}
       {section === "server" && (
@@ -758,6 +772,42 @@ function ProfileCard({ data, save }: CardProps) {
   );
 }
 
+/** How the coach talks, in the person's own words. */
+function VoiceCard({ data, save }: CardProps) {
+  const voice = data.voice!;
+  const [v, setV] = useState(voiceShown(voice));
+  return (
+    <Card
+      title="How the coach talks"
+      hint="Write it as you would say it to a person: gentler, funnier, shorter, in another language. It changes how the note and the review sound, never the rules or the limits."
+      onSave={() => save("voice", { text: voiceToSave(v, voice.usual) }, voiceToSave(v, voice.usual) ? "Saved. You will hear it in the next thing the coach writes." : "The coach is back to its usual voice.")}
+    >
+      <TextInput style={[s.input, s.multiline]} value={v} onChangeText={setV} multiline maxLength={voice.max} accessibilityLabel="How the coach talks" />
+      {v.trim() !== voice.usual.trim() && (
+        <Tap style={s.ghost} onPress={() => setV(voice.usual)}>
+          <Text style={s.ghostText}>Put the usual voice back</Text>
+        </Tap>
+      )}
+    </Card>
+  );
+}
+
+/** Everything the coach is told, to read. */
+function ToldCard() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Card title="Everything the coach is told" hint="Word for word, apart from the numbers of the day. Only its voice and what you write about yourself can be changed.">
+      {open ? (
+        <ToldList />
+      ) : (
+        <Tap style={s.ghost} onPress={() => setOpen(true)}>
+          <Text style={s.ghostText}>Show it</Text>
+        </Tap>
+      )}
+    </Card>
+  );
+}
+
 function ChecklistCard({ data, save }: CardProps) {
   type Row = { key: string; label: string; quantity: string; protein_g: string; kcal: string };
   const toRow = (i: ChecklistDef): Row => ({ key: i.key, label: i.label, quantity: i.quantity, protein_g: String(i.protein_g), kcal: String(i.kcal) });
@@ -1007,7 +1057,12 @@ function TrainingCard({ data, save }: CardProps) {
   const toggle = (n: number) => setDays(days.includes(n) ? days.filter((d) => d !== n) : [...days, n].sort());
   const byKey = new Map(t.sessions.map((x) => [x.key, x]));
   const listed = [
-    ...t.order.map((key, i) => ({ key, heading: `${byKey.get(key)?.week ? `Week ${byKey.get(key)!.week}, ` : ""}session ${i + 1} of ${t.order.length}` })),
+    // A session done several times in a block is shown once.
+    ...[...new Set(t.order)].map((key) => {
+      const at = t.order.flatMap((k, i) => (k === key ? [i + 1] : []));
+      const week = byKey.get(key)?.week;
+      return { key, heading: `${week ? `Week ${week}, ` : ""}session ${at.join(", ")} of ${t.order.length}` };
+    }),
     ...t.optional.map((key) => ({ key, heading: "Optional, any day" })),
     { key: "rest", heading: "Every other day" },
   ];
@@ -1015,7 +1070,7 @@ function TrainingCard({ data, save }: CardProps) {
     <>
       <Card
         title="Training days"
-        hint={`Sessions are laid onto these days in order, so with ${Math.round(t.order.length / 2)} days a week the A and B weeks alternate. One time through all ${t.order.length} is a block; each block steps up. A skipped session moves to the next one of these days.`}
+        hint={t.order.length ? `Sessions are laid onto these days in order. One time through all ${t.order.length} is a block; each block steps up. A skipped session moves to the next one of these days.` : "Nothing is planned yet, so every day is a walk. Put your routines in an order below, then pick your days."}
         onSave={() => (days.length ? save("training", { ...t, days }, "Training days saved.") : Alert.alert("Pick at least one day."))}
       >
         <View style={s.chips}>
@@ -1026,6 +1081,7 @@ function TrainingCard({ data, save }: CardProps) {
           ))}
         </View>
       </Card>
+      <OrderCard data={data} save={save} days={days} />
       {listed.map(({ key, heading }) => {
         const session = byKey.get(key);
         if (!session) return null;
@@ -1044,6 +1100,102 @@ function TrainingCard({ data, save }: CardProps) {
         );
       })}
     </>
+  );
+}
+
+/** Which routines the plan goes through, and in what order. */
+function OrderCard({ data, save, days }: CardProps & { days: number[] }) {
+  const t = data.training;
+  const [order, setOrder] = useState(t.order);
+  const [adding, setAdding] = useState(false);
+  const title = (key: string) => t.sessions.find((x) => x.key === key)?.title ?? key;
+  const routines = t.sessions.filter((x) => x.key !== "rest");
+  const move = (from: number, to: number) => {
+    const next = [...order];
+    next.splice(to, 0, ...next.splice(from, 1));
+    setOrder(next);
+  };
+  const changed = JSON.stringify(order) !== JSON.stringify(t.order);
+  const submit = () => {
+    if (order.length && !days.length) return Alert.alert("Pick at least one training day.");
+    // One that can be done on any day is not also in the order.
+    return save("training", { ...t, days, order, optional: t.optional.filter((k) => !order.includes(k)) }, order.length ? "Order saved. The plan goes on from here." : "Nothing is planned now. Every day is a walk.");
+  };
+  return (
+    <Card title="The order" hint="The plan goes through these one training day at a time, then starts again. A routine can be in it more than once." onSave={changed ? submit : undefined} saveLabel="Save the order">
+      {!order.length && <Text style={s.body}>{routines.length ? "Nothing yet. Add a routine to begin." : "You have no routines yet. Build one, or copy yours from Hevy, under Train, Routines."}</Text>}
+      {order.map((key, n) => (
+        <View key={`${n}-${key}`} style={s.row}>
+          <Text style={[s.body, s.flex]}>{`${n + 1}. ${title(key)}`}</Text>
+          <IconButton name="arrow-up" label={`Move ${title(key)} up`} disabled={n === 0} onPress={() => move(n, n - 1)} />
+          <IconButton name="arrow-down" label={`Move ${title(key)} down`} disabled={n === order.length - 1} onPress={() => move(n, n + 1)} />
+          <IconButton name="close" label={`Take ${title(key)} out`} onPress={() => setOrder(order.filter((_, i) => i !== n))} />
+        </View>
+      ))}
+      {routines.length > 0 && (
+        <Tap style={s.ghost} onPress={() => setAdding(!adding)} accessibilityState={{ expanded: adding }}>
+          <Text style={s.ghostText}>{adding ? "Done adding" : "Add a routine"}</Text>
+        </Tap>
+      )}
+      {adding && (
+        <View style={s.chips}>
+          {routines.map((x) => (
+            <Tap key={x.key} style={s.chip} onPress={() => setOrder([...order, x.key])} accessibilityLabel={`Add ${x.title} to the end`}>
+              <Text style={s.chipText}>{x.title}</Text>
+            </Tap>
+          ))}
+        </View>
+      )}
+    </Card>
+  );
+}
+
+/** The plans to start from, each to read in full before switching to it. */
+function StarterCard({ onChoose }: { onChoose: (plan: StarterId, title: string) => Promise<void> }) {
+  const { state, data, reload } = useLoad(api.starters);
+  const [open, setOpen] = useState<StarterId | null>(null);
+  const choosing = useAction();
+  const ask = (id: StarterId, title: string) =>
+    Alert.alert(`Switch to ${title}?`, "It begins with your next training day. Every routine you have stays, and if you come back to a plan it carries on where you left it.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Switch", onPress: () => void choosing.run(() => onChoose(id, title)) },
+    ]);
+  return (
+    <Card title="Other plans" hint="Read one through, and switch if it suits you better.">
+      {!data && <LoadNotice state={state} onRetry={reload} compact />}
+      {data?.starters.map((plan) => {
+        const about = STARTER_LIST.find((x) => x.id === plan.id);
+        if (!about) return null;
+        const shown = open === plan.id;
+        return (
+          <View key={plan.id} style={s.item}>
+            <Tap onPress={() => setOpen(shown ? null : plan.id)} accessibilityState={{ expanded: shown }}>
+              <Text style={s.sectionTitle}>{plan.current ? `${about.title} (your plan now)` : about.title}</Text>
+              <Text style={s.dim}>{about.detail}</Text>
+            </Tap>
+            {shown &&
+              [...new Set(plan.order)].map((key) => {
+                const x = plan.sessions.find((y) => y.key === key);
+                return (
+                  x && (
+                    <View key={key}>
+                      <Text style={s.label}>{`${x.title}, about ${x.minutes} minutes`}</Text>
+                      {x.exercises.map((e, i) => (
+                        <Text key={i} style={s.dim}>{`${e.name}: ${e.ramp?.target ? e.ramp.target.join("; then ") : `${e.ramp?.sets ? [...new Set(e.ramp.sets)].join(", then ") : e.sets} x ${e.target}`}`}</Text>
+                      ))}
+                    </View>
+                  )
+                );
+              })}
+            {shown && !plan.current && (
+              <Tap style={[s.ghost, choosing.busy && s.buttonOff]} disabled={choosing.busy} onPress={() => ask(plan.id, about.title)}>
+                <Text style={s.ghostText}>Switch to this plan</Text>
+              </Tap>
+            )}
+          </View>
+        );
+      })}
+    </Card>
   );
 }
 

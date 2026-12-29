@@ -2,9 +2,11 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { encode } from "uqr";
 import { describe, expect, it } from "vitest";
+import { readPaste } from "../../app/src/address";
 // @ts-expect-error plain JavaScript, shared with the setup command
-import { addressOf, deployConfig, droppedConnection, problemWith, providerAddress, PROVIDERS, readJsonc } from "../scripts/config.mjs";
+import { addressOf, connectText, deployConfig, drawCode, droppedConnection, problemWith, providerAddress, PROVIDERS, readJsonc } from "../scripts/config.mjs";
 
 const text = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
 const shared = readJsonc(text);
@@ -68,5 +70,22 @@ describe("the owner's commands", () => {
   it("start, and say what there is to choose from", () => {
     const r = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/server.mjs", import.meta.url))], { encoding: "utf8" });
     expect(r.stderr.trim()).toMatch(/^Use one of: setup, deploy, update,.* ai-key,/);
+  });
+});
+
+describe("the code to scan", () => {
+  const address = "https://my-fit.me.workers.dev";
+  const key = "k".repeat(16) + "-_0123456789ABCDef";
+  it("says what the app can read", () => {
+    expect(readPaste(connectText(address, key))).toEqual({ url: address, key });
+  });
+  it("is drawn whole, two rows to a line, or not at all", () => {
+    const code = encode(connectText(address, key), { ecc: "M", border: 3 });
+    const lines = drawCode(code, 80).split("\n").map((l: string) => l.replace(/\x1b\[[0-9;]*m/g, ""));
+    expect(lines).toHaveLength(Math.ceil(code.size / 2));
+    // Read back from the picture, every square is where the code has it.
+    const dark = (x: number, y: number) => (y % 2 ? "█▄" : "█▀").includes(lines[y >> 1][x]);
+    for (let y = 0; y < code.size; y++) for (let x = 0; x < code.size; x++) expect(dark(x, y)).toBe(code.data[y][x]);
+    expect(drawCode(code, code.size - 1)).toBe("");
   });
 });

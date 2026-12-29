@@ -13,7 +13,8 @@ export const REST = "rest";
 export type PlanRecord = { date: string; key: string | null; done: boolean };
 
 const weekdayOf = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
-export const isTrainingDay = (training: Training, date: string) => training.days.includes(weekdayOf(date));
+/** With nothing in the order (someone building their own plan) no day is a training day. */
+export const isTrainingDay = (training: Training, date: string) => training.order.length > 0 && training.days.includes(weekdayOf(date));
 
 export function sessionByKey(training: Training, key: string): PlannedSession | null {
   return training.sessions.find((s) => s.key === key) ?? null;
@@ -26,6 +27,8 @@ export function sessionByKey(training: Training, key: string): PlannedSession | 
  * do not count.
  */
 export function position(training: Training, records: PlanRecord[], date: string): number {
+  // With no order there is nothing to be part of the way through, and a walk is not a session.
+  if (!training.order.length) return 0;
   let n = 0;
   for (const r of [...records].sort((a, b) => a.date.localeCompare(b.date))) {
     if (r.date < date && r.done && r.key != null && r.key === atPosition(training, n)) n++;
@@ -33,11 +36,11 @@ export function position(training: Training, records: PlanRecord[], date: string
   return n;
 }
 
-/** The session at a position in the order; the order repeats. */
-export const atPosition = (training: Training, n: number): string => training.order[n % training.order.length];
+/** The session at a position in the order; the order repeats. With nothing in it, always rest. */
+export const atPosition = (training: Training, n: number): string => (training.order.length ? training.order[n % training.order.length] : REST);
 
 /** Which block (one time through the order) a position is in, from 1. */
-export const roundOf = (training: Training, n: number): number => Math.floor(n / training.order.length) + 1;
+export const roundOf = (training: Training, n: number): number => (training.order.length ? Math.floor(n / training.order.length) + 1 : 1);
 
 /** The plan a day gets when it is first opened: the next session on a training day, rest otherwise. */
 export function firstPlan(training: Training, date: string, n: number): string {
@@ -110,14 +113,15 @@ export function choices(training: Training, n: number, current: string | null): 
 /** Checks a plan saved in Settings; returns a sentence saying what is wrong, or null. */
 /** Routines the plan can hold: the plan's own, the person's own, and those copied from Hevy. */
 export const MAX_ROUTINES = 80;
+const MAX_ORDER = 60;
 
 export function trainingProblem(t: Training): string | null {
-  if (!Array.isArray(t?.days) || !t.days.length || t.days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) return "Pick at least one training day.";
+  if (!Array.isArray(t?.days) || (!t.days.length && t.order?.length) || t.days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) return "Pick at least one training day.";
   if (!Array.isArray(t.sessions) || !t.sessions.length || t.sessions.length > MAX_ROUTINES) return `The plan needs 1 to ${MAX_ROUTINES} routines.`;
   const keys = new Set(t.sessions.map((s) => s?.key));
   if (keys.size !== t.sessions.length) return "Every session needs its own key.";
   if (!keys.has(REST)) return "The plan needs a rest-day session.";
-  if (!Array.isArray(t.order) || !t.order.length || t.order.some((k) => !keys.has(k) || k === REST)) return "The order must list sessions from the plan, and not the rest day.";
+  if (!Array.isArray(t.order) || t.order.length > MAX_ORDER || t.order.some((k) => !keys.has(k) || k === REST)) return "The order must list sessions from the plan, and not the rest day.";
   if (!Array.isArray(t.optional) || t.optional.some((k) => !keys.has(k) || k === REST)) return "Optional sessions must come from the plan.";
   for (const s of t.sessions) {
     if (typeof s.title !== "string" || !s.title.trim() || s.title.length > 60) return "Every session needs a name up to 60 characters.";

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ask, type Credentials } from "./coach";
 
-import type { Person } from "./config";
+import { voiceText, type Person } from "./config";
 import { kcalFloor, proteinRange } from "./targets";
 
 export const KCAL_MAX_STEP = 200;
@@ -34,7 +34,7 @@ export const ReviewSchema = z.object({
 export type Review = z.infer<typeof ReviewSchema>;
 
 /** The coach's instructions for the review. A partner and fines are only mentioned when there are any. */
-export const reviewSystem = (person: Pick<Person, "partner" | "sex">, limits: { floor: number; low: number; high: number }) => `You are the coach inside a personal fitness app used by one person. Every Sunday you review their week and set next week's targets.${person.partner ? ` They read the review with ${person.partner}, who holds them to it.` : ""}
+export const reviewSystem = (person: Pick<Person, "partner" | "sex">, limits: { floor: number; low: number; high: number }, voice = "") => `You are the coach inside a personal fitness app used by one person. Every Sunday you review their week and set next week's targets.${person.partner ? ` They read the review with ${person.partner}, who holds them to it.` : ""}
 
 Who they are, their goal and the weekly rate of loss they are aiming for are described at the end, where they have said.
 
@@ -62,12 +62,12 @@ Misses: the rule they live by is never to miss two days in a row. Name the misse
 
 Days off: a day closed as "off" is one they marked as travelling or away (a few are allowed each month). Nothing was expected on it. It is neither a kept day nor a miss, it costs nothing, and its missing food, sets, steps and weigh-in are not gaps in their logging. Say how many there were in one short clause and judge the week on its other days.
 
-How to write: blunt and forward-looking, addressed to them as "you". Plain sentences, numbers where they matter, no exclamation marks, no praise for ordinary things. ${person.partner ? `The message for ${person.partner} is the exception: write it in the person's own voice, in the first person, as something they would send in a chat.` : "They have no partner set, so return an empty string for message_for_partner."}`;
+How to write: ${voice.trim() ? `${voiceText(voice)}\n` : `blunt and forward-looking, addressed to them as "you". Plain sentences, numbers where they matter, no exclamation marks, no praise for ordinary things. `}${person.partner ? `The message for ${person.partner} is the exception: write it in the person's own voice, in the first person, as something they would send in a chat.` : "They have no partner set, so return an empty string for message_for_partner."}`;
 
-export async function writeReview(creds: Credentials, data: unknown, profile: string, person: Pick<Person, "partner" | "sex"> = { partner: "", sex: null }, weightKg: number | null = null): Promise<Review> {
+export async function writeReview(creds: Credentials, data: unknown, profile: string, person: Pick<Person, "partner" | "sex"> = { partner: "", sex: null }, weightKg: number | null = null, voice = ""): Promise<Review> {
   return ask(creds, {
     name: "weekly_review",
-    system: `${reviewSystem(person, { floor: kcalFloor(person.sex), ...proteinRange(weightKg) })}\n\n${profile}`,
+    system: `${reviewSystem(person, { floor: kcalFloor(person.sex), ...proteinRange(weightKg) }, voice)}\n\n${profile}`,
     text: `Write this week's review.\n\n<data>\n${JSON.stringify(data, null, 1)}\n</data>`,
     schema: ReviewSchema,
     effort: "high",

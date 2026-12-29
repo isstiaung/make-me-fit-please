@@ -2,13 +2,15 @@
 // a phone that connects to a server already set up goes straight in.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ActivityIndicator, BackHandler, Linking, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { api, ApiError, tryConnection, type Equipment, type Pace, type Person, type Proposal } from "./api";
+import { api, ApiError, tryConnection, type Equipment, type Pace, type Person, type Proposal, type StarterId } from "./api";
 import { cleanAddress, readPaste } from "./address";
 import { connect, markReady, serverReady } from "./connection";
 import { EQUIPMENT_LIST, EQUIPMENT_NAME } from "./exerciseLibrary";
 import { FOOD_GROUPS, type Food } from "./foods";
 import { currencyFor } from "./money";
 import { leaveServer } from "./leave";
+import { Scanner } from "./Scanner";
+import { STARTER_LIST } from "./starters";
 import { c, f } from "./theme";
 import { Tap } from "./ui";
 import { useAction } from "./useAction";
@@ -56,6 +58,7 @@ const Button = (props: { label: string; onPress: () => void; disabled?: boolean;
 export function ConnectScreen() {
   const [address, setAddress] = useState("");
   const [key, setKey] = useState("");
+  const [scanning, setScanning] = useState(false);
   const { busy, error, run } = useAction();
   // Pasting everything the setup command printed into either box fills in both.
   const take = (set: (v: string) => void) => (text: string) => {
@@ -65,11 +68,11 @@ export function ConnectScreen() {
     setKey(both.key);
   };
   const url = cleanAddress(address);
-  const go = () =>
+  const go = (to = { url, key: key.trim() }) =>
     run(async () => {
-      const problem = await tryConnection({ url, key: key.trim() });
+      const problem = await tryConnection(to);
       if (problem) throw new Error(problem);
-      connect({ url, key: key.trim() });
+      connect(to);
     });
   return (
     <ScrollView contentContainerStyle={w.scroll} keyboardShouldPersistTaps="handled">
@@ -80,10 +83,22 @@ export function ConnectScreen() {
       </Tap>
       <View style={w.card}>
         <Text style={w.title}>Connect to your server</Text>
-        <Text style={w.dim}>The setup command prints both of these at the end.</Text>
+        <Text style={w.dim}>The setup command draws a code at the end, with these two under it.</Text>
+        <Button label="Scan the code" onPress={() => setScanning(true)} disabled={busy} />
+        {scanning && (
+          <Scanner
+            onClose={() => setScanning(false)}
+            onRead={(found) => {
+              setScanning(false);
+              setAddress(found.url);
+              setKey(found.key);
+              void go(found);
+            }}
+          />
+        )}
         <Field label="Server address" value={address} onChange={take(setAddress)} hint="make-me-fit.yourname.workers.dev" secret />
         <Field label="App key" value={key} onChange={take(setKey)} hint="A long line of letters and numbers" secret />
-        <Button label="Connect" onPress={go} busy={busy} disabled={!url || key.trim().length < 8} />
+        <Button label="Connect" ghost onPress={() => go()} busy={busy} disabled={!url || key.trim().length < 8} />
         {/* Under the button, so it never moves the button that is being pressed. */}
         {error && <Text style={w.warn}>{error}</Text>}
       </View>
@@ -164,6 +179,7 @@ function Setup({ onDone }: { onDone: () => void }) {
   const [goal, setGoal] = useState("");
   const [pace, setPace] = useState<Pace>("steady");
   const [equipment, setEquipment] = useState<Equipment[]>([]);
+  const [plan, setPlan] = useState<StarterId>("home");
   const [days, setDays] = useState([1, 2, 4, 6]);
   const [foods, setFoods] = useState<Food[]>([]);
   const [find, setFind] = useState("");
@@ -208,7 +224,7 @@ function Setup({ onDone }: { onDone: () => void }) {
       const tall = toNum(height);
       if (losing && tall && toNum(goal)! / (tall / 100) ** 2 < 18.5) return "That goal is below a healthy weight for your height. Pick a higher one.";
     }
-    if (step === 2 && !days.length) return "Pick at least one training day.";
+    if (step === 2 && plan !== "empty" && !days.length) return "Pick at least one training day.";
     if (step === 3 && foods.length < 3) return `Pick ${3 - foods.length} more. On a bad day, ticking three of these still counts.`;
     if (step === 4 && !time) return "Write the time like 07:00.";
     return null;
@@ -232,6 +248,7 @@ function Setup({ onDone }: { onDone: () => void }) {
         weight_kg: toNum(weight)!,
         ...(losing ? { goal_kg: toNum(goal)!, pace } : {}),
         equipment,
+        plan,
         days,
         foods,
         wake: { hour: Number(time![1]), minute: Number(time![2]) },
@@ -319,21 +336,44 @@ function Setup({ onDone }: { onDone: () => void }) {
 
       {step === 2 && (
         <View style={w.card}>
-          <Text style={w.body}>You get a plan that alternates strength at home with easy runs. It starts gently and adds a little every two weeks.</Text>
-          <Text style={w.label}>What do you have to train with?</Text>
+          <Text style={w.label}>Which plan do you want to start with?</Text>
           <View style={w.chips}>
-            {EQUIPMENT_LIST.filter((x) => x !== "other").map((x) => (
-              <Chip key={x} many label={EQUIPMENT_NAME[x]} on={equipment.includes(x)} onPress={() => setEquipment(flip(equipment, x))} />
+            {STARTER_LIST.map((x) => (
+              <Chip
+                key={x.id}
+                label={x.title}
+                detail={x.detail}
+                on={plan === x.id}
+                onPress={() => {
+                  setPlan(x.id);
+                  setDays(x.days);
+                }}
+              />
             ))}
           </View>
-          <Text style={w.dim}>{equipment.length ? "The plan uses what you have and swaps the rest." : "Nothing is fine: every session has a version that needs no equipment."}</Text>
-          <Text style={w.label}>Which days will you train?</Text>
-          <View style={w.chips}>
-            {DAYS.map((d) => (
-              <Chip key={d.n} many label={d.name} on={days.includes(d.n)} onPress={() => setDays(flip(days, d.n))} />
-            ))}
-          </View>
-          <Text style={w.dim}>Four days a week suits this plan best. The other days are a walk. You can change every session later.</Text>
+          <Text style={w.dim}>Each one starts easy and adds a little at a time. You can switch, or change any session, later.</Text>
+          {plan !== "bodyweight" && (
+            <>
+              <Text style={w.label}>{plan === "gym" ? "What do you have at home as well?" : "What do you have to train with?"}</Text>
+              <View style={w.chips}>
+                {EQUIPMENT_LIST.filter((x) => x !== "other").map((x) => (
+                  <Chip key={x} many label={EQUIPMENT_NAME[x]} on={equipment.includes(x)} onPress={() => setEquipment(flip(equipment, x))} />
+                ))}
+              </View>
+              <Text style={w.dim}>{plan === "gym" ? "Leave this empty if it is nothing. The plan itself needs a barbell, a rack, a bench and dumbbells." : equipment.length ? "The plan uses what you have and swaps the rest." : "Nothing is fine: every session has a version that needs no equipment."}</Text>
+            </>
+          )}
+          {plan !== "empty" && (
+            <>
+              <Text style={w.label}>Which days will you train?</Text>
+              <View style={w.chips}>
+                {DAYS.map((d) => (
+                  <Chip key={d.n} many label={d.name} on={days.includes(d.n)} onPress={() => setDays(flip(days, d.n))} />
+                ))}
+              </View>
+              <Text style={w.dim}>{STARTER_LIST.find((x) => x.id === plan)!.days.length === 3 ? "Three" : "Four"} days a week suits this plan best. The other days are a walk.</Text>
+            </>
+          )}
         </View>
       )}
 

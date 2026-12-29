@@ -287,6 +287,7 @@ export async function writeWeekReview(env: Env, deps: Deps, auto = false): Promi
       profileText(reviewCfg.get("profile", today), reviewCfg.get("goal", today), progress.maintenance, eveningTimes(reviewCfg, today), kitNow(reviewCfg, today), person),
       person,
       weight,
+      reviewCfg.get("voice", today).text,
     );
   } catch (error) {
     const failure = deps.coachFailure(error);

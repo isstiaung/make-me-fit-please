@@ -18,7 +18,8 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { addressOf, deployConfig, droppedConnection, problemWith, providerAddress, PROVIDERS, readJsonc } from "./config.mjs";
+import { encode } from "uqr";
+import { addressOf, connectText, deployConfig, drawCode, droppedConnection, problemWith, providerAddress, PROVIDERS, readJsonc } from "./config.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OWN = join(ROOT, "server.json");
@@ -232,7 +233,15 @@ async function prove(address, key) {
 
 function showConnection(address, key) {
   say();
-  say("Type these two into the app on your phone, or copy them across:");
+  // Only on a screen: in a saved log it would be a picture of the key.
+  const code = process.stdout.isTTY ? drawCode(encode(connectText(address, key), { ecc: "M", border: 3 }), process.stdout.columns ?? 80) : "";
+  if (code) {
+    say("In the app on your phone, tap Scan the code and point it at this:");
+    say();
+    say(code);
+    say();
+    say("Do not share a picture of it: the key is in it. Or type these two in instead:");
+  } else say("Type these two into the app on your phone, or copy them across:");
   say();
   say(`  Server address   ${address}`);
   say(`  App key          ${key}`);

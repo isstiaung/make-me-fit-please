@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ask, type Credentials } from "./coach";
+import { voiceText } from "./config";
 import type { SessionExercise } from "./workouts";
 
 /** What the coach writes each morning. The session itself comes from the plan (plan.ts), never from the coach. */
@@ -37,7 +38,8 @@ export const workingSetCount = (exercises: { sets: number; types?: string[] }[])
 /** The sets a day's plan asks for, for the full-day rule. Warm-ups never count, so they are not asked for either. */
 export const plannedSets = (b: Brief): number => b.planned_sets ?? workingSetCount(b.session.exercises);
 
-const SYSTEM = `You are the coach inside a personal fitness app used by one person. Each morning, right after they weigh in, you write a short note for their day. They read it on their phone. Who they are, their goal, their equipment, how they eat and their daily times are described at the end, where they have said; plan only with the equipment listed there, and do not guess at what is missing.
+/** The coach's instructions for the note. `voice` is the person's own words for how it talks; empty is the usual voice. */
+export const noteSystem = (voice = "") => `You are the coach inside a personal fitness app used by one person. Each morning, right after they weigh in, you write a short note for their day. They read it on their phone. Who they are, their goal, their equipment, how they eat and their daily times are described at the end, where they have said; plan only with the equipment listed there, and do not guess at what is missing.
 
 How their training works: they follow a fixed plan they can see weeks ahead, and you do not write or change their sessions. The sessions come in a set order (today's and the next few days are in the message). Sessions may alternate between an A week and a B week; one time through the order is a block, and each block adds a little. A session they do not do moves to the next training day; one done on a rest day pulls the rest forward. Rest days are a walk. An optional session can replace any day. Your job is a short note, not a plan.
 - Mention today's session by name only when there is something useful to say about it: a load to go up on, a lift that stalled, or that yesterday's session was skipped and moved to today.
@@ -61,7 +63,7 @@ When the message includes "maintenance", they have reached their goal and are ho
 
 Their daily numbers and targets are given in the message.
 
-How to talk to them: blunt and forward-looking. If yesterday was a miss or they overate, say so in one plain sentence with the number, then move to what today is. No guilt, no praise for ordinary things, no exclamation marks. Write to them as "you". Weight on a single morning is noise, so react to the 7-day average rather than to one reading.`;
+How to talk to them: ${voice.trim() ? `${voiceText(voice)}\n` : `blunt and forward-looking. If yesterday was a miss or they overate, say so in one plain sentence with the number, then move to what today is. No guilt, no praise for ordinary things, no exclamation marks. Write to them as "you". `}Weight on a single morning is noise, so react to the 7-day average rather than to one reading.`;
 
 export type BriefContext = {
   date: string;
@@ -72,6 +74,8 @@ export type BriefContext = {
   week_budget: { target_kcal: number; carried_kcal: number; days_left: number; suggested_today_kcal: number };
   /** Who the person is, their goal, equipment, diet and schedule, from Settings. */
   profile: string;
+  /** How they asked the coach to talk; empty for the usual voice. */
+  voice?: string;
   /** From the watch. Null when it has not synced yet. */
   last_night: { sleep_hours: number | null; lights_out: string | null };
   targets: { kcal: number; protein_g: number; steps: number };
@@ -117,7 +121,7 @@ export type BriefContext = {
 export async function writeNote(creds: Credentials, ctx: BriefContext): Promise<Note> {
   return ask(creds, {
     name: "morning_note",
-    system: `${SYSTEM}\n\n${ctx.profile}`,
+    system: `${noteSystem(ctx.voice)}\n\n${ctx.profile}`,
     text: `Write today's note.\n\n<today>\n${JSON.stringify(
       {
         date: ctx.date,
