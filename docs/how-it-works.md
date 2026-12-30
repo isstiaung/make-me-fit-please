@@ -10,10 +10,12 @@ The rules the app keeps, in one place. The code that decides them is named in
 | Full day | A weigh-in, 80% of the protein target, and 80% of the plan's sets | Kept |
 | Light day | A weigh-in and 80% of the protein target. The light exercises are on your word | Kept |
 | Emergency floor | A weigh-in and 3 foods ticked on the protein list. A 10-minute circuit is on your word. At most 2 a week | Kept |
-| Day off | Nothing. At most 4 a month, marked from yesterday to 30 days ahead | Neither kept nor missed |
+| Day off | Nothing. At most 4 a month, marked from a week back to 3 weeks ahead | Neither kept nor missed |
 | Miss | Anything less | Missed |
 
 - A day can be closed or changed until the end of the next day. Then it is locked, for good.
+  One thing can still change for a week: a day you missed can be marked as a day off, and a day off
+  can be undone. A day you kept stays kept.
 - Days start and end at midnight in the time zone in **Settings, About you**, wherever your phone is.
   Reminders ring by the phone's clock. On a long trip, change the time zone there so the two agree.
 - Just after midnight an open day closes itself as the best it qualifies for. To become a light day by
@@ -30,7 +32,8 @@ A run of kept days. A day off neither adds to it nor breaks it.
 
 Fines are off until you set an amount. The first miss is free. The second in a row costs the amount you
 set, and each one after that doubles, up to a weekly limit. A kept day starts the ladder again. A day
-off leaves it where it was.
+off leaves it where it was. If you mark a day you missed as a day off afterwards, the miss and its fine
+go, and your streak joins up again.
 
 ## The plan
 

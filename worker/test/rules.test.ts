@@ -177,16 +177,19 @@ describe("a day off on the partner page", () => {
 });
 
 describe("a day off", () => {
-  const facts = { date: "2026-12-17", today: "2026-12-17", programStart: "2026-12-10", used_this_month: 0 };
-  it("needs nothing: yesterday, today, or up to 30 days ahead", () => {
+  const facts = { date: "2026-12-17", today: "2026-12-17", programStart: "2026-12-01", day_type: null, used_this_month: 0 };
+  it("needs nothing, from a week back to 3 weeks ahead", () => {
     expect(dayOffBlocker(facts, DEFAULT_RULES)).toBeNull();
-    expect(dayOffBlocker({ ...facts, date: "2026-12-16" }, DEFAULT_RULES)).toBeNull();
-    expect(dayOffBlocker({ ...facts, date: "2026-12-18" }, DEFAULT_RULES)).toBeNull();
-    expect(dayOffBlocker({ ...facts, date: "2027-01-16" }, DEFAULT_RULES)).toBeNull();
+    for (const date of ["2026-12-10", "2026-12-15", "2026-12-16", "2026-12-18", "2027-01-07"]) expect(dayOffBlocker({ ...facts, date }, DEFAULT_RULES)).toBeNull();
   });
-  it("is refused further ahead than that, on a locked day, a practice day, and past the month's allowance", () => {
-    expect(dayOffBlocker({ ...facts, date: "2027-01-17" }, DEFAULT_RULES)).toBe("A day off can be marked up to 30 days ahead.");
-    expect(dayOffBlocker({ ...facts, date: "2026-12-15" }, DEFAULT_RULES)).toMatch(/locked/);
+  it("replaces a kept day only until that day locks", () => {
+    expect(dayOffBlocker({ ...facts, date: "2026-12-16", day_type: "light" }, DEFAULT_RULES)).toBeNull();
+    expect(dayOffBlocker({ ...facts, date: "2026-12-15", day_type: "light" }, DEFAULT_RULES)).toMatch(/already kept/);
+    expect(dayOffBlocker({ ...facts, date: "2026-12-15", day_type: "off" }, DEFAULT_RULES)).toBeNull();
+  });
+  it("is refused further ahead or back than that, on a practice day, and past the month's allowance", () => {
+    expect(dayOffBlocker({ ...facts, date: "2027-01-08" }, DEFAULT_RULES)).toBe("A day off can be marked up to 21 days ahead.");
+    expect(dayOffBlocker({ ...facts, date: "2026-12-09" }, DEFAULT_RULES)).toBe("A day off can be marked or undone up to 7 days back.");
     expect(dayOffBlocker({ ...facts, programStart: "2026-12-18" }, DEFAULT_RULES)).toMatch(/Counting has not started/);
     expect(dayOffBlocker({ ...facts, used_this_month: 3 }, DEFAULT_RULES)).toBeNull();
     expect(dayOffBlocker({ ...facts, used_this_month: 4 }, DEFAULT_RULES)).toBe("You have used all 4 days off this month.");

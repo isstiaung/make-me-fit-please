@@ -167,22 +167,38 @@ export type DayOffFacts = {
   date: string;
   today: string;
   programStart: string;
+  /** What the day is marked as now. */
+  day_type: DayType | null;
   /** Days off already marked in this day's calendar month, not counting this day. */
   used_this_month: number;
 };
 
 /**
+/** How far back a day off can be marked or undone: a trip with no time to open the app. */
+export const DAYS_OFF_BACK = 7;
 /** How far ahead a day off can be marked: a trip the person knows is coming. */
-export const DAYS_OFF_AHEAD = 30;
+export const DAYS_OFF_AHEAD = 21;
+
+/**
+ * Why a locked day can no longer be made a day off, or stop being one. Null while it can: for a week
+ * after the day, which is longer than anything else about it can be changed. A day that was kept
+ * stays kept once it locks, because undoing the day off could not bring back what it was kept as.
+ */
+export function dayOffLocked(f: Pick<DayOffFacts, "date" | "today" | "day_type">): string | null {
+  if (!isLocked(f.date, f.today)) return null;
+  if (f.date < addDays(f.today, -DAYS_OFF_BACK)) return say.status.aDayOffCanBeBack(DAYS_OFF_BACK);
+  return f.day_type && f.day_type !== "off" ? say.status.thatDayWasKept : null;
+}
 
 /**
  * What stands between this day and being marked as a day off, or null. A day off needs
  * nothing logged, not even the weigh-in: it is for a day spent travelling or away. It can be
- * marked from yesterday (until that locks) to 30 days ahead, within the month's allowance.
+ * marked from a week back to 3 weeks ahead, within the month's allowance.
  */
 export function dayOffBlocker(f: DayOffFacts, rules: Rules): string | null {
   if (f.date > addDays(f.today, DAYS_OFF_AHEAD)) return say.status.aDayOffCanBe(DAYS_OFF_AHEAD);
-  if (isLocked(f.date, f.today)) return say.status.thatDayIsLockedA;
+  const locked = dayOffLocked(f);
+  if (locked) return locked;
   if (f.date < f.programStart) return say.status.countingHasNotStartedSo;
   if (rules.max_days_off_per_month <= 0) return say.status.daysOffAreSwitchedOff;
   if (f.used_this_month >= rules.max_days_off_per_month) {

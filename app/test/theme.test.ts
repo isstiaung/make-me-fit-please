@@ -11,12 +11,12 @@ describe("headlines", () => {
   it("leave room for the letters that hang below the line", () => {
     for (let size = 14; size <= 120; size++) expect(headline(size).lineHeight).toBeGreaterThanOrEqual(needs(size));
   });
-  it("are not given a tighter line height by hand", () => {
+  it("are not given a tighter line height by hand, nor by a style laid over them", () => {
     const src = new URL("../src/", import.meta.url);
     const tight = readdirSync(src)
       .filter((file) => file.endsWith(".tsx"))
       .flatMap((file) =>
-        [...readFileSync(new URL(file, src), "utf8").matchAll(/^ {2}(\w+): \{(.*f\.display\b.*)\},?$/gm)].flatMap(([, name, body]) => {
+        [...readFileSync(new URL(file, src), "utf8").matchAll(/^ {2}(\w+): \{(.*)\},?$/gm)].flatMap(([, name, body]) => {
           const [size, line] = ["fontSize", "lineHeight"].map((key) => Number(body.match(new RegExp(`${key}: ([\\d.]+)`))?.[1]));
           return line < needs(size) ? [`${file} ${name}`] : [];
         }),

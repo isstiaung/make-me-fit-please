@@ -251,9 +251,10 @@ export type Day = {
   auto_close: { type: KeptType | null; held_back: string | null };
   /**
    * Being away, whichever day this is: the days a day off can be marked or undone on, the
-   * days off in those months, the days already kept, and the month's allowance.
+   * days off in those months, the days already kept, and the month's allowance. `limits` is that
+   * allowance and the day each number starts. Missing from a server older than this app.
    */
-  away: { from: string; until: string; days_off: string[]; kept: string[]; max_days_off_per_month: number };
+  away: { from: string; until: string; days_off: string[]; kept: string[]; max_days_off_per_month: number; limits?: { from: string; max: number }[] };
   /** What the person has to train with on this day, while that is not their usual kit; null otherwise. */
   kit_now: { has: Equipment[]; until: string | null; text: string } | null;
   /** When the person trains, if not straight after waking. */

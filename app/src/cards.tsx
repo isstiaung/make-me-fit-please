@@ -22,6 +22,7 @@ import { c, f, headline } from "./theme";
 import { useDay } from "./DayContext";
 import { closeCardOpen } from "./fold";
 import { floorsLeft } from "./minimum";
+import { canChangeDayOff } from "./away";
 import type { Focus } from "./links";
 import type { Tab } from "./nav";
 import { newId } from "./outbox";
@@ -439,12 +440,12 @@ export function CloseDay({ day, isToday, onPick, onAway }: { day: Day; isToday: 
         );
       })}
       {day.status === "off" ? (
-        <Tap style={[s.option, s.optionOn]} onPress={onAway} disabled={day.locked} accessibilityRole="button">
+        <Tap style={[s.option, s.optionOn]} onPress={onAway} disabled={!canChangeDayOff(day)} accessibilityRole="button">
           <Text style={[s.optionTitle, s.chipTextOn]}>{say.cards.dayOff}</Text>
-          <Text style={[s.dim, s.chipTextOn]}>{say.cards.nothingIsExpectedAndIt(day.locked)}</Text>
+          <Text style={[s.dim, s.chipTextOn]}>{say.cards.nothingIsExpectedAndIt(!canChangeDayOff(day))}</Text>
         </Tap>
       ) : (
-        !day.locked && (
+        canChangeDayOff(day) && (
           <Tap style={s.swapChip} onPress={onAway} accessibilityRole="button">
             <Text style={s.chipText}>{say.cards.travellingOrAwayMarkA}</Text>
           </Tap>
@@ -983,7 +984,6 @@ export const s = StyleSheet.create({
   loading: { marginTop: 48 },
   header: { flexDirection: "row", alignItems: "center", paddingVertical: 8 },
   headerText: { flex: 1, alignItems: "center" },
-  nav: { color: c.text, fontSize: 34, paddingHorizontal: 12, lineHeight: 38, fontFamily: f.regular },
   navOff: { color: c.line },
   h1: { ...headline(34), color: c.text, letterSpacing: 0.3 },
   dim: { color: c.dim, fontSize: 13, fontFamily: f.regular },
