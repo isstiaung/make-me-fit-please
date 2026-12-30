@@ -4,6 +4,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import { Alert, Linking, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { api, tryConnection, type ChecklistDef, type Equipment, type ReminderId, type Rules, type StarterId, type Settings } from "./api";
 import { openAppSettings, setPhoneAlarm } from "./alarm";
+import { allowanceOn, awayDay, usedInMonthOf } from "./away";
 import { useDay } from "./DayContext";
 import { fromKey, shift, todayKey, toKey } from "./dates";
 import { EQUIPMENT_LIST, EQUIPMENT_NAME, loadLibrary } from "./exerciseLibrary";
@@ -607,52 +608,53 @@ function AwayPage({ data, onMark, onKit }: { data: Settings; onMark: (date: stri
   );
 }
 
-/** How many days the card shows before "Show more": yesterday, today and the fortnight ahead. */
-const AWAY_DAYS = 16;
-
 function DaysOffCard({ today, onMark }: { today: string; onMark: (date: string, off: boolean) => Promise<void> }) {
   const { day } = useDay();
   const { busy, run } = useAction();
-  const [all, setAll] = useState(false);
   const away = day?.away;
   if (!away) return null;
   const days: string[] = [];
-  for (let d = away.from; d <= away.until && (all || days.length < AWAY_DAYS); d = shift(d, 1)) days.push(d);
-  const months = [...new Set(days.map((d) => d.slice(0, 7)))];
-  const used = (month: string) => away.days_off.filter((d) => d.startsWith(month)).length;
+  for (let d = away.from; d <= away.until; d = shift(d, 1)) days.push(d);
+  // The last day shown in each month, whose allowance is the one to give for it.
+  const months = days.filter((d, n) => days[n + 1]?.slice(0, 7) !== d.slice(0, 7));
+  const groups = [
+    { title: say.settings.beforeToday, days: days.filter((d) => d < today) },
+    { title: say.settings.todayAndAhead, days: days.filter((d) => d >= today) },
+  ];
   return (
     <Card
       title={say.settings.daysOff}
       hint={say.settings.forADayYouCannot}
     >
-      <View style={s.chips}>
-        {days.map((d) => {
-          const off = away.days_off.includes(d);
-          const kept = !off && away.kept.includes(d);
-          const full = !off && used(d.slice(0, 7)) >= away.max_days_off_per_month;
-          return (
-            <Tap
-              key={d}
-              style={[s.chip, s.dayChip, off && s.chipOn, (kept || full) && s.chipOff]}
-              disabled={busy || kept || full}
-              onPress={() => run(() => onMark(d, !off))}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: off, disabled: kept || full }}
-              accessibilityLabel={say.settings.dayAndWhatItIs({ day: shortDate(d), off, kept })}
-            >
-              <Text style={[s.chipSmall, off && s.chipTextOn]}>{d === today ? say.common.today : d === shift(today, -1) ? say.settings.yesterday : fromKey(d).toLocaleDateString(undefined, { weekday: "short" })}</Text>
-              <Text style={[s.chipText, off && s.chipTextOn]}>{kept ? say.settings.kept : fromKey(d).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</Text>
-            </Tap>
-          );
-        })}
-      </View>
-      {!all && (
-        <Tap style={s.ghost} onPress={() => setAll(true)}>
-          <Text style={s.ghostText}>{say.settings.showTheNext30Days}</Text>
-        </Tap>
-      )}
+      {groups.map((g) => g.days.length > 0 && (
+        <View key={g.title} style={s.dayGroup}>
+          <Text style={s.label}>{g.title}</Text>
+          <View style={s.chips}>
+            {g.days.map((d) => {
+              const is = awayDay(away, d);
+              const off = is === "off";
+              const kept = is === "kept";
+              const fixed = kept || is === "full";
+              return (
+                <Tap
+                  key={d}
+                  style={[s.chip, s.dayChip, off && s.chipOn, fixed && s.chipOff]}
+                  disabled={busy || fixed}
+                  onPress={() => run(() => onMark(d, !off))}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: off, disabled: fixed }}
+                  accessibilityLabel={say.settings.dayAndWhatItIs({ day: shortDate(d), off, kept })}
+                >
+                  <Text style={[s.chipSmall, off && s.chipTextOn]}>{d === today ? say.common.today : d === shift(today, -1) ? say.settings.yesterday : fromKey(d).toLocaleDateString(undefined, { weekday: "short" })}</Text>
+                  <Text style={[s.chipText, off && s.chipTextOn]}>{kept ? say.settings.kept : fromKey(d).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</Text>
+                </Tap>
+              );
+            })}
+          </View>
+        </View>
+      ))}
       <Text style={s.dim}>
-        {say.settings.theNumberAllowedEachMonth(months.map((m) => `${monthName(`${m}-01`)}: ${used(m)} of ${away.max_days_off_per_month} used`).join(". "))}
+        {say.settings.theNumberAllowedEachMonth(months.map((d) => `${monthName(d)}: ${usedInMonthOf(away, d)} of ${allowanceOn(away, d)} used`).join(". "))}
       </Text>
     </Card>
   );
@@ -1296,7 +1298,6 @@ const s = StyleSheet.create({
   flex: { flex: 1 },
   flex2: { flex: 2 },
   header: { flexDirection: "row", alignItems: "center", paddingVertical: 8 },
-  back: { color: c.text, fontSize: 34, paddingHorizontal: 12, lineHeight: 38, fontFamily: f.regular },
   backSpace: { width: 44 },
   h1: { ...headline(44), color: c.text, letterSpacing: 0.3, flex: 1 },
   loading: { marginTop: 48 },
@@ -1332,6 +1333,7 @@ const s = StyleSheet.create({
   chipTextOn: { color: c.accentInk },
   chipSmall: { color: c.dim, fontSize: 12, fontFamily: f.medium },
   dayChip: { minWidth: 76, paddingVertical: 6 },
+  dayGroup: { gap: 8 },
   chipOff: { opacity: 0.4 },
   chipWide: { alignSelf: "flex-start", paddingHorizontal: 14 },
   stepper: { flexDirection: "row", alignItems: "center", gap: 12 },
@@ -1344,7 +1346,7 @@ const s = StyleSheet.create({
   ghostText: { color: c.text, fontSize: 15, fontFamily: f.semi },
   savedBar: { backgroundColor: c.card, paddingHorizontal: 16, paddingVertical: 14 },
   saved: { color: c.accent, fontSize: 14, textAlign: "center", fontFamily: f.semi },
-  h1Page: { fontSize: 34, lineHeight: 36 },
+  h1Page: headline(34),
   group: { gap: 6, marginTop: 4 },
   groupTitle: { color: c.dim, fontSize: 14, fontFamily: f.semi, paddingHorizontal: 4 },
   groupCard: { backgroundColor: c.card, borderRadius: 22, paddingHorizontal: 18 },

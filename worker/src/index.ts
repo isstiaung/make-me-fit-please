@@ -33,6 +33,8 @@ import {
   dayStatus,
   dayOffBlocker,
   DAYS_OFF_AHEAD,
+  DAYS_OFF_BACK,
+  dayOffLocked,
   hasMoved,
   isLocked,
   validDate,
@@ -539,8 +541,8 @@ async function loadDay(db: D1Database, date: string, known?: Config) {
     db.prepare("SELECT week_start FROM review WHERE week_start = ?").bind(monday),
     // Days off already marked this month, not counting this day or practice days.
     db.prepare("SELECT COUNT(*) AS n FROM day WHERE day_type = 'off' AND date >= ? AND date <= ? AND date != ?").bind([month.first, programStart].sort()[1], month.last, date),
-    // For the Away screen: days off and kept days from the start of yesterday's month to the end of the month a day off can reach.
-    db.prepare("SELECT date, day_type FROM day WHERE day_type IS NOT NULL AND date >= ? AND date <= ?").bind([monthBounds(addDays(todayKey(), -1)).first, programStart].sort()[1], monthBounds(addDays(todayKey(), DAYS_OFF_AHEAD)).last),
+    // For the Away screen: days off and kept days in every month a day off can reach.
+    db.prepare("SELECT date, day_type FROM day WHERE day_type IS NOT NULL AND date >= ? AND date <= ?").bind([monthBounds(addDays(todayKey(), -DAYS_OFF_BACK)).first, programStart].sort()[1], monthBounds(addDays(todayKey(), DAYS_OFF_AHEAD)).last),
     db.prepare("SELECT moment, supplement, status FROM supplement_dose WHERE date = ?").bind(date),
     db.prepare("SELECT thing FROM skip WHERE date = ?").bind(date),
     fastNow(db),
@@ -644,7 +646,15 @@ async function loadDay(db: D1Database, date: string, known?: Config) {
     sets_planned: progress.planned,
   }, rules);
   const offUsed = (monthOff.results[0] as { n: number } | undefined)?.n ?? 0;
-  const offBlocker = dayOffBlocker({ date, today, programStart, used_this_month: offUsed }, rules);
+  const offBlocker = dayOffBlocker({ date, today, programStart, day_type: dayRow?.day_type ?? null, used_this_month: offUsed }, rules);
+  // From a week back, but not into the practice days before counting starts.
+  const awayFrom = [addDays(today, -DAYS_OFF_BACK), [programStart, today].sort()[0]].sort()[1];
+  const awayUntil = addDays(today, DAYS_OFF_AHEAD);
+  const awayLimits: { from: string; max: number }[] = [];
+  for (let d = awayFrom; d <= awayUntil; d = addDays(d, 1)) {
+    const max = cfg.get("rules", d).max_days_off_per_month;
+    if (awayLimits.at(-1)?.max !== max) awayLimits.push({ from: d, max });
+  }
   const moved = hasMoved(
     {
       sets: setRows.filter((r) => r.set_type !== "warmup").length + extraRows.reduce((n, w) => n + w.sets, 0),
@@ -688,15 +698,17 @@ async function loadDay(db: D1Database, date: string, known?: Config) {
     day_off: { allowed: offBlocker === null, blocked_by: offBlocker, used_this_month: offUsed, max_per_month: rules.max_days_off_per_month },
     /**
      * Being away, in one place, whichever day this is: the days a day off can
-     * be marked or undone on (yesterday until it locks, to 30 days ahead), the days off in
-     * those months, and the days already kept, which the app does not offer to turn off.
+     * be marked or undone on (a week back to 3 weeks ahead), the days off in those months, and
+     * the days already kept, which the app does not offer to turn off. `limits` is the month's
+     * allowance and the day each number starts, since a change to it waits for a Monday.
      */
     away: {
-      from: addDays(today, -1),
-      until: addDays(today, DAYS_OFF_AHEAD),
+      from: awayFrom,
+      until: awayUntil,
       days_off: (awayDays.results as { date: string; day_type: DayType }[]).filter((r) => r.day_type === "off").map((r) => r.date),
-      kept: (awayDays.results as { date: string; day_type: DayType }[]).filter((r) => r.day_type !== "off" && r.date >= addDays(today, -1)).map((r) => r.date),
+      kept: (awayDays.results as { date: string; day_type: DayType }[]).filter((r) => r.day_type !== "off" && r.date >= awayFrom).map((r) => r.date),
       max_days_off_per_month: cfg.get("rules", today).max_days_off_per_month,
+      limits: awayLimits,
     },
     /** Who the app is for, as far as a screen needs to know, and whether there is an AI coach. */
     person: shownPerson(cfg.get("person", date)),
@@ -807,7 +819,6 @@ app.get("/v1/day/:date", async (c) => {
 app.put("/v1/day/:date", async (c) => {
   const date = c.req.param("date");
   if (!validDate(date)) return c.json({ error: say.common.badDate }, 400);
-  if (isLocked(date, todayKey())) return c.json({ error: LOCKED_MESSAGE }, 409);
   const body = await c.req.json<{
     weight_kg?: number | null;
     notes?: string | null;
@@ -817,6 +828,13 @@ app.put("/v1/day/:date", async (c) => {
     lights_out?: string | null;
   }>().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ error: say.index.sendTheFieldsToChange }, 400);
+  // Refused before anything is written. All a locked day still takes is a day off, marked or undone, for a week.
+  if (isLocked(date, todayKey())) {
+    const now = (await c.env.DB.prepare("SELECT day_type FROM day WHERE date = ?").bind(date).first<{ day_type: DayType | null }>())?.day_type ?? null;
+    const dayOff = Object.keys(body).length === 1 && (body.day_type === "off" || (body.day_type === null && now === "off"));
+    const refused = dayOff ? dayOffLocked({ date, today: todayKey(), day_type: now }) : LOCKED_MESSAGE;
+    if (refused) return c.json({ error: refused }, 409);
+  }
   if (body.weight_kg != null && !(body.weight_kg > 30 && body.weight_kg < 250)) {
     return c.json({ error: say.index.enterAWeightFrom(weightRange(30, 250)) }, 400);
   }
@@ -829,10 +847,6 @@ app.put("/v1/day/:date", async (c) => {
   }
   if (body.day_type != null && !DAY_TYPES.includes(body.day_type)) {
     return c.json({ error: say.index.dayTypeMustBeFull }, 400);
-  }
-  // Changing the type of a locked day is refused before anything is written.
-  if ("day_type" in body && isLocked(date, todayKey())) {
-    return c.json({ error: say.index.thatDayIsLockedA }, 409);
   }
   await c.env.DB.prepare(
     `INSERT INTO day (date, weight_kg, notes, day_type, steps, sleep_hours, lights_out)

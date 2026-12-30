@@ -54,7 +54,7 @@ describe("a day off", () => {
     const today = await b.get(`/v1/day/${D}`);
     expect(today.week.find((d: any) => d.date === "2026-12-26")).toMatchObject({ status: "off" });
     expect(today.week.find((d: any) => d.date === "2026-12-25")).toMatchObject({ status: "future" });
-    expect(today.away).toMatchObject({ from: "2026-12-22", until: "2027-01-22", days_off: ["2026-12-26"], kept: [], max_days_off_per_month: 4 });
+    expect(today.away).toMatchObject({ until: "2027-01-13", days_off: ["2026-12-26"], kept: [], max_days_off_per_month: 4 });
     // It counts against the month it is in, and can be undone before it comes.
     expect(today.day_off.used_this_month).toBe(1);
     expect((await b.send("PUT", "/v1/day/2026-12-26", { day_type: null })).body.status).toBe("future");
@@ -74,15 +74,56 @@ describe("a day off", () => {
 
   it("tells the Away screen which days are already kept, so it does not offer to turn them off", async () => {
     at(NEXT, "21:00");
-    await b.run("INSERT INTO day (date, weight_kg, day_type, closed_by) VALUES (?, 92, 'light', 'hand'), ('2026-12-20', 92, 'full', 'hand')", D);
-    expect((await b.get(`/v1/day/${NEXT}`)).away.kept).toEqual([D]);
+    await b.run("INSERT INTO day (date, weight_kg, day_type, closed_by) VALUES (?, 92, 'light', 'hand'), ('2026-12-17', 92, 'full', 'hand'), ('2026-12-16', 92, 'full', 'hand')", D);
+    // Only as far back as a day off can be marked.
+    expect((await b.get(`/v1/day/${NEXT}`)).away.kept.sort()).toEqual(["2026-12-17", D]);
   });
 
-  it("is refused on a locked day, more than 30 days ahead, and a practice day", async () => {
+  it("can be marked and undone for a week after a missed day, which takes the miss and its fine away", async () => {
+    await b.run("INSERT INTO day (date, weight_kg, day_type, closed_by) VALUES ('2026-12-21', 92, 'full', 'hand'), ('2026-12-24', 92, 'light', 'hand')");
+    at("2026-12-29", "10:00");
+    const week = async () => (await b.get("/v1/progress")).stake.weeks.find((w: any) => w.week_start === "2026-12-21");
+    const before = await week();
+    expect((await b.get("/v1/day/2026-12-22")).day_off.allowed).toBe(true);
+    for (const date of ["2026-12-22", D]) expect((await off(date)).body).toMatchObject({ day_type: "off", status: "off", locked: true });
+    expect((await week()).misses).toBe(before.misses - 2);
+    expect((await b.get("/v1/day/2026-12-24")).standing.streak).toBe(2);
+    expect((await b.send("PUT", "/v1/day/2026-12-22", { day_type: null })).body.status).toBe("miss");
+    expect((await week()).misses).toBe(before.misses - 1);
+  });
+
+  it("changes nothing else on a locked day, and never one that was kept", async () => {
+    await b.run("INSERT INTO day (date, weight_kg, day_type, closed_by) VALUES (?, 92, 'light', 'hand')", D);
+    at("2026-12-29", "10:00");
+    expect(await off(D)).toMatchObject({ status: 409, body: { error: "That day is locked and already kept, so it needs no day off." } });
+    expect((await b.send("PUT", `/v1/day/${D}`, { day_type: null })).status).toBe(409);
+    for (const body of [{ day_type: "light" }, { day_type: null }, { weight_kg: 90 }, { day_type: "off", weight_kg: 90 }]) {
+      expect((await b.send("PUT", `/v1/day/${NEXT}`, body)).status).toBe(409);
+    }
+    expect(await typeOf(D)).toEqual(["light", "kept", "hand"]);
+    expect(await b.get(`/v1/day/${NEXT}`)).toMatchObject({ day_type: null, weight_kg: null, status: "miss" });
+  });
+
+  it("tells the Away screen where the days start and which allowance is in force on each", async () => {
+    at("2026-12-29", "10:00");
+    const rules = (await b.get("/v1/settings")).rules;
+    await b.send("PUT", "/v1/settings/rules", { ...rules, max_days_off_per_month: 8 });
+    const { away } = await b.get("/v1/day/2026-12-29");
+    expect(away).toMatchObject({ from: "2026-12-22", until: "2027-01-19", limits: [{ from: "2026-12-22", max: 4 }, { from: "2027-01-04", max: 8 }] });
+    // Practice days are never offered, and today always is.
+    await b.reset("2026-12-27");
+    expect((await b.get("/v1/day/2026-12-29")).away.from).toBe("2026-12-27");
+    await b.reset("2027-01-01");
+    expect((await b.get("/v1/day/2026-12-29")).away.from).toBe("2026-12-29");
+  });
+
+  it("is refused more than 7 days back, more than 21 ahead, and on a practice day", async () => {
+    at("2026-12-29", "00:01");
+    expect((await off("2026-12-22")).status).toBe(200);
+    expect(await off("2026-12-21")).toMatchObject({ status: 409, body: { error: "A day off can be marked or undone up to 7 days back." } });
+    expect((await off("2027-01-19")).status).toBe(200);
+    expect(await off("2027-01-20")).toMatchObject({ status: 409, body: { error: "A day off can be marked up to 21 days ahead." } });
     at("2026-12-25", "00:01");
-    expect((await off(D)).status).toBe(409);
-    expect((await off("2027-01-24")).status).toBe(200);
-    expect(await off("2027-01-25")).toMatchObject({ status: 409, body: { error: "A day off can be marked up to 30 days ahead." } });
     await b.reset("2026-12-26");
     expect(await off(NEXT)).toMatchObject({ status: 409, body: { error: "Counting has not started, so this day needs no day off." } });
     expect((await typeOf(NEXT))[0]).toBeNull();
